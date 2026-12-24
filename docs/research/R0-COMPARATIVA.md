@@ -16,7 +16,7 @@ status: Completado, pendiente de revisión
 - Buena parte de lo demás ya existe. Beanie 3 trae modelos sin conexión, bloques por base, diff y revisión optimista. Mongoz trae plan de índices, consultas inmutables y parches validados.
 - Una capa propia de 64 líneas sobre PyMongo y Pydantic resuelve contexto, alias, contratos dinámicos, modificación atómica y sesión ambiental. No da tipado estático, validación de valores en filtros, detección de conflictos ni vigencia del ámbito.
 
-El valor de Odeem está en esas cuatro cosas. El prototipo ocupa unas 1750 líneas para darlas, y declara los campos como `title: Attr[str]` en vez de `title: str`. Si ese coste no se acepta, la alternativa razonable es la capa pequeña, no otro ODM. La decisión final corresponde a R4.
+El valor de Odeem está en esas cuatro cosas. El prototipo ocupa unas 1750 líneas para darlas, y declara los campos como `title: Attr[str]` en vez de `title: str`. Uriel aceptó esa forma de declarar los campos el 2026-12-24. Si el resto del coste no compensa, la alternativa razonable es la capa pequeña, no otro ODM. La decisión final corresponde a R4.
 
 **Sobre Beanie:** la rama 2.x sigue siendo Apache-2.0, pero declara Python `<3.14`. La 3.x cambió a Business Source License 1.1 y [no acepta pull requests externos](https://github.com/BeaniePlatform/beanie/blob/main/CONTRIBUTING.md). Contribuir las mejoras a Beanie 3 ya no es una vía.
 
@@ -247,7 +247,7 @@ No es un benchmark: una sola máquina, un solo tipo de operación y variación a
 
 ## 8. Recomendaciones para el diseño
 
-1. **Decidir `Attr[T]` antes que nada.** El selector tipado es lo que separa a Odeem de una capa pequeña, y ese es su precio visible.
+1. **Declarar los campos con `Attr[T]`.** Decidido por Uriel el 2026-12-24. El selector tipado es lo que separa a Odeem de una capa pequeña, y ese es su precio visible.
 2. **Diff sin `upsert`.** Guardar un documento borrado debe fallar, como en Mongoz. Añadirlo a los criterios de P3.
 3. **`Internal` independiente de `Field(exclude=True)`**, con una prueba de que el campo sí se persiste.
 4. **No aceptar nombres de campo como texto** en orden ni proyección. El prototipo ya lo evita al exigir una referencia de campo.
