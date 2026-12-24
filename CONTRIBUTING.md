@@ -42,12 +42,23 @@ Behaviour that depends on MongoDB is tested against a real server, never an in-m
 public guarantee needs a test and a line in the [changelog](packages/odeem/CHANGELOG.md). Maintainers can find
 the release steps in [docs/RELEASING.md](docs/RELEASING.md) (Spanish).
 
+## Sign your pull request
+
+Every pull request ends with a signature written by a person, whether or not an agent helped:
+
+1. A sentence or two, in your own words, on what the code does and what it could break.
+2. `Signed-off-by: Your Name (@your-github-user)`.
+
+By signing you state that you have read the whole diff, that you can explain it, and that you may submit it under
+the terms of the [Developer Certificate of Origin](https://developercertificate.org/). An unsigned pull request
+stays a draft and is not reviewed. When a maintainer asks an agent for a change, merging it is their signature.
+
 ## Contributing with AI agents
 
 Agents and coding harnesses are welcome. What matters is that a person stands behind the result.
 
-- **You are the author.** Read the whole diff before opening the pull request, and be able to explain it and answer
-  the review yourself.
+- **You are the author.** Sign the pull request yourself, and answer the review yourself. An agent must never write
+  the signature or its explanation.
 - **Say so.** Name the agent and what it did in the pull request or issue. It does not count against you.
 - **Show evidence.** Paste the commands that were run and their result. "The agent says it passes" is not a check,
   and skipped MongoDB tests are not passing tests.
