@@ -213,13 +213,11 @@ class Find[M: Model, R: BaseModel]:
         return row
 
     async def count(self, *, using: Context | None = None) -> int:
+        """Total que cumple el filtro. Ignora `skip` y `limit`: es el total de la paginación."""
         command = self.compile()
-        options: dict[str, Any] = {"skip": command.skip}
-        if command.limit:
-            options["limit"] = command.limit
         async with operation(using) as scope:
             return await scope.collection(command.collection).count_documents(
-                command.filter, session=scope.session, **options
+                command.filter, session=scope.session
             )
 
     @asynccontextmanager

@@ -8,15 +8,15 @@ design_baseline: 0.4.0-draft
 # Resultados del spike P0
 
 Los gates de tipado, contratos y contexto de [RESEARCH.md](../RESEARCH.md) §9 pasan con el prototipo de
-`packages/odeem`. **Esto no es todavía un Go:** falta el gate de alternativas (R0), que se investiga
-aparte.
+`packages/odeem`. **Esto no es todavía un Go:** la decisión (R4) necesita también el gate de alternativas
+(R0).
 
 | Gate | Resultado | Condición o límite |
 | --- | --- | --- |
 | Tipado (R1) | Pasa S01–S07 en Pyright estricto | Los campos se declaran `title: Attr[str]`, no `title: str` |
 | Contratos (R2) | Pasa | Un `@field_validator` del modelo no se hereda: se rechaza con un error |
 | Contexto (R3) | Pasa | Un generador que activa un contexto lo deja visible a su llamador mientras está suspendido |
-| Alternativas (R0) | Pendiente | — |
+| Alternativas (R0) | Evaluado aparte, en `R0-COMPARATIVA.md` | La decisión es R4 |
 
 ## Entorno
 
@@ -126,5 +126,5 @@ construyó, pero no se probó instalada (A29).
 
 ## Pendiente para decidir
 
-- **R4:** Go, Replantear o No-Go, cuando exista el resultado de R0.
+- **R4:** Go, Replantear o No-Go, con este documento y el de R0.
 - Reglas de `@model_validator` en actualizaciones parciales.

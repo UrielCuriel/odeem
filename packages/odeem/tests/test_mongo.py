@@ -78,7 +78,9 @@ async def test_cardinality_and_count(db: Context) -> None:
         page = Note.find().where(Note.title.in_(["a", "c"])).sort(Note.title.desc())
         assert [n.title for n in await page.to_list()] == ["c", "a"]
         assert await page.count() == 2
-        assert [n.title for n in await page.skip(1).limit(1).to_list()] == ["a"]
+        second = page.skip(1).limit(1)
+        assert [n.title for n in await second.to_list()] == ["a"]
+        assert await second.count() == 2
 
 
 async def test_codec_round_trip(db: Context) -> None:
