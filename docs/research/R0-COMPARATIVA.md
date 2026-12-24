@@ -105,7 +105,7 @@ La capa propia con `create_model` heredó restricciones, rechazó extras, distin
 - Entre las alternativas, sólo MongoEngine comprueba el valor de un filtro: intenta convertirlo y falla si no puede. Odeem P0 también lo valida. `Note.meta.rating > "no soy int"` llega tal cual en Beanie y ODMantic.
 - Campo anidado mal escrito: Beanie 2 genera `{"meta.ratign": 1}`; Beanie 3, ODMantic y MongoEngine lo rechazan. Mongoz acepta incluso uno inexistente de primer nivel.
 - ⚠ En Beanie 2 y 3, `sort("-internal_tag")` envía el nombre Python y no el alias `itag`. MongoDB no encuentra la clave y devuelve otro orden, sin error.
-- En Beanie 2 y 3, `count()` respeta el `limit` de la consulta: devolvió 2 donde había 3. Importa al paginar. **Odeem P0 hace lo mismo**, así que conviene decidirlo ahora.
+- En Beanie 2 y 3, `count()` respeta el `limit` de la consulta: devolvió 2 donde había 3. Importa al paginar. Odeem P0 hacía lo mismo en el commit medido (`06b987f`); el commit `8ac3d60` del PR 1 lo cambió para devolver el total del filtro.
 
 ### 4.5 Escrituras (R07, R08, R13)
 
@@ -251,7 +251,7 @@ No es un benchmark: una sola máquina, un solo tipo de operación y variación a
 2. **Diff sin `upsert`.** Guardar un documento borrado debe fallar, como en Mongoz. Añadirlo a los criterios de P3.
 3. **`Internal` independiente de `Field(exclude=True)`**, con una prueba de que el campo sí se persiste.
 4. **No aceptar nombres de campo como texto** en orden ni proyección. El prototipo ya lo evita al exigir una referencia de campo.
-5. **Definir si `count()` ignora `limit`.** El prototipo lo respeta. Propongo ignorarlo, por A18, o darle otro nombre.
+5. **Mantener que `count()` ignore `skip` y `limit`**, por A18. El prototipo ya lo hace desde el commit `8ac3d60`, posterior a estas mediciones.
 6. **Tomar como referencia el vocabulario de `plan_indexes()` de Mongoz** para el inspector de §12.
 7. **Mantener `updated_at` dentro del comando compilado**, como ya hace el prototipo. Con hooks no se cubren los updates por consulta.
 8. **Añadir Mongoz a RESEARCH.md §3** y actualizar allí la licencia de Beanie 3, que ya está verificada.
