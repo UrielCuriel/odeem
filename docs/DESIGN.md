@@ -1,7 +1,7 @@
 ---
 title: Odeem — Technical Design Document
 id: ODEEM-DD-0001
-version: 0.2.0-draft
+version: 0.3.0-draft
 date: 2026-12-24
 status: Proposed
 language: es
@@ -46,6 +46,7 @@ Framework web, generación de endpoints, administración de usuarios, RBAC, inte
 | Python >=3.14 | Aprovechar anotaciones diferidas y APIs modernas. Probar la versión mínima y las nuevas versiones antes de declararlas soportadas. |
 | Pydantic v2 | Validación de modelos y contratos; usar APIs públicas. |
 | PyMongo | Transporte, pools, sesiones, transacciones y tipos BSON. API async inicialmente. |
+| uv workspace | Monorepo con un lockfile compartido y distribuciones independientes; uv es herramienta de desarrollo y publicación, no dependencia del runtime. |
 | Python puro para el núcleo | Distribución sencilla. Aceleradores nativos no bloquean ninguna funcionalidad. |
 | Apache-2.0 (objetivo) | Licencia permisiva y contribuciones abiertas, tras revisar titularidad, nombre y dependencias. |
 
@@ -76,21 +77,39 @@ flowchart TD
 ### 4.1 Organización lógica propuesta
 
 ```text
-src/odeem/
-  core/           # metadata, modelos, tipos, errores, resolver
-  contracts/      # proyecciones y modelos de frontera
-  expressions/    # referencias de campo y AST/IR
-  mongo/          # codec, compiler, context, executor
-  schema/         # índices e inspección de divergencias
-  testing/        # utilidades de pruebas públicas
-tests/
-  unit/
-  typing/
-  integration/
-  contracts/
-docs/
-  adr/
+odeem/
+  pyproject.toml          # workspace no publicable + herramientas comunes
+  uv.lock                 # resolución del workspace, versionada
+  .python-version         # versión de desarrollo acordada
+  packages/
+    odeem/                # único miembro inicial; distribución odeem
+      pyproject.toml
+      README.md
+      LICENSE
+      src/odeem/
+        core/             # metadata, modelos, tipos, errores, resolver
+        contracts/        # proyecciones y modelos de frontera
+        expressions/      # referencias de campo y AST/IR
+        mongo/            # codec, compiler, context, executor
+        schema/           # índices e inspección de divergencias
+        testing/          # utilidades de pruebas públicas
+      tests/
+        unit/
+        typing/
+        integration/
+        contracts/
+  examples/
+  docs/
+    REFERENCE.md
+    DESIGN.md
+    adr/
+  .github/workflows/       # CI y release, cuando se implementen
+  LICENSE
+  README.md
+  CONTRIBUTING.md
 ```
+
+Este árbol representa la estructura objetivo; no es una lista de archivos ya existentes.
 
 Empezar con una distribución modular; separar paquetes publicables únicamente cuando existan consumidores, contratos y mantenimiento que lo justifiquen. Adaptadores HTTP, migraciones y generación serán optativos y dependerán del núcleo; el núcleo nunca los importará.
 
@@ -104,6 +123,103 @@ Empezar con una distribución modular; separar paquetes publicables únicamente 
 | Context | Base, opciones y ámbito activo | Resolución en ejecución, aislamiento por tarea y sesión |
 | Inspector | Declaraciones + catálogo MongoDB | Plan de divergencias sin cambios |
 | Adaptador | Contratos + IR público | Integración no dependiente de detalles privados |
+
+### 4.2 Monorepo y workspace de uv
+
+**Decisión:** utilizar un único repositorio con uv workspaces. La raíz no será una distribución instalable ni publicable. Cada miembro publicable tendrá su propio `pyproject.toml`, layout `src/`, dependencias declaradas, metadatos de distribución, licencia y pruebas. El workspace compartirá un único `uv.lock` versionado en Git.
+
+```toml
+# pyproject.toml de la raíz: propuesta
+[project]
+name = "odeem-workspace"
+version = "0.0.0"
+requires-python = ">=3.14"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "pytest-asyncio",
+    "ruff",
+    "ty",
+    "pyright",
+    "mypy",
+]
+```
+
+Las versiones de uv, su backend y las herramientas de CI se fijarán al inicializar el repositorio. Configurar una versión de Python de desarrollo reproducible; cada miembro mantendrá su propio `requires-python` compatible con la intersección del workspace. P0 comienza con un único miembro `packages/odeem`; no crear paquetes vacíos como sustituto de límites de arquitectura.
+
+| Distribución propuesta | Módulo de importación | Alcance | Hito |
+| --- | --- | --- | --- |
+| `odeem` | `odeem` | Núcleo, contratos, contexto y MongoDB | P0–P4 |
+| `odeem-fastapi` | `odeem_fastapi` | Integración HTTP y filtros externos | P5, si amerita publicación separada |
+| `odeem-migrations` | `odeem_migrations` | Evolución de esquema y datos | P6, condicionado a ADR |
+| `odeem-codegen` | `odeem_codegen` | Generación estática optativa | P6, condicionado a resultados P0 |
+
+Las extensiones dependen del núcleo, no al revés; se prohíben ciclos. Una extensión puede evolucionar y publicar versiones independientemente del núcleo, declarando los rangos de compatibilidad correspondientes. Sus nombres de distribución y disponibilidad en PyPI se comprobarán antes de publicar.
+
+Las dependencias internas se resolverán en desarrollo usando `tool.uv.sources`. La dependencia de distribución DEBE aparecer también en `project.dependencies` con su rango de compatibilidad; los consumidores fuera de uv instalarán desde un índice estándar.
+
+```toml
+# packages/odeem-fastapi/pyproject.toml — ejemplo futuro
+[project]
+name = "odeem-fastapi"
+version = "0.1.0a1"
+requires-python = ">=3.14"
+dependencies = [
+    "odeem>=0.1.0a1,<0.2",
+    "fastapi",
+]
+
+[tool.uv.sources]
+odeem = { workspace = true }
+```
+
+Los rangos del ejemplo son ilustrativos y deberán validarse antes de publicar el miembro. No depender de rutas locales o URLs Git como requisito de instalación pública. El paquete principal debe instalarse desde una wheel/sdist con cualquier frontend estándar compatible; el consumidor no está obligado a usar uv.
+
+Desarrollo local y CI (una vez inicializado el workspace):
+
+```bash
+uv sync --all-packages --locked
+uv run --locked pytest
+uv run --locked ruff check .
+uv run --locked ty check
+```
+
+Configurar el descubrimiento de pruebas por miembro y las tres comprobaciones estáticas definidas en P0. El lockfile fija la resolución del desarrollo, no los rangos de dependencias que reciben los consumidores. Una actualización de dependencias debe revisar el diff y ejecutar la matriz de compatibilidad.
+
+### 4.3 Construcción y distribución
+
+Para las distribuciones Python puras, usar `uv_build` como backend PEP 517 preferido, declarado con un rango compatible en cada `[build-system]`. Confirmar la versión concreta y los requisitos de empaquetado durante P0. Si un paquete futuro requiere código nativo o construcciones no cubiertas por uv_build, podrá escoger otro backend mediante ADR; no implica cambiar el gestor del workspace ni hacer obligatorio un acelerador.
+
+Cada miembro publicable debe generar una wheel y una sdist estándar. Por ejemplo, desde la raíz del repositorio:
+
+```bash
+uv build --package odeem --no-sources --out-dir dist/odeem
+```
+
+`--no-sources` verifica que el build no dependa de fuentes locales configuradas exclusivamente para uv. No sustituye la verificación de las dependencias runtime. Comprobar el contenido de wheel y sdist, los metadatos (nombre, versión, licencia, requires-python, dependencias) y que incluya la marca `py.typed` si se anuncia soporte de tipado conforme a PEP 561. En cada miembro, declarar y empaquetar README y licencia con rutas válidas dentro de su propia sdist; no depender de archivos externos al directorio publicable.
+
+**Aislamiento obligatorio:** un workspace comparte entorno y puede ocultar imports de dependencias de otros miembros. Para liberar un miembro, instalar su wheel en un entorno limpio sin fuentes editables ni dependencias de desarrollo; repetir con sdist o wheel reconstruida a partir de ella. Ejecutar smoke tests de importación, versión, API y comportamiento básico. Si una dependencia interna aún no está disponible en el índice elegido, instalar explícitamente las wheels candidatas en orden de dependencias para probar el conjunto; no publicar una extensión antes de que su rango de núcleo sea resoluble. El núcleo no debe necesitar FastAPI, extensiones, generación ni uv al ejecutarse.
+
+### 4.4 Versionado y pipeline de releases
+
+- Versiones por distribución mediante `project.version` conforme a PEP 440; releases experimentales identificadas como pre-releases, por ejemplo `0.1.0a1`. Los documentos tienen un versionado independiente de los paquetes.
+- Tags por miembro (propuesta: `odeem-v0.1.0a1`). Comprobar que tag, versión y miembro coincidan. No publicar por cada push a main.
+- CI de pull requests: sincronización bloqueada, lint, typing, pruebas unitarias e integración MongoDB, verificación de dependencias y build de miembros afectados (incluidos dependientes).
+- Release: generar artefactos una sola vez desde el commit etiquetado, guardar wheels/sdists y comprobarlos en entornos aislados; si todos los gates pasan, publicar únicamente los artefactos verificados del miembro autorizado.
+- Publicar primero el núcleo; publicar extensiones después de sus dependencias. Validar inicialmente el flujo en TestPyPI en la medida de lo posible, resolviendo dependencias desde índices confiables; verificar la instalación final desde PyPI.
+- Preferir Trusted Publishing mediante OIDC de GitHub Actions a tokens persistentes; configurar el publicador de PyPI y un entorno GitHub de release con aprobación cuando sea viable. Conceder `id-token: write` sólo al job de publicación y mínimos permisos al resto. El job no publica código de PRs no confiables. No guardar credenciales en el repositorio.
+- Publicación posterior a aprobación explícita; no activar workflow de release durante la revisión del diseño. Comando ilustrativo en el job autorizado: `uv publish dist/odeem/*.whl dist/odeem/*.tar.gz`. Los artefactos deben proceder de un directorio limpio de ese miembro y de esa versión.
+- Publicar changelog y enlace al tag/commit. No sobrescribir versiones publicadas: corregir con versión nueva y, si es necesario, retirar una versión mediante los mecanismos del índice.
+
+Esta sección define la estrategia, no confirma disponibilidad del nombre ni configuración de PyPI, workflows o dependencias. La publicación inicial requiere revisión de los documentos, cumplimiento de los gates y autorización del mantenedor.
 
 ## 5. Modelo semántico y metadatos
 
@@ -508,12 +624,15 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 | A25 | Resolución tardía | La misma IR se compila offline y ejecuta en dos contextos distintos; los cursores no migran entre ámbitos | P2 |
 | A26 | Sesión transaccional | Operaciones dentro de transaction() usan la sesión activa sin pasarla manualmente; se rechazan concurrencia incompatible, cambio de contexto y ámbito inválido | P2 |
 | A27 | Activación sin efectos de esquema | Activar, salir o realizar el primer CRUD no crea ni elimina índices; inspeccionar y aplicar se separan | P4 |
+| A28 | Workspace reproducible | El único lockfile permite sincronización bloqueada; cada miembro declara sus dependencias y la raíz no se empaqueta | P0 |
+| A29 | Instalación independiente | Wheel y sdist construidas sin fuentes privadas funcionan en entorno limpio; núcleo no importa extensiones ni herramientas de desarrollo | Release |
+| A30 | Publicación controlada | Versión/tag/paquete coinciden; artefactos verificados y publicación manualmente autorizada con entorno de release | Release |
 
 ## 16. Plan de implementación
 
 | Fase | Entrega | Puerta de salida |
 | --- | --- | --- |
-| P0 — Viabilidad | Repo mínimo, matriz de tipado, prototipos de campos, contratos y actualización | ADR del selector, alcance real de tipado y API candidata |
+| P0 — Viabilidad | Workspace uv mínimo, matriz de tipado, prototipos de campos, contratos y actualización | ADR del selector, alcance real de tipado y API candidata; A28 |
 | P1 — Metadata y contratos | Modelos offline, resolver, descriptores, modelos derivados y validación | A01–A02, A11–A12, A19–A20; suite sin MongoDB |
 | P2 — Persistencia inicial | ContextVar, ámbitos y vigencia, codec, IR, compiler, CRUD y sesión; prueba de aislamiento | A03–A04, A08–A09, A13–A14, A21–A26; integración real |
 | P3 — Estado y concurrencia | Diff parcial por instancia, revisión y replace explícito | A05–A06; casos concurrentes y anidados |
@@ -525,7 +644,7 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 
 Un primer paquete experimental puede publicarse al cerrar P0–P2: la API explícita de escritura debe estar disponible; no exponer `save()` inseguro mientras no exista P3. El MVP funcional comprende P0–P4. P5–P6 son hitos posteriores; no bloquean la biblioteca base.
 
-Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, política de contribuciones, objetivos y límites, ejemplos ejecutables, CI de unidad y MongoDB real, resultados de tipado, dependencias declaradas, changelog, instrucciones de seguridad y compatibilidad. No hay compromiso de fecha.
+Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, política de contribuciones, objetivos y límites, ejemplos ejecutables, CI de unidad y MongoDB real, resultados de tipado, dependencias declaradas, changelog, instrucciones de seguridad y compatibilidad. Cumplir A29–A30 y seguir el pipeline de las secciones 4.3–4.4. No hay compromiso de fecha.
 
 ## 17. Alternatives considered
 
@@ -564,6 +683,7 @@ ADRs prioritarios:
 - ADR-0005 — Aislamiento con ContextVar, ciclo de vida de ámbitos, sesiones y semántica de concurrencia.
 - ADR-0006 — Índices y política de cambios destructivos.
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
+- ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas
 
@@ -579,6 +699,11 @@ ADRs prioritarios:
 - [MongoDB — manual](https://www.mongodb.com/docs/manual/)
 - [FastAPI — documentación](https://fastapi.tiangolo.com/)
 - [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
+- [uv — Workspaces](https://docs.astral.sh/uv/concepts/projects/workspaces/)
+- [uv — Build backend](https://docs.astral.sh/uv/concepts/build-backend/)
+- [uv — Building and publishing a package](https://docs.astral.sh/uv/guides/package/)
+- [uv — GitHub Actions y Trusted Publishing](https://docs.astral.sh/uv/guides/integration/github/#publishing-to-pypi)
+- [PyPI — Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
 
 Estas referencias sirven como puntos de validación técnica; no afirman que los ejemplos de API de Odeem estén implementados ni que todas las capacidades previstas estén verificadas para versiones concretas.
 
