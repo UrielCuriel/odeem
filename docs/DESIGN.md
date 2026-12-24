@@ -1,7 +1,7 @@
 ---
 title: Odeem — Technical Design Document
 id: ODEEM-DD-0001
-version: 0.3.0-draft
+version: 0.4.0-draft
 date: 2026-12-24
 status: Proposed
 language: es
@@ -13,7 +13,7 @@ language: es
 
 ## 0. Estado y lectura
 
-Este documento propone la implementación inicial de Odeem, una biblioteca OSS de persistencia y contratos para MongoDB y Python moderno. Complementa [REFERENCE.md](REFERENCE.md), que define propósito, principios y límites.
+Este documento propone la implementación inicial de Odeem, una biblioteca OSS de persistencia y contratos para MongoDB y Python moderno. Complementa [REFERENCE.md](REFERENCE.md), que define propósito, principios y límites. Línea base 0.4.0-draft; los documentos pueden avanzar independientemente y no son versiones de paquetes. [RESEARCH.md](RESEARCH.md) define la investigación y gate previos a P1.
 
 Los requisitos expresados como **DEBE** son criterios de aceptación del diseño; **DEBERÍA** señala una preferencia justificadamente revisable; **PUEDE** señala una extensión optativa. Los ejemplos de API son propuestas y no interfaces implementadas. Las decisiones de arquitectura se registrarán mediante ADRs; los resultados de prototipos deberán preceder la estabilización de firmas.
 
@@ -43,7 +43,7 @@ Framework web, generación de endpoints, administración de usuarios, RBAC, inte
 
 | Decisión inicial | Consecuencia |
 | --- | --- |
-| Python >=3.14 | Aprovechar anotaciones diferidas y APIs modernas. Probar la versión mínima y las nuevas versiones antes de declararlas soportadas. |
+| Python >=3.14 | Estrategia greenfield: priorizar lenguaje moderno y limitar mantenimiento histórico, aceptando menor adopción inicial. No es una necesidad técnica absoluta; probar versiones antes de soportarlas. |
 | Pydantic v2 | Validación de modelos y contratos; usar APIs públicas. |
 | PyMongo | Transporte, pools, sesiones, transacciones y tipos BSON. API async inicialmente. |
 | uv workspace | Monorepo con un lockfile compartido y distribuciones independientes; uv es herramienta de desarrollo y publicación, no dependencia del runtime. |
@@ -190,9 +190,11 @@ uv sync --all-packages --locked
 uv run --locked pytest
 uv run --locked ruff check .
 uv run --locked ty check
+uv run --locked pyright
+uv run --locked mypy packages/odeem/src
 ```
 
-Configurar el descubrimiento de pruebas por miembro y las tres comprobaciones estáticas definidas en P0. El lockfile fija la resolución del desarrollo, no los rangos de dependencias que reciben los consumidores. Una actualización de dependencias debe revisar el diff y ejecutar la matriz de compatibilidad.
+Configurar pruebas por miembro y las tres comprobaciones de P0. Pyright es primario y bloqueante para garantías estáticas; ty y mypy son compatibilidad secundaria, con resultados visibles sin prometer equivalencia. Ajustar comandos y fixtures negativos en el spike. El lockfile fija la resolución del desarrollo, no los rangos de dependencias que reciben los consumidores. Una actualización de dependencias debe revisar el diff y ejecutar la matriz de compatibilidad.
 
 ### 4.3 Construcción y distribución
 
@@ -236,7 +238,7 @@ class Note(Model):
     id: Annotated[Id, Generated()]
     title: str
     body: str
-    internal_tag: Annotated[str, Internal()]
+    internal_tag: Annotated[str, Internal()] = "default"  # default ilustrativo
     created_at: Annotated[datetime, CreatedAt()]
 ```
 
@@ -284,23 +286,23 @@ Se PUEDE proporcionar una utilidad opcional de inventario de modelos para inspec
 
 ### 6.1 Semántica
 
-Un contrato define una frontera de datos mediante una selección positiva de campos y reglas adicionales explícitas. El derivador reutiliza tipos, restricciones, validadores de campo compatibles y aliases a través del descriptor.
+Un contrato define una frontera mediante selección positiva. La API estática candidata es una clase declarada, verificada contra el modelo de origen al construir/completar el esquema. Repite campos y tipos necesarios para los analizadores, pero reutiliza restricciones, aliases y validadores compatibles del descriptor.
 
 ```python
-NoteCreate = Note.contract(
-    include=("title", "body"),
-    name="NoteCreate",
-)
-NotePatch = Note.contract(
-    include=("title", "body"),
-    partial=True,
-    name="NotePatch",
-)
-NoteSummary = Note.contract(
-    include=("id", "title", "created_at"),
-    name="NoteSummary",
-)
+class NoteCreate(Contract[Note]):
+    title: str
+    body: str
+
+class NoteSummary(Contract[Note]):
+    id: Id
+    title: str
+    created_at: datetime
+
+# Forma dinámica: validación runtime.
+NotePatch = Note.contract(include=("title", "body"), partial=True)
 ```
+
+`Contract[T]` es una propuesta a verificar en P0; la clase debe rechazar campos no existentes, tipos incompatibles o exposición de campos internos. Una extensión no persistente requiere declaración explícita. No asumir que comparar anotaciones por identidad de objeto demuestra compatibilidad. Un resultado de `Note.contract(...)` puede ser un modelo Pydantic válido en runtime, pero no garantiza una anotación estática válida ni autocompletado; no usarlo como forma principal de endpoints tipados. P0 debe resolver asimismo los contratos parciales declarados.
 
 Los nombres de clase y su identidad deben ser estables; si dos contratos tienen el mismo nombre en un mismo ámbito de identificación de esquemas y formas distintas, reportar conflicto. En primera versión, las selecciones dinámicas podrán usar nombres validados; el selector tipado dependerá del spike.
 
@@ -326,7 +328,18 @@ async def get_note(note_id: str):
     return note
 ```
 
-Ejemplo orientativo: el adaptador debe demostrar que esquema OpenAPI, validación de entrada, proyección y serialización tienen semántica coherente. Las anotaciones estáticas de variables que contienen clases generadas se documentarán como limitadas hasta disponer de una solución fiable.
+Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
+
+### 6.3 Ciclo de vida de una entidad
+
+La entidad persistida tiene identidad y fechas requeridas. No introducir un sentinel incompatible ni una falsa nulabilidad. Un contrato de creación excluye valores administrados; la inserción acepta un contrato apto o una entidad completa validada y devuelve la entidad completa validada. Una fábrica explícita puede generar id en cliente; si se materializa durante persistencia, el contrato de entrada no lo exige. Los timestamps tienen semántica declarada de inserción/creación y modificación (UTC).
+
+```python
+async with db:
+    note = await Note.insert(NoteCreate(title="Hello", body="Text"))
+```
+
+El ejemplo declara un default ilustrativo para internal_tag y presupone que los otros campos obligatorios son gestionados. Cualquier valor de negocio obligatorio sin default debe aportarse mediante contrato interno o acción. Validar la entidad completa antes de escribir cuando los valores estén disponibles y validar el resultado materializado del servidor. No prometer atomicidad de escritura más lectura posterior si no existe. P0 debe comprobar la forma de creación; P2, su persistencia real.
 
 ## 7. Spike P0: tipado estático y DX
 
@@ -355,11 +368,13 @@ Usar Python moderno: genéricos con sintaxis nativa, `Protocol`, `Annotated`, `S
 - Contrato dinámico, contrato estático y proyección estructural.
 - Uso de campos entre modelos incorrectos.
 
-Ejecutar snippets positivos y negativos con Pyright, mypy y ty; registrar versión, configuración, errores esperados, errores detectados y limitaciones. No usar supresiones para simular soporte estático. Cada caso positivo deberá pasar en el conjunto de verificadores soportados; los negativos de la API declarada como type-safe deberán fallar donde se promete ese soporte. Donde el lenguaje no permita inferencia fiable, usar validación runtime y documentarlo.
+Ejecutar snippets positivos y negativos con Pyright (principal), mypy y ty (compatibilidad secundaria); registrar versión, configuración, errores esperados, errores detectados y límites. Diferencias secundarias no bloquean si Pyright y runtime cumplen el contrato; documentar explícitamente el soporte real. No usar supresiones para simular soporte estático. Cada caso positivo deberá pasar en el conjunto de verificadores soportados; los negativos de la API declarada como type-safe deberán fallar donde se promete ese soporte. Donde el lenguaje no permita inferencia fiable, usar validación runtime y documentarlo.
 
 ### Decisión de salida P0
 
-Elegir un selector suficientemente legible y mantenible. Si no es viable obtener proyecciones inferidas equivalentes a TypeScript, ofrecer contratos dinámicos en runtime y proyecciones explícitamente tipadas mediante clases declaradas. Posteriormente evaluar stubs generados con un modo check para evitar artefactos obsoletos. Una futura capacidad de manipulación de tipos no es dependencia del diseño inicial.
+Probar un descriptor declarado e integrado con Pydantic; contrastarlo con namespace tipado, `fields(Note)` y otros mecanismos que no dupliquen innecesariamente definiciones. Si no se obtienen proyecciones inferidas, utilizar contratos declarados estáticos y contratos dinámicos runtime. Codegen y stubs son optativos. No depender de una PEP futura.
+
+**Go/No-Go:** ejecutar [RESEARCH.md](RESEARCH.md) antes de P1: comparación reproducible con bibliotecas existentes, selector con casos básicos estáticamente comprobables en Pyright, contratos declarados verificables con Pydantic/FastAPI y flujo de creación válido. No exigir generación, plugin exclusivo, APIs privadas/inestables ni duplicar manualmente todos los campos en otra definición. Si falla una de estas condiciones, no iniciar el núcleo: cambiar diseño y repetir el spike, o abandonar el ODM independiente si una extensión existente satisface los casos con menor complejidad y mantenimiento. Documentar resultados no equivale a pasar P0.
 
 ## 8. Expresiones y representación intermedia (IR)
 
@@ -400,7 +415,7 @@ El núcleo soportará inicialmente igualdad, comparación, pertenencia, lógica,
 
 ### 9.1 Decisión: contexto ligado a la ejecución
 
-**El contexto pertenece a la ejecución, no al modelo.** No existe inicialización o vinculación obligatoria por modelos; la biblioteca administra internamente el contexto activo de una tarea. La activación de un ámbito es explícita; la resolución del destino es transparente dentro de él.
+**El contexto pertenece a la ejecución, no al modelo.** No existe inicialización o vinculación obligatoria por modelos; la biblioteca administra internamente el contexto activo de una tarea. La activación es explícita y la resolución del destino es estado ambiental delimitado por tarea. Para scripts y pruebas: `await query.to_list(using=db)` activa un ámbito gestionado si no existe uno; si existe, valida compatibilidad y no permite saltarse una transacción ni revivir un ámbito expirado. No hay conexión global de modelo. Un cursor/stream prolongado requiere un ámbito gestionado sostenido por el consumidor.
 
 ```python
 a = Context(client["db_a"])
@@ -467,7 +482,7 @@ await query.to_list()     # NoActiveContextError, sin acceso al driver
 - La invalidación del frame debe ser observable por tareas hijas que lo heredaron. Una tarea diferida que intente operar tras finalizar el bloque debe recibir `ExpiredContextError` aunque conserve una referencia al frame.
 - Usar concurrencia estructurada dentro del bloque. La salida impide que comiencen nuevas operaciones, y coordina el drenaje o cancelación/diagnóstico de operaciones en curso y cursores abiertos antes de liberar recursos propios. Un comando ya aceptado por MongoDB no se puede deshacer por invalidar el ámbito: su resultado se trata según la semántica de la operación y del driver.
 - Los frames de tareas independientes no se invalidan entre sí. Salir de un bloque anidado restaura el anterior sin alterar sus recursos.
-- Los trabajos en background deben activar su propio contexto; cruzar procesos, hilos o límites no cubiertos por la propagación de ContextVar no hereda implícitamente la autorización ni los recursos.
+- Los trabajos en background activan su propio contexto. Cruzar procesos/hilos no hereda implícitamente recursos ni autorización. Probar gather, TaskGroup, cancelación, generadores abandonados y cierre anticipado: no dejar un frame activo en el llamador desde un generador suspendido ni restaurar un token en otra tarea. Lifespan administra recursos, no ámbito de petición; el error sin contexto debe sugerir activación por solicitud o using=db.
 - Una sesión transaccional activa queda ligada al ámbito y a su tarea propietaria. Rechazar acceso concurrente desde otras tareas o cambio a otro contexto mientras la transacción esté activa. No compartir una sesión de forma accidental.
 - El contexto no es una autorización; la aplicación elige qué base, usuario o tenant puede activar.
 
@@ -507,13 +522,13 @@ async with db:
 
 Los operadores compatibles se fusionan sin perder campos. Se rechazan combinaciones contradictorias sobre la misma ruta o rutas padre/hijo superpuestas, salvo semántica concreta expresamente documentada. Una operación de alcance único no promete unicidad del filtro: el contrato debe definir la cardinalidad y el comportamiento cuando no hay coincidencias. Las operaciones masivas serán explícitas.
 
-Priorizar `$set`, `$unset`, `$inc`, `$addToSet`, `$pull` y las variantes necesarias debidamente verificadas. El compilador preserva codificación, sesión y aliases. Pipelines y array filters se incorporan sólo con validación y pruebas específicas.
+Priorizar `$set`, `$unset`, `$inc`, `$addToSet`, `$pull` y variantes verificadas. P2 incluye find_one_and_update: un único comando atómico de servidor, con filtro, update, orden/proyección cuando corresponda, retorno anterior o posterior explícito y ausencia de coincidencia definida. No emular con find + update; probar reclamación condicional concurrente. El compilador preserva codificación, sesión y aliases. Pipelines y array filters se incorporan sólo con validación y pruebas específicas.
 
 ### 10.2 Persistencia por instancia
 
 El comportamiento por defecto, si se ofrece `save()`, DEBE enviar únicamente campos modificados respecto de una instantánea válida de lectura. El borrado de un campo y la asignación a null son operaciones distintas. Mutaciones anidadas y arrays se someten a una estrategia documentada; reemplazar un array completo puede generar conflictos aunque los campos exteriores sean disjuntos.
 
-Una instancia nueva debe usar inserción explícita; una instancia sin fotografía válida no se guarda mediante diff silencioso. El reemplazo completo exige `replace()` o una operación equivalente. El alcance inicial puede liberar primero actualizaciones explícitas, dejando el seguimiento profundo de instancias para un hito posterior.
+Una creación debe usar inserción explícita con un contrato apto o entidad completa (sección 6.3); una instancia sin fotografía válida no se guarda mediante diff silencioso. El reemplazo completo exige `replace()` o una operación equivalente. El alcance inicial puede liberar primero actualizaciones explícitas, dejando el seguimiento profundo de instancias para un hito posterior.
 
 Cambios disjuntos a escala de ruta BSON no se pisan si el operador no reemplaza su ancestro. Para la escritura sobre la misma ruta, Odeem no promete detección por defecto: una revisión optimista configurable compara la revisión esperada y la incrementa atómicamente. Un fallo por versión devuelve un conflicto explícito; no reintentar automáticamente transformaciones de negocio. Revisión y updates por filtro siguen un contrato coherente.
 
@@ -528,7 +543,7 @@ Los hooks arbitrarios no se equiparan a reglas declarativas. Un hook registra qu
 ```python
 async with db:
     async with transaction():
-        await Note.insert(note)
+        note = await Note.insert(NoteCreate(title="Draft", body="Text"))
         await Note.update().where(n.id.eq(note.id)).set(n.title, "Revised").one()
 ```
 
@@ -617,7 +632,7 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 | A18 | Conteo y lista | Predicados comparten compilación y resultados coherentes en datos estables | P4 |
 | A19 | Sin generación | Demostración funciona desde instalación y código fuente Python sin ejecutar generador | P1 |
 | A20 | Seguridad de origen | Dependencias del núcleo no incluyen FastAPI, CLI de generación o plataformas externas | P1 |
-| A21 | Sin contexto activo | Ejecutar CRUD, explain, cursores o índices reales falla antes de acceder al driver; construcción y compilación funcionan | P2 |
+| A21 | Sin contexto activo | Ejecutar CRUD, explain, cursores o índices reales sin ámbito ni using explícito compatible falla antes de acceder al driver; construcción y compilación funcionan | P2 |
 | A22 | Restauración | Al salir normalmente, por excepción o cancelación se restaura el contexto anterior; en ausencia de uno, la ejecución posterior falla | P2 |
 | A23 | Tareas independientes | Dos tareas concurrentes pueden activar el mismo Context o bases distintas sin contaminación; los tokens no se sobrescriben | P2 |
 | A24 | Vigencia heredada | Una tarea hija con frame heredado no puede comenzar nuevas operaciones tras cerrar el ámbito; una tarea independiente no se invalida | P2 |
@@ -627,14 +642,21 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 | A28 | Workspace reproducible | El único lockfile permite sincronización bloqueada; cada miembro declara sus dependencias y la raíz no se empaqueta | P0 |
 | A29 | Instalación independiente | Wheel y sdist construidas sin fuentes privadas funcionan en entorno limpio; núcleo no importa extensiones ni herramientas de desarrollo | Release |
 | A30 | Publicación controlada | Versión/tag/paquete coinciden; artefactos verificados y publicación manualmente autorizada con entorno de release | Release |
+| A31 | Contrato estático | Clase declarada comprobable en Pyright y usable en FastAPI; campo/tipo incompatible falla al construir contrato | P0 |
+| A32 | Creación | Entrada válida e inputs internos explícitos materializan id/fechas requeridos y devuelven entidad completa sin falsa nulabilidad | P0/P2 |
+| A33 | using=db | Resuelve destino explícito en ámbito gestionado, no evade transacción ni ámbito expirado | P2 |
+| A34 | Concurrencia | gather/TaskGroup rechazan acceso de tareas hijas a sesión transaccional propietaria | P2 |
+| A35 | Streaming | Cierre anticipado, abandono, excepción y cancelación no fugan ámbito ni reanudan cursor inválido | P2/P5 |
+| A36 | Modificación atómica | find_one_and_update ejecuta un comando; retorno antes/después y reclamación condicional concurrente correctos | P2 |
+| A37 | Go/No-Go | Comparación reproducible y spike con decisión explícita antes de P1 | P0 |
 
 ## 16. Plan de implementación
 
 | Fase | Entrega | Puerta de salida |
 | --- | --- | --- |
-| P0 — Viabilidad | Workspace uv mínimo, matriz de tipado, prototipos de campos, contratos y actualización | ADR del selector, alcance real de tipado y API candidata; A28 |
+| P0 — Viabilidad | Investigación comparativa primero; workspace mínimo y spikes de campos, contratos y creación | A07, A28, A31, A32 (forma de creación), A37; decisión Go/No-Go antes de P1 |
 | P1 — Metadata y contratos | Modelos offline, resolver, descriptores, modelos derivados y validación | A01–A02, A11–A12, A19–A20; suite sin MongoDB |
-| P2 — Persistencia inicial | ContextVar, ámbitos y vigencia, codec, IR, compiler, CRUD y sesión; prueba de aislamiento | A03–A04, A08–A09, A13–A14, A21–A26; integración real |
+| P2 — Persistencia inicial | ContextVar, ámbitos, codec, IR, compiler, CRUD explícito, find_one_and_update y sesión | A03–A04, A08–A09, A13–A14, A21–A26, A32–A36 (núcleo); integración real |
 | P3 — Estado y concurrencia | Diff parcial por instancia, revisión y replace explícito | A05–A06; casos concurrentes y anidados |
 | P4 — Esquema y consultas | Índices e inspección, referencias, conteo y paginación | A10, A15, A18, A27 |
 | P5 — Integraciones | Filtros tipados, adaptador FastAPI, herramientas de documentación | A16–A17; pruebas de política y OpenAPI |
@@ -642,7 +664,7 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 
 ### Primera publicación
 
-Un primer paquete experimental puede publicarse al cerrar P0–P2: la API explícita de escritura debe estar disponible; no exponer `save()` inseguro mientras no exista P3. El MVP funcional comprende P0–P4. P5–P6 son hitos posteriores; no bloquean la biblioteca base.
+El primer release experimental se limita a P0–P2: metadatos, contratos, contexto, IR, codec básico, CRUD explícito y modificación atómica. Las transacciones compatibles son garantía del ejecutor. P3–P6 son hoja de ruta posterior; no implementar diff, save(), inspector, referencias avanzadas, FastAPI, migraciones ni codegen para alcanzar el release. Workspace mínimo ahora, pipeline de publicación al acercarse el release.
 
 Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, política de contribuciones, objetivos y límites, ejemplos ejecutables, CI de unidad y MongoDB real, resultados de tipado, dependencias declaradas, changelog, instrucciones de seguridad y compatibilidad. Cumplir A29–A30 y seguir el pipeline de las secciones 4.3–4.4. No hay compromiso de fecha.
 
@@ -650,7 +672,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 
 | Alternativa | Evaluación | Decisión |
 | --- | --- | --- |
-| Usar un ODM existente sin extensión | Menor mantenimiento; menor control de semántica | Validar alternativas como ejercicio separado |
+| Usar un ODM existente o extenderlo | Menor mantenimiento potencial; comparar control y semántica | Investigación obligatoria antes de P1; véase RESEARCH.md |
 | Fork de otro ODM | Aprovecha implementación; hereda arquitectura y obligaciones de mantenimiento | No es estrategia inicial |
 | PyMongo puro | Máximo control; delega repetición y contratos al consumidor | Usarlo como transporte, no API única |
 | ODM completo con framework web | Integraciones rápidas; aumenta superficie y acoplamiento | Rechazado |
@@ -673,6 +695,16 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 | Generador opcional se vuelve indispensable | Media | Ejecutar suite y ejemplos sin generación en CI |
 | Rendimiento insuficiente | Desconocida | Baselines representativos antes de optimizaciones |
 | Nombre/licencia y mantenimiento | Media | Validar publicación, titularidad, avisos y responsables |
+
+### Semántica pendiente antes de estabilizar APIs
+
+- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico; no permitir que replace borre campos no conocidos silenciosamente. Aplazar replace si falta una política segura.
+- Codec: Decimal128, UUID y representación, datetimes naive frente a UTC, precisión y tipos desconocidos.
+- UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
+- Read/write concern, read preference y timeout por contexto/operación.
+- Paginación estable: orden total y desempate por identidad, cursor frente a offset, consistencia con escrituras concurrentes.
+- Herencia y uniones discriminadas: fuera del primer release hasta validar mapeo y metadata.
+- Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, pendiente de confirmar. Drafts actuales en español; API en inglés.
 
 ADRs prioritarios:
 

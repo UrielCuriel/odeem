@@ -1,6 +1,6 @@
 ---
 title: Odeem — Project Reference
-version: 0.2.0-draft
+version: 0.4.0-draft
 date: 2026-12-24
 status: Draft
 language: es
@@ -15,7 +15,7 @@ license_intent: Apache-2.0
 
 Odeem es una biblioteca de mapeo objeto-documento para MongoDB, diseñada desde cero para Python moderno. Su propósito es mejorar la experiencia de desarrollo mediante modelos declarativos, metadatos públicos, consultas explícitas y contratos derivados de una misma definición semántica.
 
-Este documento establece la identidad, el alcance y los compromisos del proyecto. El [Design Document](DESIGN.md) desarrolla la arquitectura y los criterios técnicos de implementación. Ambos son documentos vivos: describen una intención de diseño, no una biblioteca ya publicada ni una API implementada.
+Este documento establece la identidad, el alcance y los compromisos del proyecto. El [Design Document](DESIGN.md) desarrolla la arquitectura; [RESEARCH.md](RESEARCH.md) establece las pruebas previas. Ambos documentos comparten la línea base 0.4.0-draft; posteriores revisiones pueden avanzar independientemente y no corresponden a versiones de paquetes. Ambos son documentos vivos: describen una intención de diseño, no una biblioteca ya publicada ni una API implementada.
 
 ## 1. Identidad
 
@@ -119,7 +119,7 @@ from datetime import datetime
 from typing import Annotated
 from pydantic import EmailStr
 from odeem import (
-    Model, Id, Generated, UniqueIndex,
+    Model, Contract, Id, Generated, UniqueIndex,
     Internal, CreatedAt, UpdatedAt,
 )
 
@@ -132,13 +132,24 @@ class User(Model):
     updated_at: Annotated[datetime, UpdatedAt()]
 ```
 
-La creación, la modificación y la salida pueden declarar selecciones distintas, sin repetir tipos ni validación:
+La forma principal candidata para fronteras estáticas es una clase declarada que Odeem verifica contra el modelo. Repite la selección y las anotaciones que exige el análisis estático, pero no restricciones, aliases ni validadores compatibles.
 
 ```python
-UserCreate = User.contract(include=("name", "email"))
+class UserCreate(Contract[User]):
+    name: str
+    email: EmailStr
+
+class UserPublic(Contract[User]):
+    id: Id
+    name: str
+    email: EmailStr
+    created_at: datetime
+
+# Forma dinámica: validación runtime, no inferencia estática garantizada.
 UserPatch = User.contract(include=("name", "email"), partial=True)
-UserPublic = User.contract(include=("id", "name", "email", "created_at"))
 ```
+
+El estado persistido conserva identidad y fechas requeridas. Un contrato de creación excluye valores administrados; la inserción devuelve una entidad completa validada. Los datos de negocio adicionales obligatorios, como un hash, se suministran mediante una acción o contrato interno explícito, no se inventan. Los detalles de `Contract[T]` y la materialización se probarán en P0.
 
 La atribución de identidad, los campos generados y cualquier transformación de negocio siguen teniendo un responsable explícito. Los contratos externos deben rechazar campos no declarados y nunca heredan nuevas propiedades públicas automáticamente.
 
@@ -155,13 +166,13 @@ async with db:
     users = await query.to_list()
 ```
 
-El modelo y la consulta no guardan la conexión. Odeem resuelve el contexto activo al ejecutar una operación de persistencia; si no existe o ha expirado, rechaza la operación antes de acceder al driver.
+El modelo y la consulta no guardan la conexión. Odeem resuelve el contexto activo al ejecutar una operación de persistencia; si no existe o ha expirado, rechaza la operación antes de acceder al driver, salvo la alternativa explícita gestionada `await query.to_list(using=db)` para ausencia de ámbito. No puede evadir transacciones ni revivir ámbitos expirados.
 
 ### Contexto de ejecución
 
 **Models are defined, not initialized. The context belongs to execution, not the model.**
 
-Los modelos se definen sin inicializar una conexión. No hay un registro central obligatorio ni un paso de vinculación manual de cada modelo. La activación explícita de un ámbito mediante `async with db` es suficiente, y la selección implícita del contexto dentro de ese ámbito no constituye estado global.
+Los modelos se definen sin inicializar una conexión. No hay un registro central obligatorio ni un paso de vinculación manual de cada modelo. La activación explícita de un ámbito mediante `async with db` es suficiente, y la selección del contexto dentro del ámbito es estado ambiental delimitado por tarea, no una conexión global almacenada en el modelo.
 
 ```python
 async with production:
@@ -190,7 +201,7 @@ La implementación utilizará `ContextVar` y un control explícito de la vigenci
 
 ## 8. Política de compatibilidad
 
-El proyecto apunta a Python 3.14+ con una matriz de versiones explícitamente comprobadas. La compatibilidad se promete únicamente para versiones soportadas y verificadas; no se presumirá soporte automático de versiones futuras de Python, Pydantic, PyMongo o MongoDB.
+El proyecto apunta deliberadamente a Python 3.14+ por estrategia greenfield: priorizar el lenguaje moderno y reducir mantenimiento histórico, aceptando menor adopción inicial. No se afirma que sea técnicamente imposible en versiones anteriores. Se comprobará una matriz de versiones. La compatibilidad se promete únicamente para versiones soportadas y verificadas; no se presumirá soporte automático de versiones futuras de Python, Pydantic, PyMongo o MongoDB.
 
 Utilizar APIs públicas de las dependencias; cuando el comportamiento deseado no pueda obtenerse sin una interfaz privada o inestable, documentar la decisión y evaluar alternativas. Mantener una implementación Python pura como referencia funcional. Optimizaciones nativas solo después de pruebas comparativas.
 
@@ -207,15 +218,16 @@ No se necesita una plataforma comercial para sostener el objetivo de DX. No se g
 La primera versión se considera útil cuando un desarrollador pueda:
 
 1. Crear y validar modelos sin una conexión.
-2. Inspeccionar sus metadatos y construir contratos sin duplicar definiciones.
-3. Ejecutar el mismo modelo en múltiples ámbitos de contexto, sin registro manual y sin contaminar tareas. Las operaciones fuera de un ámbito activo fallan antes de acceder al driver.
+2. Inspeccionar metadatos y compartir reglas semánticas entre contratos, aunque se repitan las selecciones y anotaciones necesarias.
+3. Ejecutar el mismo modelo en múltiples ámbitos de contexto, sin registro manual y sin contaminar tareas. Las operaciones fuera de un ámbito activo y sin contexto explícito compatible fallan antes de acceder al driver.
 4. Expresar consultas y escrituras legibles con diagnósticos precisos.
 5. Probar qué se enviará a MongoDB antes de ejecutar.
-6. Conservar cambios independientes y detectar conflictos cuando se use revisión.
-7. Inspeccionar diferencias de índices sin efectos secundarios.
-8. Obtener una DX aceptable sin depender de generación de código.
+6. Ejecutar actualizaciones parciales explícitas y una búsqueda/modificación atómica.
+7. Obtener una DX aceptable sin generación obligatoria.
 
-No se declarará seguridad estática universal, mejoras de rendimiento ni fecha de lanzamiento hasta contar con evidencia. El primer hito es un prototipo verificable del sistema de campos, no una lista de funcionalidades implementadas.
+Diff, revisión optimista por instancia, inspección de índices, referencias avanzadas e integraciones se mantienen como hoja de ruta posterior.
+
+No se declarará seguridad estática universal, mejoras de rendimiento ni fecha de lanzamiento hasta contar con evidencia. La comparación de alternativas y el spike P0 con decisión Go/No-Go son prerrequisitos del núcleo; véase [RESEARCH.md](RESEARCH.md).
 
 ## 11. Estado
 
