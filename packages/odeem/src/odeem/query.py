@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 
 from .codec import decode, encode, utc_ms
-from .context import Context, Scope, _active, operation
+from .context import CODEC, Context, Scope, _active, operation
 from .contracts import Contract, materialize, plain
 from .errors import (
     ConflictingUpdateError,
@@ -220,6 +220,24 @@ class Find[M: Model, R: BaseModel]:
                 command.filter, session=scope.session
             )
 
+    async def explain(self, *, using: Context | None = None) -> Document:
+        """Plan real que elige el servidor. Para ver sólo el comando, usa `compile()`."""
+        command = self.compile()
+        find: Document = {"find": command.collection, "filter": command.filter}
+        if command.projection:
+            find["projection"] = command.projection
+        if command.sort:
+            find["sort"] = dict(command.sort)
+        find |= {"skip": command.skip, "limit": command.limit}
+        async with operation(using) as scope:
+            return await scope.context.database.command(
+                "explain",
+                find,
+                verbosity="queryPlanner",
+                codec_options=CODEC,
+                session=scope.session,
+            )
+
     @asynccontextmanager
     async def stream(self, *, using: Context | None = None) -> AsyncGenerator[Rows[R]]:
         """Cursor ligado al ámbito en que se abre; se cierra con el bloque o con el ámbito."""
@@ -296,7 +314,8 @@ async def insert[E: Model](
     elif internal:
         raise InvalidContractError("Los valores internos sólo acompañan a un contrato")
     elif isinstance(data, model):
-        entity = data
+        # La instancia pudo cambiar después de validarse; se comprueba antes de escribir.
+        entity = _load(model, model, encode(data))
     else:
         raise InvalidContractError(f"No es una entidad ni un contrato de {model.__name__}")
     document = encode(entity)
@@ -321,6 +340,7 @@ class Update[M: Model]:
     predicates: tuple[Expr[M], ...] = ()
     assignments: tuple[Assignment, ...] = ()
     order: tuple[Order[M], ...] = ()
+    unchecked: bool = False
 
     def where(self, *exprs: Expr[M]) -> Update[M]:
         return replace(self, predicates=_add_predicates(self.model, self.predicates, exprs))
@@ -330,6 +350,10 @@ class Update[M: Model]:
         for item in order:
             _own(self.model, item.model, "El orden")
         return replace(self, order=(*self.order, *order))
+
+    def without_model_validators(self) -> Update[M]:
+        """Acepta que esta escritura no ejecute los `@model_validator` del modelo."""
+        return replace(self, unchecked=True)
 
     def _assign(self, item: Assignment) -> Update[M]:
         _own(self.model, item.field.model, item.field)
@@ -392,6 +416,11 @@ class Update[M: Model]:
                     f"{item.field}: una actualización parcial no ejecuta @field_validator; "
                     "declara el validador en Annotated"
                 )
+            if (rules := metadata(model).model_validators) and not self.unchecked:
+                raise InvalidQueryError(
+                    f"{item.field}: una actualización parcial no puede comprobar {rules} de "
+                    f"{model.__name__}; si es deliberado, usa without_model_validators()"
+                )
         for other in paths:
             if path == other or path.startswith(f"{other}.") or other.startswith(f"{path}."):
                 raise ConflictingUpdateError(
@@ -440,6 +469,43 @@ class Update[M: Model]:
                 session=scope.session,
             )
         return None if document is None else _load(self.model, self.model, document)
+
+
+@dataclass(frozen=True, slots=True)
+class DeleteCommand:
+    collection: str
+    filter: Document
+
+
+@dataclass(frozen=True, slots=True)
+class Delete[M: Model]:
+    model: type[M]
+    predicates: tuple[Expr[M], ...] = ()
+
+    def where(self, *exprs: Expr[M]) -> Delete[M]:
+        return replace(self, predicates=_add_predicates(self.model, self.predicates, exprs))
+
+    def compile(self) -> DeleteCommand:
+        if not self.predicates:
+            raise InvalidQueryError("Un borrado necesita where()")
+        return DeleteCommand(self.model.__odeem_collection__, _filter(self.model, self.predicates))
+
+    async def one(self, *, using: Context | None = None) -> int:
+        """Borra a lo sumo un documento y devuelve cuántos borró."""
+        command = self.compile()
+        async with operation(using) as scope:
+            result = await scope.collection(command.collection).delete_one(
+                command.filter, session=scope.session
+            )
+        return result.deleted_count
+
+    async def many(self, *, using: Context | None = None) -> int:
+        command = self.compile()
+        async with operation(using) as scope:
+            result = await scope.collection(command.collection).delete_many(
+                command.filter, session=scope.session
+            )
+        return result.deleted_count
 
 
 def _steps(ref: FieldRef[Any, Any]) -> list[tuple[str, type[Embedded]]]:

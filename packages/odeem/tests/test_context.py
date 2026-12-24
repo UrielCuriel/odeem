@@ -44,6 +44,10 @@ async def test_without_context_fails_before_touching_the_driver() -> None:
     with pytest.raises(NoActiveContextError):
         await Tag.update().where(Tag.id.eq("a")).set(Tag.label, "b").one()
     with pytest.raises(NoActiveContextError):
+        await query.explain()
+    with pytest.raises(NoActiveContextError):
+        await Tag.delete().where(Tag.id.eq("a")).one()
+    with pytest.raises(NoActiveContextError):
         async with query.stream():
             pass
     with pytest.raises(NoActiveContextError):

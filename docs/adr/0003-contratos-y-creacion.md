@@ -30,7 +30,7 @@ class NotePatch(Contract[Note]):
 - El nombre y el tipo se escriben dos veces; es lo que el análisis estático exige.
 - Los contratos dinámicos (`Note.contract(...)`) sólo se validan en ejecución.
 
-## Abierto
-
-`@model_validator` no se ejecuta en actualizaciones parciales. Tampoco se detectan aún dos contratos con
-el mismo nombre y forma distinta.
+- Un modelo con `@model_validator` no admite actualizaciones parciales salvo con
+  `without_model_validators()`, porque no se puede comprobar la invariante sin leer la entidad.
+- El alias de un contrato (`Field(alias=...)`) es de la frontera, por ejemplo HTTP; el nombre en MongoDB
+  se declara en el modelo con `BsonName`.

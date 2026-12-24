@@ -32,7 +32,7 @@ from .errors import (
 
 type Document = dict[str, Any]
 
-_CODEC: CodecOptions[Document] = CodecOptions(
+CODEC: CodecOptions[Document] = CodecOptions(
     tz_aware=True, uuid_representation=UuidRepresentation.STANDARD
 )
 
@@ -63,7 +63,7 @@ class Scope:
             raise TransactionError("Sólo la tarea que abrió la transacción puede usarla")
 
     def collection(self, name: str) -> AsyncCollection[Document]:
-        return self.context.database.get_collection(name, codec_options=_CODEC)
+        return self.context.database.get_collection(name, codec_options=CODEC)
 
     @asynccontextmanager
     async def track(self) -> AsyncGenerator[None]:

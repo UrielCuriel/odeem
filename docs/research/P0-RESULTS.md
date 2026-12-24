@@ -8,15 +8,16 @@ design_baseline: 0.4.0-draft
 # Resultados del spike P0
 
 Los gates de tipado, contratos y contexto de [RESEARCH.md](../RESEARCH.md) §9 pasan con el prototipo de
-`packages/odeem`. **Esto no es todavía un Go:** la decisión (R4) necesita también el gate de alternativas
-(R0).
+`packages/odeem`. Uriel decidió **Go**
+([ADR-0009](../adr/0009-go-despues-de-p0.md)). Este documento describe P0; lo que cambió después está al
+final.
 
 | Gate | Resultado | Condición o límite |
 | --- | --- | --- |
 | Tipado (R1) | Pasa S01–S07 en Pyright estricto | Los campos se declaran `title: Attr[str]`, no `title: str` |
 | Contratos (R2) | Pasa | Un `@field_validator` del modelo no se hereda: se rechaza con un error |
 | Contexto (R3) | Pasa | Un generador que activa un contexto lo deja visible a su llamador mientras está suspendido |
-| Alternativas (R0) | Evaluado aparte, en `R0-COMPARATIVA.md` | La decisión es R4 |
+| Alternativas (R0) | Evaluado aparte, en `R0-COMPARATIVA.md` | Go en R4 |
 
 ## Entorno
 
@@ -124,7 +125,14 @@ ignoran al leer y se conservan al actualizar.
 A28 se cumple. La wheel también se instaló e importó en un entorno limpio, sin FastAPI; la sdist se
 construyó, pero no se probó instalada (A29).
 
-## Pendiente para decidir
+## Resuelto en P1 y P2
 
-- **R4:** Go, Replantear o No-Go, con este documento y el de R0.
-- Reglas de `@model_validator` en actualizaciones parciales.
+- `update()` rechaza un modelo con `@model_validator`, salvo que se pida `without_model_validators()`.
+- Dos contratos dinámicos del mismo modelo con igual nombre y distinta forma dan error. En las clases
+  declaradas no se comprueba, porque el mismo nombre en módulos distintos es legítimo.
+- Un tipo sin resolver, o un `Field(default=..., alias=...)` dentro de `Attr`, da un error claro.
+- `insert()` vuelve a validar la entidad antes de escribir, por si cambió después de crearse.
+- Se añadieron `delete()`, `explain()` y `contract_metadata()`.
+
+Queda un detalle conocido: redefinir en una subclase un campo heredado funciona, pero Pydantic emite el
+aviso "shadows an attribute in parent".

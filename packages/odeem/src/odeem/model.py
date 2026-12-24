@@ -13,7 +13,7 @@ from .meta import metadata
 if TYPE_CHECKING:
     from .context import Context
     from .contracts import Contract
-    from .query import Find, Update
+    from .query import Delete, Find, Update
 
 
 class Embedded(BaseModel):
@@ -47,7 +47,7 @@ class Model(Embedded):
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         if "id" not in cls.model_fields:
             raise InvalidModelError(f"{cls.__name__} necesita un campo `id`")
-        if clash := {"find", "update", "insert", "contract"} & cls.model_fields.keys():
+        if clash := {"find", "update", "delete", "insert", "contract"} & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: nombres reservados {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
 
@@ -62,6 +62,12 @@ class Model(Embedded):
         from .query import Update
 
         return Update(cls)
+
+    @classmethod
+    def delete(cls) -> Delete[Self]:
+        from .query import Delete
+
+        return Delete(cls)
 
     @classmethod
     async def insert(

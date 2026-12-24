@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import annotationlib
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
+from functools import cache
+from types import MappingProxyType
 from typing import Any, ClassVar, cast, get_args, get_origin
 
 from bson import ObjectId
@@ -13,7 +16,7 @@ from pydantic.fields import FieldInfo
 
 from .errors import InvalidContractError
 from .fields import Marker, NotPersisted
-from .meta import FieldMeta, annotate, embedded_in, is_union, metadata, unwrap
+from .meta import DESCRIPTION_FORMAT, FieldMeta, annotate, embedded_in, is_union, metadata, unwrap
 from .model import Embedded, Model
 
 
@@ -25,12 +28,16 @@ class _Omitted:
 OMITTED = _Omitted()
 
 
+def _omit() -> Any:
+    return OMITTED
+
+
 def omitted() -> Any:
     """Marca un campo como opcional por omisión, sin volverlo nullable.
 
     Leer un campo omitido lanza `AttributeError`; `provided()` sólo da los presentes.
     """
-    return Field(default_factory=lambda: OMITTED)
+    return Field(default_factory=_omit)
 
 
 class Contract[M: Embedded](BaseModel):
@@ -40,7 +47,9 @@ class Contract[M: Embedded](BaseModel):
     modelo las restricciones y validadores declarados en `Annotated`.
     """
 
-    model_config = ConfigDict(extra="forbid", from_attributes=True)
+    model_config = ConfigDict(
+        extra="forbid", from_attributes=True, validate_by_name=True, validate_by_alias=True
+    )
 
     __odeem_source__: ClassVar[type[Embedded] | None] = None
     __odeem_internal__: ClassVar[bool] = False
@@ -54,6 +63,12 @@ class Contract[M: Embedded](BaseModel):
         cls.__odeem_internal__ = internal or cls.__odeem_internal__
         if cls.__odeem_source__ is not None:
             _bind(cls, cls.__odeem_source__)
+
+    @classmethod
+    def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
+        super().__pydantic_init_subclass__(**kwargs)
+        if cls.model_config.get("extra") != "forbid":
+            raise InvalidContractError(f"{cls.__name__}: un contrato siempre rechaza extras")
 
     def model_post_init(self, context: Any, /) -> None:
         for name, value in list(self.__dict__.items()):
@@ -149,7 +164,100 @@ def _exposes_internal(tp: Any) -> bool:
     )
 
 
+# --------------------------------------------------------------------------- metadatos
+
+
+@dataclass(frozen=True, slots=True)
+class ContractFieldMeta:
+    name: str
+    alias: str | None
+    """Nombre en la frontera (p. ej. HTTP). Es independiente del nombre BSON."""
+    required: bool
+    omittable: bool
+    source: FieldMeta | None
+    """Campo del modelo; `None` si el contrato lo declara con `NotPersisted`."""
+
+
+@dataclass(frozen=True, slots=True)
+class ContractMeta:
+    contract: type[Contract[Any]]
+    source: type[Embedded]
+    internal: bool
+    fields: Mapping[str, ContractFieldMeta]
+    unchecked_validators: tuple[str, ...]
+    """`@model_validator` del modelo: el contrato no los ejecuta, la entidad completa sí."""
+
+    def describe(self) -> dict[str, Any]:
+        """Vista serializable a JSON, sin valores por defecto ni código."""
+        return {
+            "format": DESCRIPTION_FORMAT,
+            "contract": self.contract.__name__,
+            "source": self.source.__name__,
+            "internal": self.internal,
+            "unchecked_validators": list(self.unchecked_validators),
+            "fields": [
+                {
+                    "name": f.name,
+                    "alias": f.alias,
+                    "required": f.required,
+                    "omittable": f.omittable,
+                    "persisted": f.source is not None,
+                }
+                for f in self.fields.values()
+            ],
+        }
+
+
+@cache
+def contract_metadata(contract: type[Contract[Any]]) -> ContractMeta:
+    """Descriptor inmutable de un contrato, sin IO."""
+    source = contract.__odeem_source__
+    if source is None:
+        raise InvalidContractError(f"{contract.__name__} no indica su modelo: usa Contract[Modelo]")
+    meta = metadata(source)
+    return ContractMeta(
+        contract=contract,
+        source=source,
+        internal=contract.__odeem_internal__,
+        fields=MappingProxyType(
+            {
+                name: ContractFieldMeta(
+                    name=name,
+                    alias=info.alias,
+                    required=info.is_required(),
+                    omittable=info.default_factory is _omit,
+                    source=meta.fields.get(name),
+                )
+                for name, info in contract.model_fields.items()
+            }
+        ),
+        unchecked_validators=meta.model_validators,
+    )
+
+
+# --------------------------------------------------------------------------- derivación
+
+type _Shape = tuple[frozenset[str], bool, bool]
+_derived: dict[tuple[type[Embedded], str], tuple[_Shape, type[Contract[Any]]]] = {}
+
+
 def derive(
+    source: type[Embedded], name: str, include: tuple[str, ...], partial: bool, internal: bool
+) -> type[Contract[Any]]:
+    """Contrato dinámico. Una misma petición devuelve la misma clase."""
+    shape: _Shape = (frozenset(include), partial, internal)
+    if known := _derived.get((source, name)):
+        if known[0] != shape:
+            raise InvalidContractError(
+                f"{name}: {source.__name__} ya tiene un contrato con ese nombre y otra forma"
+            )
+        return known[1]
+    contract = _derive(source, name, include, partial, internal)
+    _derived[source, name] = (shape, contract)
+    return contract
+
+
+def _derive(
     source: type[Embedded], name: str, include: tuple[str, ...], partial: bool, internal: bool
 ) -> type[Contract[Any]]:
     meta = metadata(source)

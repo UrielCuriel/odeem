@@ -39,6 +39,9 @@ from .fields import (
 if TYPE_CHECKING:
     from .model import Embedded
 
+DESCRIPTION_FORMAT = 1
+"""Versión del formato de `describe()`."""
+
 type Managed = Literal["generated", "created_at", "updated_at"]
 _MANAGED: dict[type[Marker], Managed] = {
     Generated: "generated",
@@ -101,6 +104,7 @@ class FieldMeta:
     internal: bool
     managed: Managed | None
     unique: bool
+    has_default: bool
     embedded: type[Embedded] | None
     method_validators: tuple[str, ...]
     """`@field_validator` del modelo que afectan al campo."""
@@ -132,9 +136,14 @@ class ModelMeta:
         except KeyError:
             raise InvalidQueryError(f"{self.model.__name__} no tiene el campo {name!r}") from None
 
+    def resolve(self, path: str) -> tuple[FieldMeta, str]:
+        """Metadatos y ruta BSON de una ruta en texto, como `"author.name"`."""
+        return resolve(FieldRef(self.model, tuple(path.split("."))))
+
     def describe(self) -> dict[str, Any]:
-        """Vista serializable a JSON. No incluye defaults ni código."""
+        """Vista serializable a JSON. No incluye valores por defecto ni código."""
         return {
+            "format": DESCRIPTION_FORMAT,
             "model": self.model.__name__,
             "collection": self.collection,
             "fields": [
@@ -145,6 +154,8 @@ class ModelMeta:
                     if not get_args(f.annotation)
                     else str(f.annotation),
                     "required": f.required,
+                    "has_default": f.has_default,
+                    "embedded": f.embedded.__name__ if f.embedded else None,
                     "nullable": f.nullable,
                     "internal": f.internal,
                     "managed": f.managed,
@@ -158,6 +169,10 @@ class ModelMeta:
 @cache
 def metadata(model: type[Embedded]) -> ModelMeta:
     """Descriptor inmutable del modelo. Puro: no hace IO ni depende de un contexto."""
+    if not model.__pydantic_complete__ and not model.model_rebuild(raise_errors=False):
+        raise InvalidModelError(
+            f"{model.__name__} usa tipos que aún no existen; defínelos y llama a model_rebuild()"
+        )
     # `__pydantic_decorators__` está documentado en BaseModel, aunque su tipo es interno.
     decorators = model.__pydantic_decorators__
     fields: dict[str, FieldMeta] = {}
@@ -188,11 +203,18 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     markers = [m for m in meta if isinstance(m, Marker)]
     if any(_nested_marker(arg) for arg in get_args(base)):
         raise InvalidModelError(f"{where}: los marcadores van en el campo, no dentro de su tipo")
+    if any(isinstance(m, FieldInfo) and _field_only(m) for m in inner):
+        raise InvalidModelError(
+            f"{where}: Field() dentro de Attr sólo admite restricciones y descripción; usa "
+            "default() para el valor por defecto y BsonName() para el nombre en MongoDB"
+        )
     managed: list[Managed] = [_MANAGED[type(m)] for m in markers if type(m) in _MANAGED]
     if len(managed) > 1:
         raise InvalidModelError(f"{where}: más de una regla administrada")
     if managed and managed[0] != "generated" and base is not datetime:
         raise InvalidModelError(f"{where}: una fecha administrada debe ser datetime")
+    if managed and not issubclass(model, Model):
+        raise InvalidModelError(f"{where}: los valores administrados sólo se admiten en un Model")
     names = [m.name for m in markers if isinstance(m, BsonName)]
     if names and (not names[0] or names[0].startswith("$") or "." in names[0]):
         raise InvalidModelError(f"{where}: nombre BSON inválido")
@@ -209,10 +231,18 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
         internal=any(isinstance(m, Internal) for m in markers),
         managed=managed[0] if managed else None,
         unique=any(isinstance(m, UniqueIndex) for m in markers),
+        has_default=not info.is_required(),
         embedded=embedded_in(base),
         method_validators=tuple(
             key for key, d in validators.items() if name in d.info.fields or "*" in d.info.fields
         ),
+    )
+
+
+def _field_only(info: FieldInfo) -> bool:
+    """Atributos que Pydantic ignoraría en silencio al ir dentro de `Attr`."""
+    return not info.is_required() or any(
+        (info.alias, info.validation_alias, info.serialization_alias, info.exclude)
     )
 
 

@@ -1,6 +1,8 @@
 """R1 y R2 sin MongoDB: metadatos, contratos, creación y compilación."""
 
 import json
+import subprocess
+import sys
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -11,11 +13,13 @@ from odeem import (
     Attr,
     BsonName,
     Contract,
+    CreatedAt,
     Embedded,
     Id,
     Internal,
     Model,
     NotPersisted,
+    contract_metadata,
     materialize,
     metadata,
 )
@@ -26,7 +30,7 @@ from odeem.errors import (
     InvalidQueryError,
     InvalidValueError,
 )
-from pydantic import Field, ValidationError, field_validator
+from pydantic import Field, ValidationError, field_validator, model_validator
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
 
@@ -294,3 +298,130 @@ def test_update_guards() -> None:
 def test_patch_becomes_partial_update() -> None:
     command = Note.update().apply(NotePatch(subtitle=None)).compile(now=NOW)
     assert command.update["$set"].keys() == {"subtitle", "updated_at"}
+
+
+# ---------------------------------------------------------------- P1: declaraciones ambiguas
+
+
+@pytest.mark.filterwarnings("ignore::pydantic.warnings.UnsupportedFieldAttributeWarning")
+def test_field_options_that_pydantic_would_ignore_are_rejected() -> None:
+    for option in (Field(default=3), Field(alias="X"), Field(exclude=True)):
+        with pytest.raises(InvalidModelError, match="dentro de Attr"):
+
+            class Bad(Embedded):
+                x: Attr[Annotated[int, option]]
+
+
+def test_managed_values_need_a_model() -> None:
+    with pytest.raises(InvalidModelError, match="administrados"):
+
+        class Bad(Embedded):
+            at: Attr[Annotated[datetime, CreatedAt()]]
+
+
+def test_unresolved_types_fail_with_an_actionable_error() -> None:
+    class Waiting(Embedded):
+        other: Attr[DefinedLater]  # type: ignore[name-defined] # noqa: F821
+
+    with pytest.raises(InvalidModelError, match="model_rebuild"):
+        metadata(Waiting)
+
+
+def test_metadata_resolves_text_paths() -> None:
+    field, path = metadata(Note).resolve("author.name")
+    assert (field.name, path) == ("name", "author.n")
+    with pytest.raises(InvalidQueryError):
+        metadata(Note).resolve("author.nope")
+
+
+# ---------------------------------------------------------------- P1: contratos
+
+
+def test_contract_metadata() -> None:
+    meta = contract_metadata(NotePatch)
+    assert meta.source is Note and not meta.internal
+    title = meta.fields["title"]
+    assert title.omittable and not title.required
+    assert title.source is metadata(Note)["title"]
+    assert json.loads(json.dumps(meta.describe()))["contract"] == "NotePatch"
+
+
+def test_contract_inheritance_keeps_source_and_constraints() -> None:
+    class Detailed(NoteCreate):
+        views: int
+
+    assert contract_metadata(Detailed).source is Note
+    properties = Detailed.model_json_schema()["properties"]
+    assert properties["title"]["maxLength"] == 40 and properties["views"]["minimum"] == 0
+
+
+def test_boundary_alias_is_independent_from_bson_name() -> None:
+    class Aliased(Contract[Note]):
+        title: Annotated[str, Field(alias="noteTitle")]
+        body: str
+
+    data = Aliased.model_validate({"noteTitle": "a", "body": "b"})
+    note = materialize(Note, data, now=NOW)
+    assert Aliased.model_validate(note).model_dump(by_alias=True)["noteTitle"] == "a"
+    assert contract_metadata(Aliased).fields["title"].alias == "noteTitle"
+    assert Note.find().select(Aliased).compile().projection == {"t": 1, "body": 1, "_id": 0}
+
+
+def test_contract_cannot_accept_extras() -> None:
+    with pytest.raises(InvalidContractError, match="extras"):
+
+        class Open(Contract[Note]):
+            model_config = {"extra": "allow"}
+            title: str
+
+
+def test_dynamic_contract_names_are_stable() -> None:
+    first = Note.contract("Stable", include=("title", "body"))
+    assert Note.contract("Stable", include=("body", "title")) is first
+    with pytest.raises(InvalidContractError, match="otra forma"):
+        Note.contract("Stable", include=("title",))
+
+
+def test_growing_the_model_does_not_widen_a_contract() -> None:
+    class Wider(Note, collection="notes"):
+        secret: Attr[str]
+
+    assert set(NoteSummary.model_fields) == {"id", "title", "author", "created_at"}
+    assert "secret" not in str(Wider.find().select(NoteSummary).compile().projection)
+
+
+# ---------------------------------------------------------------- P2: invariantes y borrado
+
+
+class Range(Model):
+    id: Attr[str]
+    low: Attr[int]
+    high: Attr[int]
+
+    @model_validator(mode="after")
+    def ordered(self) -> Range:
+        if self.low > self.high:
+            raise ValueError("rango invertido")
+        return self
+
+
+def test_partial_update_does_not_skip_model_validators_silently() -> None:
+    update = Range.update().where(Range.id.eq("a")).set(Range.low, 9)
+    with pytest.raises(InvalidQueryError, match="ordered"):
+        update.compile(now=NOW)
+    assert update.without_model_validators().compile(now=NOW).update == {"$set": {"low": 9}}
+
+
+def test_delete_needs_a_filter() -> None:
+    with pytest.raises(InvalidQueryError):
+        Note.delete().compile()
+    assert Note.delete().where(Note.title.eq("a")).compile().filter == {"t": {"$eq": "a"}}
+
+
+def test_core_does_not_import_frameworks() -> None:
+    code = (
+        "import sys, odeem; "
+        "print([m for m in ('fastapi', 'starlette', 'uvicorn') if m in sys.modules])"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "[]"

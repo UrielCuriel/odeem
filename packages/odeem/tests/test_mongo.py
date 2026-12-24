@@ -9,9 +9,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from bson import Decimal128, ObjectId
-from models import Author, Note, NoteCreate, NotePatch, NoteSummary
+from models import Author, Note, NoteCreate, NotePatch, NoteSummary, Tag
 from odeem import Attr, BsonName, Context, Embedded, Model
 from odeem.errors import MultipleResultsError, NotFoundError
+from pydantic import ValidationError
 
 
 class Color(Enum):
@@ -124,3 +125,24 @@ async def test_no_indexes_are_created_implicitly(db: Context) -> None:
     async with db:
         await Note.insert(NoteCreate(title="a", body=""))
         assert list(await db.database["notes"].index_information()) == ["_id_"]
+
+
+async def test_delete_and_explain(db: Context) -> None:
+    async with db:
+        for key in "abc":
+            await Tag.insert(Tag(id=key, label="x"))
+        plan = await Tag.find().where(Tag.id.eq("a")).sort(Tag.label.asc()).explain()
+        assert plan["queryPlanner"]["parsedQuery"] == {"_id": {"$eq": "a"}}
+        by_label = Tag.delete().where(Tag.label.eq("x"))
+        assert await by_label.one() == 1
+        assert await by_label.many() == 2
+        assert await by_label.many() == 0
+
+
+async def test_mutated_entity_is_validated_before_writing(db: Context) -> None:
+    tag = Tag(id="a", label="b")
+    tag.label = 5  # type: ignore[assignment]
+    async with db:
+        with pytest.raises(ValidationError):
+            await Tag.insert(tag)
+        assert await Tag.find().count() == 0
