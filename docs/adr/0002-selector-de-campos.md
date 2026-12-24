@@ -1,6 +1,6 @@
 # ADR-0002 — Selector de campos
 
-- Estado: propuesto
+- Estado: aceptado por Uriel (2026-12-24)
 - Fecha: 2026-12-24
 - Evidencia: [P0-RESULTS.md](../research/P0-RESULTS.md), R1
 
@@ -34,6 +34,6 @@ class Note(Model, collection="notes"):
 ## Alternativas
 
 - `fields(Note)` con `col(n.title)`: conserva `title: str`, pero no detecta estáticamente campos de otro
-  modelo ni atraviesa subdocumentos opcionales. Es la opción de repuesto si `Attr` no convence.
+  modelo ni atraviesa subdocumentos opcionales. Descartada.
 - `Note.title == "x"`: devuelve `bool` para el analizador; detectar un valor incompatible depende de cada
   herramienta y de su modo estricto.

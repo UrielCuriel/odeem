@@ -57,7 +57,7 @@ cuenta como fallo, para que un caso negativo no se apruebe por un error ajeno.
 "Los tres" son Pyright, mypy y ty. Las formas con plugin, stubs o un namespace escrito a mano no se
 prototiparon: los criterios de P0 las excluyen como requisito.
 
-Se elige A ([ADR-0002](../adr/0002-selector-de-campos.md)). B conserva las anotaciones normales de
+Se elige A ([ADR-0002](../adr/0002-selector-de-campos.md), aceptado). B conserva las anotaciones normales de
 Pydantic, que es su ventaja real, pero no distingue el modelo al que pertenece un campo.
 
 En A, ty no detecta que se inserte un contrato de otro modelo (`Note.insert(OtherCreate(...))`).
@@ -127,6 +127,4 @@ construyó, pero no se probó instalada (A29).
 ## Pendiente para decidir
 
 - **R4:** Go, Replantear o No-Go, cuando exista el resultado de R0.
-- Aceptar o rechazar `Attr[T]`: es el cambio más visible frente a los ejemplos de REFERENCE.md y DESIGN.md,
-  que no se han modificado.
 - Reglas de `@model_validator` en actualizaciones parciales.
