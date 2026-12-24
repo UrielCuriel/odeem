@@ -1,0 +1,442 @@
+{
+ "biblioteca": "beanie3",
+ "entorno": {
+  "python": "3.14.6",
+  "so": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "beanie": "3.0.0b2",
+  "beanie-core": "0.9.10",
+  "fastapi": "0.168.4",
+  "lazy-model": null,
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "casos": {
+  "R01": {
+   "titulo": "Modelo completo válido/inválido sin MongoDB",
+   "hechos": {
+    "valido_sin_init": "ok: Note(id=None, title='Hola', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 14, 12, 300083, tzinfo=datetime.timezone.utc), updated_at=datetime.datetime(2026, 12, 24, 20, 14, 12, 300087, tzinfo=datetime.timezone.utc))",
+    "invalido_sin_init": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short",
+    "con_Link_sin_init": "ValidationError: 1 validation error for Linked\n  Value error, Linked has Link or BackLink fields, so init_beanie must run before an object of it is made [type=value_error, input_value={'title': 'x', 'tag': Obj...d7d142f2f2407a15473ce')}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+    "model_validate_sin_init": "ok: Note(id=None, title='a', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 14, 12, 300297, tzinfo=datetime.timezone.utc), updated_at=datetime.datetime(2026, 12, 24, 20, 14, 12, 300297, tzinfo=datetime.timezone.utc))"
+   }
+  },
+  "R02": {
+   "titulo": "Metadatos públicos sin conexión",
+   "hechos": {
+    "campos_pydantic": {
+     "id": [
+      "beanie.fields.BeanieObjectId | None",
+      "_id"
+     ],
+     "beanie_revision_id": [
+      "uuid.UUID | None",
+      "beanie_revision_id"
+     ],
+     "title": [
+      "<class 'str'>",
+      "title"
+     ],
+     "body": [
+      "<class 'str'>",
+      "body"
+     ],
+     "internal_tag": [
+      "<class 'str'>",
+      "itag"
+     ],
+     "status": [
+      "<class 'str'>",
+      "status"
+     ],
+     "meta": [
+      "<class '__main__.Meta'>",
+      "meta"
+     ],
+     "created_at": [
+      "<class 'datetime.datetime'>",
+      "created_at"
+     ],
+     "updated_at": [
+      "<class 'datetime.datetime'>",
+      "updated_at"
+     ]
+    },
+    "Clase.title_sin_init": "AttributeError: title",
+    "get_settings_sin_init": "CollectionNotInitializedError: Note is not set up.",
+    "get_collection_name_sin_init": "CollectionNotInitializedError: Note is not set up.",
+    "link_fields_sin_init": "ok: None",
+    "Settings.indexes_crudo": "ok: [{'name': 'code_a', 'unique': True, 'partialFilterExpression': {'kind': 'a'}, 'key': {'code': 1}}, {'name': 'code_b', 'unique': True, 'partialFilterExpression': {'kind': 'b'}, 'key': {'code': 1}}]"
+   }
+  },
+  "R06": {
+   "titulo": "Inspección de filtro/update sin ejecutar",
+   "hechos": {
+    "filtro_sin_init": "AttributeError: title",
+    "filtro_con_init": "ok: {'$and': [{'itag': 'x'}, {'meta.rating': {'$gt': 3}}]}",
+    "update_con_init": "ok: {'$set': {'itag': 'z'}}",
+    "comandos_enviados": [],
+    "valor_de_tipo_incorrecto": "ok: {'meta.rating': {'$gt': 'no soy int'}}",
+    "campo_inexistente": "AttributeError: titel",
+    "campo_anidado_inexistente": "UnknownFieldError: Note.meta.ratign: no field 'ratign' in Meta, did you mean 'rating'?"
+   }
+  },
+  "R03": {
+   "titulo": "Contratos: modelo como entrada y salida en FastAPI",
+   "hechos": {
+    "status_con_id_interno_y_extra": 200,
+    "respuesta": {
+     "_id": "5f5f5f5f5f5f5f5f5f5f5f5f",
+     "title": "a",
+     "body": "",
+     "itag": "inyectado",
+     "status": "new",
+     "meta": {
+      "source": "web",
+      "rating": 0
+     },
+     "created_at": "2000-01-01T00:00:00Z",
+     "updated_at": "2026-12-24T20:14:12.846564Z"
+    },
+    "campos_en_openapi": {
+     "BeanieObjectId": [],
+     "Meta": [
+      "rating",
+      "source"
+     ],
+     "Note-Input": [
+      "body",
+      "created_at",
+      "id",
+      "itag",
+      "meta",
+      "status",
+      "title",
+      "updated_at"
+     ],
+     "Note-Output": [
+      "_id",
+      "body",
+      "created_at",
+      "itag",
+      "meta",
+      "status",
+      "title",
+      "updated_at"
+     ]
+    },
+    "Field(exclude=True)_en_bson": {
+     "_id": "ObjectId('6b2d7d142f2f2407a15473d2')",
+     "title": "s"
+    }
+   }
+  },
+  "R04": {
+   "titulo": "Mismo modelo en dos bases simultáneas",
+   "hechos": {
+    "tras_init_a": "r0_a.plain",
+    "tras_init_b": "r0_b.plain",
+    "concurrente": {
+     "r0_a": [
+      "en r0_a"
+     ],
+     "r0_b": [
+      "en r0_b"
+     ]
+    },
+    "sin_bloque_escribe_en": [
+     "r0_b"
+    ],
+    "consulta_construida_en_a_ejecutada_fuera": [
+     "en r0_a"
+    ],
+    "base_no_registrada": "DatabaseMismatchError: Plain is not prepared for database 'r0_c'. Call `await add_database(db, document_models=[...])` for it once (for example when a tenant is created), or pass the database to init_beanie(databases=[...]).",
+    "tarea_hija_tras_cerrar_el_bloque_escribe_en": "ok: 'r0_a'"
+   }
+  },
+  "R07": {
+   "titulo": "Dos set encadenados y conflicto padre/hijo",
+   "hechos": {
+    "dos_Set_en_una_llamada": {
+     "update": {
+      "$set": {
+       "title": "t1",
+       "body": "b1"
+      }
+     },
+     "final": {
+      "_id": "ObjectId('6b2d7d152f2f2407a15473e1')",
+      "title": "t1",
+      "body": "b1"
+     }
+    },
+    "set().set()": {
+     "update": {
+      "$set": {
+       "title": "t2",
+       "body": "b2"
+      }
+     },
+     "final": {
+      "_id": "ObjectId('6b2d7d152f2f2407a15473e1')",
+      "title": "t2",
+      "body": "b2"
+     }
+    },
+    "padre_e_hijo": "WriteDriverError: write failed (code 40)",
+    "padre_e_hijo_llego_al_servidor": true
+   }
+  },
+  "R08": {
+   "titulo": "Cambios disjuntos de dos lectores y campos desconocidos",
+   "hechos": {
+    "comando_de_save": {
+     "update": "plain",
+     "ordered": true,
+     "updates": [
+      {
+       "q": {
+        "_id": "ObjectId('6b2d7d152f2f2407a15473e4')"
+       },
+       "u": {
+        "title": "de A",
+        "body": "b"
+       },
+       "multi": false,
+       "upsert": true
+      }
+     ],
+     "$db": "r0_a"
+    },
+    "save_por_defecto": {
+     "_id": "ObjectId('6b2d7d152f2f2407a15473e4')",
+     "title": "t",
+     "body": "de B"
+    },
+    "replace_conserva_desconocidos": false,
+    "comando_save_changes": {
+     "findAndModify": "tracked",
+     "query": {
+      "_id": "ObjectId('6b2d7d152f2f2407a15473e5')"
+     },
+     "new": true,
+     "update": {
+      "$set": {
+       "title": "de A"
+      }
+     },
+     "upsert": false,
+     "$db": "r0_a"
+    },
+    "save_changes_con_state_management": {
+     "_id": "ObjectId('6b2d7d152f2f2407a15473e5')",
+     "title": "de A",
+     "body": "de B",
+     "meta": {
+      "source": "web",
+      "rating": 0
+     }
+    },
+    "save_changes_anidado_disjunto": {
+     "source": "A",
+     "rating": 9
+    },
+    "use_revision_segundo_save": "RevisionConflictError: the Revised 6b2d7d152f2f2407a15473e6 was changed by someone else: its revision_id in the database is not the one of this copy",
+    "save_de_documento_borrado": "lo reinserta"
+   }
+  },
+  "R09": {
+   "titulo": "Índices parciales con las mismas claves",
+   "hechos": {
+    "Partial": {
+     "declarados": [
+      "code_a",
+      "code_b"
+     ],
+     "init": "ok: <beanie.InitResult object at 0x7f3bbb6116a0>",
+     "en_el_servidor": [
+      "_id_",
+      "code_b"
+     ]
+    },
+    "Ordered": {
+     "declarados": [
+      "ab",
+      "ba",
+      "a_bdesc"
+     ],
+     "init": "ok: <beanie.InitResult object at 0x7f3b99a07750>",
+     "en_el_servidor": [
+      "_id_",
+      "a_bdesc",
+      "ab",
+      "ba"
+     ]
+    },
+    "mismo_nombre_otras_opciones": "OperationFailureDriverError: the indexes ['email_1'] of the collection 'mail' cannot be created: the database holds an index with the same name and other options (code 86)",
+    "avisos_en_el_log": [
+     "Index on ('code',) is declared twice with different options, {'partialFilterExpression': {'kind': 'a'}, 'unique': True} and {'partialFilterExpression': {'kind': 'b'}, 'unique': True}; the later one is used."
+    ]
+   }
+  },
+  "R10": {
+   "titulo": "Fechas administradas y codificación",
+   "hechos": {
+    "save()": "actualiza updated_at",
+    "documento.set()": "NO actualiza updated_at",
+    "consulta.update()": "NO actualiza updated_at",
+    "find_many.update()": "NO actualiza updated_at",
+    "tipo_en_bson": "datetime",
+    "naive_con_microsegundos_leido": "datetime.datetime(2026, 1, 1, 12, 0, 0, 123000, tzinfo=FixedOffset(datetime.timedelta(0), 'UTC'))",
+    "hora_-06:00_leida": "datetime.datetime(2026, 1, 1, 18, 0, tzinfo=FixedOffset(datetime.timedelta(0), 'UTC'))",
+    "submodelo_en_update_crudo_del_odm": {
+     "source": "raw",
+     "rating": 2
+    },
+    "submodelo_en_coleccion_cruda": "InvalidDocument: Invalid document: cannot encode object: Meta(source='web', rating=0), of type: <class '__main__.Meta'>"
+   }
+  },
+  "R11": {
+   "titulo": "Referencia por id sin carga implícita",
+   "hechos": {
+    "bson": {
+     "_id": "ObjectId('6b2d7d152f2f2407a15473ef')",
+     "title": "0",
+     "tag": "DBRef('tags', ObjectId('6b2d7d152f2f2407a15473ee'))"
+    },
+    "consultas_al_leer_3": 1,
+    "tipo_sin_fetch": "Link",
+    "comandos_con_fetch_links": [
+     "aggregate"
+    ],
+    "tipo_con_fetch": "Tag",
+    "fetch_links_con_referencia_huerfana": "ok: [Linked(id=ObjectId('6b2d7d152f2f2407a15473ef'), title='0', tag=Link(Tag, DBRef('tags', ObjectId('6b2d7d152f2f2407a15473ee')))), Linked(id=ObjectId('6b2d7d152f2f2407a15473f0'), title='1', tag=Link(Tag, DBRef('tags', ObjectId('6b2d7d152f2f2407a15473ee')))), Linked(id=ObjectId('6b2d7d152f2f2407a15473f1'), title='2', tag=Link(Tag, DBRef('tags', ObjectId('6b2d7d152f2f2407a15473ee'))))]"
+   }
+  },
+  "R12": {
+   "titulo": "Filtro, orden, proyección y conteo con alias",
+   "hechos": {
+    "titulos": [
+     "n4",
+     "n2"
+    ],
+    "conteo_con_limit_2": 2,
+    "proyeccion": [
+     "Vista(title='n0', internal_tag='a')"
+    ],
+    "orden_por_nombre_python": [
+     "n0",
+     "n1",
+     "n2",
+     "n3",
+     "n4",
+     "n5"
+    ],
+    "comandos": [
+     {
+      "find": "notes",
+      "filter": {
+       "itag": "a"
+      },
+      "sort": {
+       "title": -1
+      },
+      "projection": {
+       "_id": 1,
+       "_revision_id": 1,
+       "title": 1,
+       "body": 1,
+       "itag": 1,
+       "status": 1,
+       "meta": 1,
+       "created_at": 1,
+       "updated_at": 1
+      },
+      "limit": 2,
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": "a"
+        }
+       },
+       {
+        "$limit": 2
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "find": "notes",
+      "filter": {
+       "itag": "a"
+      },
+      "sort": {
+       "title": 1
+      },
+      "projection": {
+       "title": 1,
+       "itag": 1
+      },
+      "$db": "r0_a"
+     },
+     {
+      "find": "notes",
+      "filter": {},
+      "sort": {
+       "internal_tag": -1,
+       "title": 1
+      },
+      "projection": {
+       "_id": 1,
+       "_revision_id": 1,
+       "title": 1,
+       "body": 1,
+       "itag": 1,
+       "status": 1,
+       "meta": 1,
+       "created_at": 1,
+       "updated_at": 1
+      },
+      "$db": "r0_a"
+     }
+    ]
+   }
+  },
+  "R13": {
+   "titulo": "find_one_and_update y reclamación concurrente",
+   "hechos": {
+    "comandos": [
+     "findAndModify"
+    ],
+    "enviados": 25,
+    "ganados": 10,
+    "distintos": 10,
+    "sin_documento": 15,
+    "devuelve_antes": 0,
+    "con_sort": "ok: Note(id=ObjectId('6b2d7d162f2f2407a1547403'), title='n9', body='', internal_tag='default', status='taken', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 14, 14, 191000, tzinfo=FixedOffset(datetime.timedelta(0), 'UTC')), updated_at=datetime.datetime(2026, 12, 24, 20, 14, 14, 191000, tzinfo=FixedOffset(datetime.timedelta(0), 'UTC')))"
+   }
+  },
+  "R14": {
+   "titulo": "Transacción real, rollback y servidor sin soporte",
+   "hechos": {
+    "quedan_tras_rollback": [
+     "olvidé la sesión"
+    ],
+    "standalone": "OperationFailureDriverError: operation failed (code 20)"
+   }
+  }
+ }
+}

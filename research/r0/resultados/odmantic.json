@@ -1,0 +1,327 @@
+{
+ "biblioteca": "odmantic",
+ "entorno": {
+  "python": "3.14.6",
+  "so": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "odmantic": "1.1.0",
+  "motor": "3.7.1",
+  "fastapi": "0.168.4",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "casos": {
+  "R01": {
+   "titulo": "Modelo completo válido/inválido sin MongoDB",
+   "hechos": {
+    "valido": "ok: Note(id=ObjectId('6b2d7d1126d951564ff88c24'), title='Hola', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 14, 9, 663000, tzinfo=datetime.timezone.utc), updated_at=datetime.datetime(2026, 12, 24, 20, 14, 9, 663000, tzinfo=datetime.timezone.utc))",
+    "invalido": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short",
+    "referencia_por_id": "ValidationError: 1 validation error for Linked\ntag\n  Input should be a valid dictionary or instance of Tag [type=model_type, input_value=ObjectId('6b2d7d1126d951564ff88c26'), input_type=ObjectId]\n    For further information visit https://errors.pydantic.dev/2.14/v/model_type",
+    "Optional_nativo_X_|_None": "ok: Opt(id=ObjectId('6b2d7d1126d951564ff88c28'), a=None)"
+   }
+  },
+  "R02": {
+   "titulo": "Metadatos públicos sin conexión",
+   "hechos": {
+    "campos_pydantic": {
+     "title": [
+      "<class 'str'>",
+      null
+     ],
+     "body": [
+      "<class 'str'>",
+      null
+     ],
+     "internal_tag": [
+      "<class 'str'>",
+      null
+     ],
+     "status": [
+      "<class 'str'>",
+      null
+     ],
+     "meta": [
+      "<class '__main__.Meta'>",
+      null
+     ],
+     "created_at": [
+      "<class 'odmantic.bson._datetime'>",
+      null
+     ],
+     "updated_at": [
+      "<class 'odmantic.bson._datetime'>",
+      null
+     ],
+     "id": [
+      "<class 'odmantic.bson.ObjectId'>",
+      null
+     ]
+    },
+    "coleccion_con_+Modelo": "ok: 'notes'",
+    "clave_bson_con_+Campo": "ok: 'itag'",
+    "__odm_fields__ (no documentado)": "ok: ['body', 'created_at', 'id', 'internal_tag', 'meta', 'status', 'title', 'updated_at']",
+    "indices_declarados": "ok: None"
+   }
+  },
+  "R06": {
+   "titulo": "Inspección de filtro/update sin ejecutar",
+   "hechos": {
+    "filtro": "ok: {'$and': (QueryExpression({'itag': {'$eq': 'x'}}), QueryExpression({'meta.rating': {'$gt': 3}}))}",
+    "valor_de_tipo_incorrecto": "ok: {'meta.rating': {'$gt': 'no soy int'}}",
+    "campo_inexistente": "AttributeError: titel",
+    "campo_anidado_inexistente": "AttributeError: attribute ratign not found in Meta",
+    "constructor_de_updates": "no existe API de update por consulta"
+   }
+  },
+  "R03": {
+   "titulo": "Contratos: modelo como entrada y salida en FastAPI",
+   "hechos": {
+    "status_con_id_interno_y_extra": 200,
+    "respuesta": {
+     "title": "a",
+     "body": "",
+     "internal_tag": "inyectado",
+     "status": "new",
+     "meta": {
+      "source": "web",
+      "rating": 0
+     },
+     "created_at": "2000-01-01T00:00:00Z",
+     "updated_at": "2026-12-24T20:14:10.093000Z",
+     "id": "5f5f5f5f5f5f5f5f5f5f5f5f"
+    },
+    "campos_en_openapi": {
+     "Meta": [
+      "rating",
+      "source"
+     ],
+     "Note": [
+      "body",
+      "created_at",
+      "id",
+      "internal_tag",
+      "meta",
+      "status",
+      "title",
+      "updated_at"
+     ]
+    },
+    "Field(exclude=True)": "TypeError: Field() got an unexpected keyword argument 'exclude'",
+    "patch": "model_update(patch_model) documentado, con un BaseModel escrito a mano"
+   }
+  },
+  "R04": {
+   "titulo": "Mismo modelo en dos bases simultáneas",
+   "hechos": {
+    "concurrente": {
+     "r0_a": [
+      "en r0_a"
+     ],
+     "r0_b": [
+      "en r0_b"
+     ]
+    }
+   }
+  },
+  "R07": {
+   "titulo": "Dos set encadenados y conflicto padre/hijo",
+   "hechos": {
+    "save_tras_dos_asignaciones": {
+     "$set": {
+      "title": "t1",
+      "body": "b1"
+     }
+    },
+    "update_por_consulta": "no disponible; se usa get_collection() con PyMongo/Motor"
+   }
+  },
+  "R08": {
+   "titulo": "Cambios disjuntos de dos lectores y campos desconocidos",
+   "hechos": {
+    "comando_de_save": {
+     "update": "plain",
+     "ordered": true,
+     "updates": [
+      {
+       "q": {
+        "_id": "ObjectId('6b2d7d1226d951564ff88c38')"
+       },
+       "u": {
+        "$set": {
+         "title": "de A"
+        }
+       },
+       "multi": false,
+       "upsert": true
+      }
+     ],
+     "$db": "r0_a"
+    },
+    "save_por_defecto": {
+     "_id": "ObjectId('6b2d7d1226d951564ff88c38')",
+     "body": "de B",
+     "title": "de A",
+     "otro_servicio": 1
+    },
+    "submodelo_disjunto": {
+     "source": "web",
+     "rating": 9
+    },
+    "revision_optimista": "no disponible",
+    "save_de_documento_borrado": {
+     "_id": "ObjectId('6b2d7d1226d951564ff88c3a')",
+     "title": "cambio"
+    }
+   }
+  },
+  "R09": {
+   "titulo": "Índices parciales con las mismas claves",
+   "hechos": {
+    "configure_database": "ok: None",
+    "en_el_servidor": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ],
+    "mismo_nombre_otras_opciones": "OperationFailure: An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation. Requested index: { v: 2, unique: true, key: { email: 1 }, name: \"email_1\" }, existing index: { v: 2, key: { email: 1 }, name: \"email_1\" }, full error: {'ok': 0.0, 'errmsg': 'An existing index has the sa",
+    "con_update_existing_indexes": "ok: None",
+    "avisos_en_el_log": []
+   }
+  },
+  "R10": {
+   "titulo": "Fechas administradas y codificación",
+   "hechos": {
+    "save()": "NO actualiza updated_at",
+    "naive_con_microsegundos": "ok: datetime.datetime(2026, 1, 1, 12, 0, 0, 123000)",
+    "hora_-06:00": "ValidationError: 1 validation error for Note\ncreated_at\n  Value error, datetime objects must be naive (no timezone info) [type=value_error, input_value=datetime.datetime(2026, 1...ays=-1, seconds=64800))), input_type=datetime]\n    For further information visit https://errors.pydantic.dev/2.14/v/value_error",
+    "submodelo_en_coleccion_cruda": "InvalidDocument: Invalid document: cannot encode object: Meta(source='web', rating=0), of type: <class '__main__.Meta'>"
+   }
+  },
+  "R11": {
+   "titulo": "Referencia por id sin carga implícita",
+   "hechos": {
+    "comandos_al_guardar_3": [
+     "update",
+     "update",
+     "update"
+    ],
+    "bson": {
+     "_id": "ObjectId('6b2d7d1226d951564ff88c42')",
+     "tag": "ObjectId('6b2d7d1226d951564ff88c41')",
+     "title": "0"
+    },
+    "comandos_al_leer_3": [
+     [
+      "aggregate",
+      [
+       "$match",
+       "$lookup",
+       "$unwind"
+      ]
+     ]
+    ],
+    "tipo_leido": "Tag",
+    "leer_solo_el_id": "no disponible: Reference() siempre añade $lookup",
+    "referencia_huerfana": "DocumentParsingError: 1 validation error for Linked\ntag\n  Referenced document not found for foreign key 'tag' [type=odmantic::referenced_document_not_found, input_value={'_id': ObjectId('6b2d7d1...ff88c42'), 'title': '0'}, input_type=dict]"
+   }
+  },
+  "R12": {
+   "titulo": "Filtro, orden, proyección y conteo con alias",
+   "hechos": {
+    "titulos": [
+     "n4",
+     "n2"
+    ],
+    "conteo": 3,
+    "proyeccion": "no disponible en find()",
+    "orden_con_alias": [
+     "n1",
+     "n3",
+     "n5",
+     "n0",
+     "n2",
+     "n4"
+    ],
+    "comandos": [
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": {
+          "$eq": "a"
+         }
+        }
+       },
+       {
+        "$sort": {
+         "title": -1
+        }
+       },
+       {
+        "$limit": 2
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": {
+          "$eq": "a"
+         }
+        }
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {}
+       },
+       {
+        "$sort": {
+         "itag": -1,
+         "title": 1
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     }
+    ]
+   }
+  },
+  "R13": {
+   "titulo": "find_one_and_update y reclamación concurrente",
+   "hechos": {
+    "via": "get_collection() + model_validate_doc()",
+    "ganados": 10,
+    "distintos": 10
+   }
+  },
+  "R14": {
+   "titulo": "Transacción real, rollback y servidor sin soporte",
+   "hechos": {
+    "quedan_tras_rollback": [
+     "usé engine y no la transacción"
+    ],
+    "standalone": "OperationFailure: Transaction numbers are only allowed on a replica set member or mongos, full error: {'ok': 0.0, 'errmsg': 'Transaction numbers are only allowed on a replica set member or mongos', 'code': 20, 'codeName': 'IllegalOperation'}"
+   }
+  }
+ }
+}

@@ -1,0 +1,106 @@
+{
+ "biblioteca": "mongoengine",
+ "versiones": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "casos": {
+  "T1": {
+   "esperado": "ok",
+   "pyright_standard": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "cumple",
+   "ty": "NO cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T2": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "NO cumple",
+   "ty": "cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T3": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "NO cumple",
+   "ty": "cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T4": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "NO cumple",
+   "ty": "cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T5": {
+   "esperado": "ok",
+   "pyright_standard": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "NO cumple: error: Expression is of type \"Any\", not \"Note | None\"  [assert-type]",
+   "ty": "NO cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T6": {
+   "esperado": "ok",
+   "pyright_standard": "NO cumple: \"assert_type\" mismatch: expected \"str\" but received \"Self@BaseField | Unknown\"",
+   "pyright_strict": "NO cumple: \"assert_type\" mismatch: expected \"str\" but received \"Self@BaseField | Unknown\"",
+   "mypy_strict": "NO cumple: error: Expression is of type \"Any\", not \"str\"  [assert-type]",
+   "ty": "NO cumple: error[type-assertion-failure] Type `Unknown` does not match asserted type `str`"
+  },
+  "T7": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T9": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "NO cumple",
+   "ty": "cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T10": {
+   "esperado": "ok",
+   "pyright_standard": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "cumple",
+   "ty": "NO cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T11": {
+   "esperado": "ok",
+   "pyright_standard": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "NO cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "cumple",
+   "ty": "NO cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T12": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "cumple: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "NO cumple",
+   "ty": "cumple: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T13": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  }
+ },
+ "errores_fuera_de_los_casos": {
+  "pyright_standard": {},
+  "pyright_strict": {
+   "3": "Stub file not found for \"mongoengine\""
+  },
+  "mypy_strict": {
+   "3": "error: Skipping analyzing \"mongoengine\": module is installed, but missing library stubs or py.typed marker  [import-untyped]",
+   "6": "error: Class cannot subclass \"EmbeddedDocument\" (has type \"Any\")  [misc]",
+   "10": "error: Class cannot subclass \"Document\" (has type \"Any\")  [misc]"
+  },
+  "ty": {}
+ }
+}

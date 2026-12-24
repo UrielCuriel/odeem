@@ -1,0 +1,100 @@
+{
+ "biblioteca": "mongoz",
+ "versiones": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "casos": {
+  "T1": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T2": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T3": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T4": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Type of \"update\" is partially unknown",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T5": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T6": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T7": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "pyright_strict": "cumple: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "mypy_strict": "cumple: error: Argument \"title\" to \"Note\" has incompatible type \"int\"; expected \"str\"  [arg-type]",
+   "ty": "cumple: error[invalid-argument-type] Argument is incorrect: Expected `LaxStr`, found `Literal[1]`"
+  },
+  "T8": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T10": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T11": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "NO cumple: Type of \"update\" is partially unknown",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T12": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T13": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  }
+ },
+ "errores_fuera_de_los_casos": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

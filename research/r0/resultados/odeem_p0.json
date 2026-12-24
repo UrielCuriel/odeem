@@ -1,0 +1,102 @@
+{
+ "biblioteca": "odeem_p0",
+ "entorno": {
+  "python": "3.14.6",
+  "so": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "odeem": "0.0.0",
+  "fastapi": "0.168.4",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "casos": {
+  "R01": {
+   "titulo": "Modelo completo válido/inválido sin MongoDB",
+   "hechos": {
+    "valido": "ok: Note(id=ObjectId('6b2d7ef4a3e58d57ab9db3b1'), title='Hola', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc), updated_at=datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc))",
+    "invalido": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+   }
+  },
+  "R02": {
+   "titulo": "Metadatos públicos sin conexión",
+   "hechos": {
+    "descriptor": "ok: FieldMeta(name='internal_tag', bson_name='itag', annotation=<class 'str'>, metadata=(Internal(), BsonName(name='itag')), required=False, nullable=False, internal=True, managed=None, unique=False, embedded=None, method_validators=())"
+   }
+  },
+  "R03": {
+   "titulo": "Contratos en FastAPI",
+   "hechos": {
+    "valido": 200,
+    "restriccion_heredada": 422,
+    "campo_interno": 422,
+    "declarar_campo_interno": "InvalidContractError: Mala.internal_tag es interno; usa internal=True si es deliberado"
+   }
+  },
+  "R04": {
+   "titulo": "Mismo modelo en dos bases simultáneas",
+   "hechos": {
+    "concurrente": {
+     "r0_a": [
+      "en r0_a"
+     ],
+     "r0_b": [
+      "en r0_b"
+     ]
+    },
+    "sin_bloque": "NoActiveContextError: No hay contexto activo; usa `async with contexto:` o pasa `using=contexto`",
+    "consulta_construida_en_a_ejecutada_en_b": [
+     "en r0_b"
+    ],
+    "tarea_hija_tras_cerrar_el_bloque": "ExpiredContextError: El ámbito ya se cerró; activa uno propio en esta tarea o espera la tarea dentro del bloque"
+   }
+  },
+  "R06": {
+   "titulo": "Inspección de filtro/update sin ejecutar",
+   "hechos": {
+    "filtro": "ok: FindCommand(collection='notes', filter={'itag': {'$eq': 'x'}}, projection=None, sort=(), skip=0, limit=0)",
+    "valor_de_tipo_incorrecto": "InvalidValueError: Note.status: valor incompatible (string_type)"
+   }
+  },
+  "R07": {
+   "titulo": "Dos set encadenados y conflicto padre/hijo",
+   "hechos": {
+    "final": [
+     "t1",
+     "b1"
+    ],
+    "updated_at_cambia": true,
+    "misma_ruta": "ConflictingUpdateError: Note: 'title' y 'title' se pisan"
+   }
+  },
+  "R12": {
+   "titulo": "Orden, conteo con alias",
+   "hechos": {
+    "orden_con_alias": [
+     "n1",
+     "n3",
+     "n5",
+     "n0",
+     "n2",
+     "n4"
+    ],
+    "conteo": 3,
+    "conteo_con_limit_2": "ok: 2"
+   }
+  },
+  "R13": {
+   "titulo": "find_one_and_update y reclamación concurrente",
+   "hechos": {
+    "ganados": 10,
+    "distintos": 10
+   }
+  },
+  "R14": {
+   "titulo": "Transacción real, rollback y servidor sin soporte",
+   "hechos": {
+    "quedan_tras_rollback": [],
+    "standalone": "UnsupportedTransactionError: MongoDB debe ser un replica set o un clúster fragmentado",
+    "escrito_en_standalone": 0
+   }
+  }
+ }
+}

@@ -1,0 +1,234 @@
+{
+ "biblioteca": "mongoz",
+ "entorno": {
+  "python": "3.14.6",
+  "so": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "mongoz": "0.15.0",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "casos": {
+  "R01": {
+   "titulo": "Modelo completo válido/inválido sin MongoDB",
+   "hechos": {
+    "valido": "ok: Plain(id=None)",
+    "valido_con_fechas": "ok: Note(id=None)",
+    "invalido": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+   }
+  },
+  "R02": {
+   "titulo": "Metadatos públicos sin conexión",
+   "hechos": {
+    "campos": {
+     "id": [
+      "mongoz.core.db.fields.core.ObjectId | None",
+      "_id"
+     ],
+     "title": [
+      "<class 'str'>",
+      "title"
+     ],
+     "body": [
+      "str | None",
+      "body"
+     ],
+     "internal_tag": [
+      "str | None",
+      "itag"
+     ],
+     "status": [
+      "str | None",
+      "status"
+     ],
+     "info": [
+      "__main__.Meta_ | None",
+      "info"
+     ],
+     "created_at": [
+      "datetime.datetime | None",
+      "created_at"
+     ],
+     "updated_at": [
+      "datetime.datetime | None",
+      "updated_at"
+     ]
+    },
+    "coleccion": "ok: 'notes'",
+    "indices": "ok: ['code_a', 'code_b']"
+   }
+  },
+  "R04": {
+   "titulo": "Mismo modelo en dos bases simultáneas",
+   "hechos": {
+    "using()": {
+     "r0_a": [
+      "en r0_a"
+     ],
+     "r0_b": [
+      "en r0_b"
+     ]
+    },
+    "contexto_ambiental": "no: hay que propagar using() en cada consulta"
+   }
+  },
+  "R06": {
+   "titulo": "Inspección de filtro/update sin ejecutar",
+   "hechos": {
+    "filtro_interno": "ok: [{'$match': {'itag': {$eq: 'x'}}}]",
+    "Q": "ok: <mongoz.core.db.querysets.expressions.Expression object at 0x7f9a205f3390>",
+    "valor_de_tipo_incorrecto": "FieldDefinitionError: Field 'info' has no document relation",
+    "campo_inexistente": "ok: [{'$match': {'titel': {$eq: 'a'}}}]"
+   }
+  },
+  "R07": {
+   "titulo": "Dos campos en un update",
+   "hechos": {
+    "update": {
+     "$set": {
+      "title": "t1",
+      "body": "b1"
+     }
+    },
+    "final": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b7284c')",
+     "title": "t1",
+     "body": "b1"
+    },
+    "campo_inexistente": "InvalidKeyError: Unknown or immutable update field 'titel' for Plain",
+    "tipo_incorrecto": "ValidationError: 1 validation error for Plain\ntitle\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type",
+    "alias": "ok: Note(id=6b2d7e5dae9490fa28b7284d)",
+    "update_con_alias": [
+     {
+      "$set": {
+       "itag": "z"
+      }
+     }
+    ]
+   }
+  },
+  "R08": {
+   "titulo": "Cambios disjuntos de dos lectores y campos desconocidos",
+   "hechos": {
+    "save_por_defecto": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b7284f')",
+     "title": "t",
+     "body": "de B",
+     "otro_servicio": 1
+    },
+    "update_por_campos": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b7284f')",
+     "title": "A2",
+     "body": "B2",
+     "otro_servicio": 1
+    },
+    "save_de_documento_borrado": "DocumentNotFound: Document not found."
+   }
+  },
+  "R09": {
+   "titulo": "Índices parciales con las mismas claves",
+   "hechos": {
+    "plan": "ok: IndexPlan(entries=(IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_a', reason='declared index is missing', desired=Index({'code': <Order.ASCENDING: 1>}, partialFilterExpression={'kind': 'a'}, name='code_a', background=False, sparse=False, unique=True), existing=None), IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_b', reason='declared index is missing', desir",
+    "check_indexes": "ok: IndexPlan(entries=(IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_a', reason='declared index is missing', desired=Index({'code': <Order.ASCENDING: 1>}, partialFilterExpression={'kind': 'a'}, name='code_a', background=False, sparse=False, unique=True), existing=None), IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_b', reason='declared index is missing', desir",
+    "en_el_servidor": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ],
+    "avisos_en_el_log": []
+   }
+  },
+  "R10": {
+   "titulo": "Fechas administradas y codificación",
+   "hechos": {
+    "al_crear": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b72852')",
+     "title": "a",
+     "body": "",
+     "itag": "default",
+     "status": "new",
+     "info": {
+      "source": "web",
+      "rating": 0
+     },
+     "created_at": "datetime.datetime(2026, 12, 24, 20, 19, 41, 708000)",
+     "updated_at": "datetime.datetime(2026, 12, 24, 20, 19, 41, 708000)"
+    },
+    "documento.update()": "NO actualiza updated_at",
+    "consulta.update()": "NO actualiza updated_at",
+    "save()": "NO actualiza updated_at",
+    "hora_-06:00_leida": "datetime.datetime(2026, 1, 1, 18, 0)"
+   }
+  },
+  "R12": {
+   "titulo": "Filtro, orden, proyección y conteo con alias",
+   "hechos": {
+    "filtro_con_alias": [
+     "n4",
+     "n2"
+    ],
+    "conteo": 3,
+    "comandos": [
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": {
+          "$eq": "a"
+         }
+        }
+       },
+       {
+        "$sort": {
+         "title": -1
+        }
+       },
+       {
+        "$limit": 2
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": {
+          "$eq": "a"
+         }
+        }
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     }
+    ]
+   }
+  },
+  "R13": {
+   "titulo": "find_one_and_update",
+   "hechos": {
+    "metodo": "no expuesto; se usa collection.driver"
+   }
+  },
+  "R14": {
+   "titulo": "Transacción real y rollback",
+   "hechos": {
+    "quedan_tras_rollback": [
+     "olvidé la sesión"
+    ]
+   }
+  }
+ }
+}

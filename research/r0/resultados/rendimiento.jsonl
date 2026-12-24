@@ -1,0 +1,10 @@
+{"biblioteca": "pymongo", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 7.6, "min_ms": 7.0, "max_ms": 8.4}
+{"biblioteca": "pymongo_pydantic", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 24.3, "min_ms": 17.6, "max_ms": 48.3}
+{"biblioteca": "beanie2", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 77.4, "min_ms": 60.4, "max_ms": 89.2}
+{"biblioteca": "beanie3", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 131.7, "min_ms": 93.7, "max_ms": 161.3}
+{"biblioteca": "odmantic", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 36.7, "min_ms": 35.4, "max_ms": 59.5}
+{"biblioteca": "mongoengine", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 139.3, "min_ms": 133.2, "max_ms": 152.9}
+{"biblioteca": "beanie2", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 61.0, "min_ms": 57.8, "max_ms": 80.8}
+{"biblioteca": "beanie3", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 110.1, "min_ms": 89.1, "max_ms": 129.1}
+{"biblioteca": "beanie2", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 58.0, "min_ms": 56.7, "max_ms": 77.9}
+{"biblioteca": "beanie3", "operacion": "leer 5000 documentos", "repeticiones": 7, "python": "3.14.6", "mediana_ms": 93.6, "min_ms": 89.4, "max_ms": 117.0}

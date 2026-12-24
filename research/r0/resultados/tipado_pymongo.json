@@ -1,0 +1,79 @@
+{
+ "biblioteca": "pymongo",
+ "versiones": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "casos": {
+  "T1": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T2": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T3": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T4": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T5": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T7": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Argument of type \"dict[str, int]\" cannot be assigned to parameter \"document\" of type \"Note | RawBSONDocument\" in function \"insert_one\"",
+   "pyright_strict": "cumple: Argument of type \"dict[str, int]\" cannot be assigned to parameter \"document\" of type \"Note | RawBSONDocument\" in function \"insert_one\"",
+   "mypy_strict": "cumple: error: Argument 1 to \"insert_one\" of \"AsyncCollection\" has incompatible type \"dict[str, int]\"; expected \"Note | RawBSONDocument\"  [arg-type]",
+   "ty": "cumple: error[invalid-argument-type] Invalid argument to key \"title\" with declared type `str` on TypedDict `Note`: value of type `Literal[1]`"
+  },
+  "T10": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T11": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T12": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "NO cumple",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  }
+ },
+ "errores_fuera_de_los_casos": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

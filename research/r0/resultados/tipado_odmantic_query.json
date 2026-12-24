@@ -1,0 +1,51 @@
+{
+ "biblioteca": "odmantic_query",
+ "versiones": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "casos": {
+  "T1": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "NO cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T2": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Argument type is unknown",
+   "mypy_strict": "cumple: error: \"type[Note]\" has no attribute \"titel\"  [attr-defined]",
+   "ty": "NO cumple"
+  },
+  "T3": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T8": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T12": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  }
+ },
+ "errores_fuera_de_los_casos": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}
