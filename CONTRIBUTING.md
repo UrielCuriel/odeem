@@ -3,6 +3,9 @@
 Issues and pull requests are welcome, in English or Spanish. Open an issue before a large change: Odeem keeps a
 small scope on purpose, described in [docs/REFERENCE.md](docs/REFERENCE.md) (Spanish).
 
+Use the issue forms: a bug needs an example that someone else can run. Report vulnerabilities
+[privately](SECURITY.md).
+
 Code, public documentation and error messages are in English. Contributions must be your own work, or work you
 may submit under [Apache-2.0](LICENSE).
 
@@ -38,3 +41,18 @@ uv run python research/p0/typing/run.py --strict  # typing guarantees
 Behaviour that depends on MongoDB is tested against a real server, never an in-memory imitation. A change to a
 public guarantee needs a test and a line in the [changelog](packages/odeem/CHANGELOG.md). Maintainers can find
 the release steps in [docs/RELEASING.md](docs/RELEASING.md) (Spanish).
+
+## Contributing with AI agents
+
+Agents and coding harnesses are welcome. What matters is that a person stands behind the result.
+
+- **You are the author.** Read the whole diff before opening the pull request, and be able to explain it and answer
+  the review yourself.
+- **Say so.** Name the agent and what it did in the pull request or issue. It does not count against you.
+- **Show evidence.** Paste the commands that were run and their result. "The agent says it passes" is not a check,
+  and skipped MongoDB tests are not passing tests.
+- **Start from an accepted issue** for anything beyond a small fix. Unattended or bulk pull requests are closed.
+- **Protect your data.** Do not give an agent, or paste into an issue, credentials or production documents.
+
+[AGENTS.md](AGENTS.md) has the project map, the rules the code must keep and what agents leave to a person. Many
+tools read it on their own, and Claude Code reads it through `CLAUDE.md`; for others, point them to it.
