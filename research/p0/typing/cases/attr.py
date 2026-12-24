@@ -1,0 +1,99 @@
+"""Candidato A (elegido): descriptor de acceso dual `Attr[T]`."""
+
+from datetime import datetime
+from typing import Annotated, assert_type
+
+from odeem import (
+    Attr,
+    Contract,
+    Embedded,
+    FieldRef,
+    Generated,
+    Id,
+    Model,
+    default,
+    default_factory,
+    omitted,
+)
+from odeem.query import Find
+
+
+class Author(Embedded):
+    name: Attr[str]
+
+
+class Note(Model, collection="notes"):
+    id: Attr[Annotated[Id, Generated()]]
+    title: Attr[str]
+    views: Attr[int] = default(0)
+    subtitle: Attr[str | None] = default(None)
+    tags: Attr[list[str]] = default_factory(list[str])
+    author: Attr[Author | None] = default(None)
+
+
+class Other(Model):
+    id: Attr[str]
+    title: Attr[str]
+
+
+class NoteCreate(Contract[Note]):
+    title: str
+
+
+class NotePatch(Contract[Note]):
+    title: str = omitted()
+
+
+class OtherCreate(Contract[Other]):
+    title: str
+
+
+def instance(note: Note) -> None:
+    assert_type(note.title, str)  # ok: S01
+    assert_type(note.views, int)  # ok: S01
+    note.title = "x"  # ok: S01
+    note.title = 1  # error: S01
+    note.nope  # error: S01
+
+
+def selector() -> None:
+    assert_type(Note.title, FieldRef[Note, str])  # ok: S02
+    Note.find().where(Note.title.eq("x"), Note.views.gt(1))  # ok: S02
+    Note.update().set(Note.title, "x").inc(Note.views, 1)  # ok: S02
+    Note.nope  # error: S03
+    Note.title.eq(1)  # error: S04
+    Note.title.in_([1])  # error: S04
+    Note.update().set(Note.title, 1)  # error: S04
+    Note.update().inc(Note.title, 1)  # error: S04
+    Note.find().where(Other.title.eq("x"))  # error: S05
+    Note.find().sort(Other.title.asc())  # error: S05
+    Note.update().set(Other.title, "x")  # error: S05
+    Note.find().where(True)  # error: S05
+
+
+def nested() -> None:
+    assert_type(Note.author.at(Author.name), FieldRef[Note, str])  # ok: S07 anidado
+    Note.author.at(Author.name).eq(1)  # error: S07 anidado
+    Note.tags.contains("a")  # ok: S07 lista
+    Note.tags.contains(1)  # error: S07 lista
+    Note.subtitle.eq(None)  # ok: S07 nullable
+    Note.title.eq(None)  # error: S07 nullable
+
+
+def construct(now: datetime) -> None:
+    Tag = Other(id="a", title="b")  # ok: S06 constructor
+    assert_type(Tag.id, str)  # ok: S06 constructor
+    Other(id="a")  # error: S06 constructor
+    Other(id="a", title=1)  # error: S06 constructor
+    NoteCreate(title="x")  # ok: C01 contrato
+    NoteCreate()  # error: C01 contrato
+    NoteCreate(title=1)  # error: C01 contrato
+    NotePatch()  # ok: C02 contrato parcial
+
+
+async def results() -> None:
+    assert_type(await Note.find().to_list(), list[Note])  # ok: S07 resultado
+    assert_type(await Note.find().one_or_none(), Note | None)  # ok: S07 resultado
+    assert_type(Note.find().select(NoteCreate), Find[Note, NoteCreate])  # ok: S07 proyección
+    assert_type(await Note.insert(NoteCreate(title="x")), Note)  # ok: C03 creación
+    await Note.insert(OtherCreate(title="x"))  # error: C03 creación

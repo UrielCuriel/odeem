@@ -119,17 +119,17 @@ from datetime import datetime
 from typing import Annotated
 from pydantic import EmailStr
 from odeem import (
-    Model, Contract, Id, Generated, UniqueIndex,
+    Attr, Model, Contract, Id, Generated, UniqueIndex,
     Internal, CreatedAt, UpdatedAt,
 )
 
 class User(Model):
-    id: Annotated[Id, Generated()]
-    name: str
-    email: Annotated[EmailStr, UniqueIndex()]
-    password_hash: Annotated[str, Internal()]
-    created_at: Annotated[datetime, CreatedAt()]
-    updated_at: Annotated[datetime, UpdatedAt()]
+    id: Attr[Annotated[Id, Generated()]]
+    name: Attr[str]
+    email: Attr[Annotated[EmailStr, UniqueIndex()]]
+    password_hash: Attr[Annotated[str, Internal()]]
+    created_at: Attr[Annotated[datetime, CreatedAt()]]
+    updated_at: Attr[Annotated[datetime, UpdatedAt()]]
 ```
 
 La forma principal candidata para fronteras estáticas es una clase declarada que Odeem verifica contra el modelo. Repite la selección y las anotaciones que exige el análisis estático, pero no restricciones, aliases ni validadores compatibles.
@@ -157,9 +157,8 @@ La atribución de identidad, los campos generados y cualquier transformación de
 
 ```python
 db = Context(client["example"])
-u = fields(User)
 
-query = User.find().where(u.email.eq("person@example.org"))
+query = User.find().where(User.email.eq("person@example.org"))
 command = query.compile()  # no requiere contexto activo ni conexión
 
 async with db:
@@ -233,6 +232,8 @@ No se declarará seguridad estática universal, mejoras de rendimiento ni fecha 
 
 Decisiones de dirección: Python 3.14+, núcleo Python puro, metadatos públicos, contratos separados de identidad y comportamiento, contexto de ejecución explícitamente activado y resuelto por Odeem, generación optativa, apertura a contribuciones y alcance de biblioteca.
 
-Decisiones pendientes: selector de campos, contratos estáticos, semántica exacta de actualizaciones sobre instancias, implementación y verificaciones del ciclo de vida de los ámbitos, API de integración, versiones soportadas de dependencias y MongoDB, validación de nombre y publicación.
+Selector de campos: `Attr[T]`, aceptado en [ADR-0002](adr/0002-selector-de-campos.md).
+
+Decisiones pendientes: contratos estáticos, semántica exacta de actualizaciones sobre instancias, implementación y verificaciones del ciclo de vida de los ámbitos, API de integración, versiones soportadas de dependencias y MongoDB, validación de nombre y publicación.
 
 La especificación técnica y los casos de aceptación se mantienen en [DESIGN.md](DESIGN.md).

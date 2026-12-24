@@ -1,0 +1,10 @@
+{
+  "include": ["cases"],
+  "extraPaths": ["."],
+  "typeCheckingMode": "strict",
+  "pythonVersion": "3.14",
+  "reportUnusedExpression": false,
+  "reportUnusedFunction": false,
+  "venvPath": "../../..",
+  "venv": ".venv"
+}

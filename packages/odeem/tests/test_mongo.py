@@ -1,0 +1,148 @@
+"""Recorrido completo sobre MongoDB real: codec, lectura y escritura."""
+
+import asyncio
+from datetime import UTC, datetime
+from decimal import Decimal
+from enum import Enum
+from typing import Annotated
+from uuid import UUID, uuid4
+
+import pytest
+from bson import Decimal128, ObjectId
+from models import Author, Note, NoteCreate, NotePatch, NoteSummary, Tag
+from odeem import Attr, BsonName, Context, Embedded, Model
+from odeem.errors import MultipleResultsError, NotFoundError
+from pydantic import ValidationError
+
+
+class Color(Enum):
+    RED = "red"
+
+
+class Line(Embedded):
+    price: Attr[Annotated[Decimal, BsonName("p")]]
+
+
+class Order(Model, collection="orders"):
+    id: Attr[UUID]
+    color: Attr[Color]
+    lines: Attr[list[Line]]
+    by_sku: Attr[dict[str, Line]]
+    when: Attr[datetime]
+
+
+async def test_note_lifecycle(db: Context) -> None:
+    async with db:
+        note = await Note.insert(NoteCreate(title="Hola", body="b"), internal_tag="x")
+        assert note.internal_tag == "x" and note.created_at == note.updated_at
+        assert await Note.find().where(Note.id.eq(note.id)).one() == note
+
+        await asyncio.sleep(0.002)
+        update = Note.update().where(Note.id.eq(note.id))
+        result = await update.apply(NotePatch(title="Adiós")).set(Note.body, "c").one()
+        assert (result.matched, result.modified) == (1, 1)
+
+        await update.set(Note.author, Author(name="Ada", email="a@example.org")).one()
+        stored = await db.database["notes"].find_one({})
+        assert stored is not None
+        assert stored["t"] == "Adiós" and stored["body"] == "c"
+        assert stored["author"] == {"n": "Ada", "email": "a@example.org"}
+        assert stored["updated_at"] > stored["created_at"]
+
+        by_author = Note.find().where(Note.author.at(Author.name).eq("Ada"))
+        summary = await by_author.select(NoteSummary).one()
+        assert summary.model_dump(exclude={"id", "created_at"}) == {
+            "title": "Adiós",
+            "author": {"name": "Ada"},
+        }
+
+
+async def test_unknown_stored_fields_survive_updates(db: Context) -> None:
+    async with db:
+        note = await Note.insert(NoteCreate(title="a", body="b"))
+        await db.database["notes"].update_one({}, {"$set": {"legacy": 1}})
+        assert (await Note.find().one()).id == note.id
+        await Note.update().where(Note.id.eq(note.id)).set(Note.body, "c").one()
+        stored = await db.database["notes"].find_one({})
+        assert stored is not None and stored["legacy"] == 1
+
+
+async def test_cardinality_and_count(db: Context) -> None:
+    async with db:
+        with pytest.raises(NotFoundError):
+            await Note.find().one()
+        assert await Note.find().one_or_none() is None
+        for title in ("a", "b", "c"):
+            await Note.insert(NoteCreate(title=title, body=""))
+        with pytest.raises(MultipleResultsError):
+            await Note.find().one_or_none()
+        page = Note.find().where(Note.title.in_(["a", "c"])).sort(Note.title.desc())
+        assert [n.title for n in await page.to_list()] == ["c", "a"]
+        assert await page.count() == 2
+        second = page.skip(1).limit(1)
+        assert [n.title for n in await second.to_list()] == ["a"]
+        assert await second.count() == 2
+
+
+async def test_codec_round_trip(db: Context) -> None:
+    line = Line(price=Decimal("1.10"))
+    order = Order(
+        id=uuid4(),
+        color=Color.RED,
+        lines=[line],
+        by_sku={"x": line},
+        when=datetime(2026, 1, 1, 0, 0, 0, 123456, tzinfo=UTC),
+    )
+    async with db:
+        saved = await Order.insert(order)
+        assert saved.when.microsecond == 123000
+        found = await Order.find().where(Order.id.eq(order.id), Order.color.eq(Color.RED)).one()
+        assert found == saved
+        raw = await db.database["orders"].find_one({})
+        assert raw is not None
+        assert raw["lines"] == [{"p": Decimal128("1.10")}] and raw["color"] == "red"
+
+
+async def test_atomic_claim_under_concurrency(db: Context) -> None:
+    async with db:
+        note = await Note.insert(NoteCreate(title="job", body=""))
+        claim = Note.update().where(Note.id.eq(note.id), Note.views.eq(0)).inc(Note.views, 1)
+        claims = await asyncio.gather(*(claim.one_and_return("after") for _ in range(10)))
+        winners = [c for c in claims if c]
+        assert len(winners) == 1 and winners[0].views == 1
+        before = (
+            await Note.update()
+            .where(Note.id.eq(note.id))
+            .inc(Note.views, 1)
+            .one_and_return("before")
+        )
+        assert before is not None and before.views == 1
+        missing = Note.update().where(Note.id.eq(ObjectId())).set(Note.body, "x")
+        assert await missing.one_and_return("after") is None
+
+
+async def test_no_indexes_are_created_implicitly(db: Context) -> None:
+    async with db:
+        await Note.insert(NoteCreate(title="a", body=""))
+        assert list(await db.database["notes"].index_information()) == ["_id_"]
+
+
+async def test_delete_and_explain(db: Context) -> None:
+    async with db:
+        for key in "abc":
+            await Tag.insert(Tag(id=key, label="x"))
+        plan = await Tag.find().where(Tag.id.eq("a")).sort(Tag.label.asc()).explain()
+        assert plan["queryPlanner"]["parsedQuery"] == {"_id": {"$eq": "a"}}
+        by_label = Tag.delete().where(Tag.label.eq("x"))
+        assert await by_label.one() == 1
+        assert await by_label.many() == 2
+        assert await by_label.many() == 0
+
+
+async def test_mutated_entity_is_validated_before_writing(db: Context) -> None:
+    tag = Tag(id="a", label="b")
+    tag.label = 5  # type: ignore[assignment]
+    async with db:
+        with pytest.raises(ValidationError):
+            await Tag.insert(tag)
+        assert await Tag.find().count() == 0

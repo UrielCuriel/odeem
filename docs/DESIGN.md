@@ -232,14 +232,14 @@ Los modelos son clases Pydantic normales o subclases delgadas de ellas. Construi
 ```python
 from datetime import datetime
 from typing import Annotated
-from odeem import Model, Id, Generated, Internal, UniqueIndex, CreatedAt
+from odeem import Attr, Model, Id, Generated, Internal, CreatedAt, default
 
 class Note(Model):
-    id: Annotated[Id, Generated()]
-    title: str
-    body: str
-    internal_tag: Annotated[str, Internal()] = "default"  # default ilustrativo
-    created_at: Annotated[datetime, CreatedAt()]
+    id: Attr[Annotated[Id, Generated()]]
+    title: Attr[str]
+    body: Attr[str]
+    internal_tag: Attr[Annotated[str, Internal()]] = default("default")  # ilustrativo
+    created_at: Attr[Annotated[datetime, CreatedAt()]]
 ```
 
 Los marcadores son ejemplos conceptuales; distinguir tipos, restricciones de negocio, generación de valores y opciones de persistencia. `Internal` excluye de contratos externos; no equivale a cifrado ni a permisos.
@@ -372,6 +372,8 @@ Ejecutar snippets positivos y negativos con Pyright (principal), mypy y ty (comp
 
 ### Decisión de salida P0
 
+**Resuelto:** los campos se declaran con `Attr[T]` y `Note.title` es la referencia tipada; véase [ADR-0002](adr/0002-selector-de-campos.md). Lo que sigue es el criterio con el que se evaluó.
+
 Probar un descriptor declarado e integrado con Pydantic; contrastarlo con namespace tipado, `fields(Note)` y otros mecanismos que no dupliquen innecesariamente definiciones. Si no se obtienen proyecciones inferidas, utilizar contratos declarados estáticos y contratos dinámicos runtime. Codegen y stubs son optativos. No depender de una PEP futura.
 
 **Go/No-Go:** ejecutar [RESEARCH.md](RESEARCH.md) antes de P1: comparación reproducible con bibliotecas existentes, selector con casos básicos estáticamente comprobables en Pyright, contratos declarados verificables con Pydantic/FastAPI y flujo de creación válido. No exigir generación, plugin exclusivo, APIs privadas/inestables ni duplicar manualmente todos los campos en otra definición. Si falla una de estas condiciones, no iniciar el núcleo: cambiar diseño y repetir el spike, o abandonar el ODM independiente si una extensión existente satisface los casos con menor complejidad y mantenimiento. Documentar resultados no equivale a pasar P0.
@@ -381,9 +383,8 @@ Probar un descriptor declarado e integrado con Pydantic; contrastarlo con namesp
 Una expresión representa rutas y operaciones, no diccionarios de MongoDB ni booleanos Python. Los nombres se resuelven contra el descriptor:
 
 ```python
-n = fields(Note)  # sintaxis a validar en P0
-query = Note.find().where(n.title.eq("Hello"))
-query = query.sort(n.created_at.desc()).limit(20)
+query = Note.find().where(Note.title.eq("Hello"))
+query = query.sort(Note.created_at.desc()).limit(20)
 command = query.compile()
 ```
 
@@ -421,7 +422,7 @@ El núcleo soportará inicialmente igualdad, comparación, pertenencia, lógica,
 a = Context(client["db_a"])
 b = Context(client["db_b"])
 
-query = Note.find().where(n.title.eq("A"))
+query = Note.find().where(Note.title.eq("A"))
 
 async with a:
     left = await query.one_or_none()
@@ -471,7 +472,7 @@ Resolver y verificar el contexto **al ejecutar**, no al construir. En ausencia d
 Ejemplo de fallo:
 
 ```python
-query = Note.find().where(n.title.eq("A"))
+query = Note.find().where(Note.title.eq("A"))
 command = query.compile()  # válido fuera de un ámbito
 await query.to_list()     # NoActiveContextError, sin acceso al driver
 ```
@@ -496,9 +497,9 @@ Cardinalidades de lectura se declaran (`one_or_none`, `one`, `to_list`); disting
 
 ```python
 class Membership(Model):
-    id: Annotated[Id, Generated()]
-    user: Ref[User]
-    role: str
+    id: Attr[Annotated[Id, Generated()]]
+    user: Attr[Ref[User]]
+    role: Attr[str]
 ```
 
 `Ref[T]` almacena exclusivamente el identificador compatible del modelo referenciado (p. ej., ObjectId o string); no un DBRef por defecto. La carga es explícita, por consulta agrupada con `$in` o mediante `$lookup` compatible con la topología y el contexto. Las referencias no se transforman en objetos de un tipo diferente según opciones de consulta. Una vista expandida declara un contrato de resultado distinto.
@@ -513,9 +514,9 @@ No se ofrecen claves foráneas ni cascadas automáticas. Una herramienta de diag
 async with db:
     await (
         Note.update()
-        .where(n.id.eq(note_id))
-        .set(n.title, "New title")
-        .set(n.body, "New text")
+        .where(Note.id.eq(note_id))
+        .set(Note.title, "New title")
+        .set(Note.body, "New text")
         .one()
     )
 ```
@@ -544,7 +545,7 @@ Los hooks arbitrarios no se equiparan a reglas declarativas. Un hook registra qu
 async with db:
     async with transaction():
         note = await Note.insert(NoteCreate(title="Draft", body="Text"))
-        await Note.update().where(n.id.eq(note.id)).set(n.title, "Revised").one()
+        await Note.update().where(Note.id.eq(note.id)).set(Note.title, "Revised").one()
 ```
 
 La API propuesta usa un ámbito transaccional ligado a la sesión del contexto activo. `transaction()` exige un ámbito vigente; el ejecutor obtiene la sesión sin inspección de firmas ni inyección de kwargs. Prohibir reutilizar sesiones de otro contexto, ejecutar operaciones paralelas con la misma sesión y anidar transacciones sin una política soportada (inicialmente, rechazar nuevos ámbitos y transacciones anidadas durante una transacción). Salida normal confirma; excepción o cancelación aborta cuando corresponde, libera la sesión y restaura el contexto; los resultados indeterminados de commit son errores explícitos. Si el servidor no admite la transacción, se devuelve un error claro; jamás se ejecutan escrituras no transaccionales como sustitución. No reintentar operaciones arbitrarias con efectos externos.
