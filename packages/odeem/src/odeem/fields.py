@@ -1,7 +1,7 @@
-"""Declaración de campos (`Attr`), marcadores y expresiones tipadas (`FieldRef`).
+"""Field declarations (`Attr`), markers and typed expressions (`FieldRef`).
 
-`Attr[T]` es un descriptor de acceso dual: `Note.title` es una referencia de campo
-ligada a `Note`, y `note.title` es el valor normal de tipo `T`.
+`Attr[T]` is a dual-access descriptor: `Note.title` is a field reference bound to
+`Note`, and `note.title` is the plain value of type `T`.
 """
 
 from __future__ import annotations
@@ -15,49 +15,49 @@ from pydantic import Field, GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
 
-# --------------------------------------------------------------------------- marcadores
+# --------------------------------------------------------------------------- markers
 
 
 @dataclass(frozen=True, slots=True)
 class Marker:
-    """Base de los metadatos propios de Odeem dentro de `Annotated`."""
+    """Base class of Odeem's own metadata inside `Annotated`."""
 
 
 @dataclass(frozen=True, slots=True)
 class Generated(Marker):
-    """Odeem genera el valor en el cliente al materializar una creación."""
+    """Odeem generates the value on the client when materializing a creation."""
 
 
 @dataclass(frozen=True, slots=True)
 class CreatedAt(Marker):
-    """Fecha UTC administrada: se fija al insertar."""
+    """Managed UTC datetime, set on insert."""
 
 
 @dataclass(frozen=True, slots=True)
 class UpdatedAt(Marker):
-    """Fecha UTC administrada: se fija al insertar y en cada actualización."""
+    """Managed UTC datetime, set on insert and on every update."""
 
 
 @dataclass(frozen=True, slots=True)
 class Internal(Marker):
-    """El campo no puede aparecer en contratos externos."""
+    """The field cannot appear in external contracts."""
 
 
 @dataclass(frozen=True, slots=True)
 class BsonName(Marker):
-    """Nombre del campo en MongoDB."""
+    """Name of the field in MongoDB."""
 
     name: str
 
 
 @dataclass(frozen=True, slots=True)
 class UniqueIndex(Marker):
-    """Índice único declarado. Declararlo no lo crea."""
+    """Declared unique index. Declaring it does not create it."""
 
 
 @dataclass(frozen=True, slots=True)
 class NotPersisted(Marker):
-    """Campo de un contrato que no existe en el modelo de origen."""
+    """Contract field that does not exist in the source model."""
 
 
 class _ObjectIdSchema:
@@ -65,7 +65,7 @@ class _ObjectIdSchema:
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         def parse(value: str) -> ObjectId:
             if not ObjectId.is_valid(value):
-                raise ValueError("ObjectId inválido")
+                raise ValueError("Invalid ObjectId")
             return ObjectId(value)
 
         text = core_schema.no_info_plain_validator_function(parse)
@@ -89,15 +89,15 @@ class _ObjectIdSchema:
 
 
 Id = Annotated[ObjectId, _ObjectIdSchema]
-"""ObjectId que valida desde texto en modo laxo y se serializa como texto en JSON."""
+"""ObjectId that accepts strings in lax mode and serializes to a string in JSON."""
 
 
-# --------------------------------------------------------------------------- expresiones
+# --------------------------------------------------------------------------- expressions
 
 
 @dataclass(frozen=True, slots=True)
 class Expr[M]:
-    """Nodo inmutable de predicado sobre el modelo `M`."""
+    """Immutable predicate node over model `M`."""
 
     model: type[M]
 
@@ -111,7 +111,7 @@ class Expr[M]:
         return Logical(self.model, "$nor", (self,))
 
     def __bool__(self) -> NoReturn:
-        raise TypeError("Una expresión no tiene valor booleano; combina con &, | y ~")
+        raise TypeError("An expression has no truth value; combine with &, | and ~")
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,10 +136,10 @@ class Order[M]:
 
 @dataclass(frozen=True, slots=True)
 class FieldRef[M, T]:
-    """Referencia a una ruta de `M` cuyo valor es `T`.
+    """Reference to a path of `M` whose value is `T`.
 
-    Sólo ofrece métodos explícitos: `==` devolvería `bool` para los analizadores y
-    aceptaría cualquier operando.
+    Only explicit methods are offered: type checkers would see `==` as returning `bool` and
+    would accept any operand.
     """
 
     model: type[M]
@@ -170,7 +170,7 @@ class FieldRef[M, T]:
         return self._compare("$in", tuple(values))
 
     def contains[E](self: FieldRef[M, list[E]], value: E) -> Expr[M]:
-        """La lista contiene `value`."""
+        """The list contains `value`."""
         return Compare(self.model, "contains", self, value)
 
     def asc(self) -> Order[M]:
@@ -184,21 +184,21 @@ class FieldRef[M, T]:
     @overload
     def at[E, U](self: FieldRef[M, E | None], field: FieldRef[E, U]) -> FieldRef[M, U]: ...
     def at(self, field: FieldRef[Any, Any]) -> FieldRef[M, Any]:
-        """Desciende a un subdocumento: `Note.author.at(Author.name)`."""
+        """Step into an embedded model: `Note.author.at(Author.name)`."""
         from .meta import check_nested
 
         check_nested(self, field)
         return FieldRef(self.model, (*self.path, *field.path))
 
     def __bool__(self) -> NoReturn:
-        raise TypeError("Una referencia de campo no tiene valor booleano")
+        raise TypeError("A field reference has no truth value")
 
     def __str__(self) -> str:
         return f"{self.model.__name__}.{'.'.join(self.path)}"
 
 
 class Attr[T]:
-    """Campo persistido de tipo `T`."""
+    """Persisted field of type `T`."""
 
     __slots__ = ("name",)
 
@@ -210,30 +210,30 @@ class Attr[T]:
     @overload
     def __get__(self, instance: object, owner: type[Any] | None = None) -> T: ...
     def __get__(self, instance: object | None, owner: type[Any] | None = None) -> Any:
-        # Sin `__set__` en ejecución es un descriptor "non-data": en una instancia gana
-        # el valor de `__dict__`, así que aquí sólo llegan los accesos desde la clase.
+        # Without a runtime `__set__` this is a non-data descriptor: on an instance the value
+        # in `__dict__` wins, so only class-level access gets here.
         if instance is not None or owner is None:
             raise AttributeError(self.name)
         if "__odeem_fields_ready__" not in owner.__dict__:
-            # Pydantic consulta `getattr(cls, campo)` para buscar defaults mientras
-            # construye una subclase; no debe confundir la referencia con un default.
+            # Pydantic calls `getattr(cls, field)` to look for defaults while building a
+            # subclass; it must not mistake the reference for a default.
             raise AttributeError(self.name)
         return FieldRef(owner, (self.name,))
 
     if TYPE_CHECKING:
-        # Sólo para analizadores: da el tipo de `__init__` y de la asignación.
+        # For type checkers only: types `__init__` and assignment.
         def __set__(self, instance: object, value: T) -> None: ...
 
     @classmethod
     def __get_pydantic_core_schema__(cls, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
         args = get_args(source)
         if not args:
-            raise TypeError("Attr necesita un tipo: Attr[str]")
+            raise TypeError("Attr needs a type: Attr[str]")
         return handler.generate_schema(args[0])
 
 
 def default[T](value: T) -> Attr[T]:
-    """Valor por defecto de un `Attr`, con comprobación estática del tipo."""
+    """Default value of an `Attr`, with its type checked statically."""
     return cast("Attr[T]", Field(default=value))
 
 
