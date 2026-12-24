@@ -1,0 +1,322 @@
+{
+ "biblioteca": "mongoengine",
+ "entorno": {
+  "python": "3.14.6",
+  "so": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "mongoengine": "0.29.3",
+  "pymongo": "4.20.3",
+  "pydantic": null
+ },
+ "casos": {
+  "R01": {
+   "titulo": "Modelo completo válido/inválido sin MongoDB",
+   "hechos": {
+    "valido": "ok: None",
+    "constructor_acepta_invalido": "ok: <Note: Note object>",
+    "validate_de_invalido": "ValidationError: ValidationError (Note:None) (String value is too short: ['title'])",
+    "campo_desconocido": "FieldDoesNotExist: The fields \"{'titel'}\" do not exist on the document \"Note\""
+   }
+  },
+  "R02": {
+   "titulo": "Metadatos públicos sin conexión",
+   "hechos": {
+    "campos": {
+     "title": [
+      "StringField",
+      "title",
+      true
+     ],
+     "body": [
+      "StringField",
+      "body",
+      false
+     ],
+     "internal_tag": [
+      "StringField",
+      "itag",
+      false
+     ],
+     "status": [
+      "StringField",
+      "status",
+      false
+     ],
+     "info": [
+      "EmbeddedDocumentField",
+      "info",
+      false
+     ],
+     "created_at": [
+      "DateTimeField",
+      "created_at",
+      false
+     ],
+     "updated_at": [
+      "DateTimeField",
+      "updated_at",
+      false
+     ],
+     "id": [
+      "ObjectIdField",
+      "_id",
+      false
+     ]
+    },
+    "coleccion": "ok: 'notes'",
+    "indices": "ok: [{'fields': [('code', 1)], 'name': 'code_a', 'unique': True, 'partialFilterExpression': {'kind': 'a'}}, {'fields': [('code', 1)], 'name': 'code_b', 'unique': True, 'partialFilterExpression': {'kind': 'b'}}]",
+    "nota": "_fields y _meta llevan guion bajo; no hay API pública documentada"
+   }
+  },
+  "R06": {
+   "titulo": "Inspección de filtro/update sin ejecutar",
+   "hechos": {
+    "filtro_sin_conexion": "ConnectionFailure: You have not defined a default connection",
+    "filtro_con_conexion": "ok: {'info.rating': {'$gt': 3}, 'itag': 'x'}",
+    "comandos": [],
+    "valor_de_tipo_incorrecto": "ValueError: invalid literal for int() with base 10: 'no int'",
+    "campo_inexistente": "InvalidQueryError: Cannot resolve field \"titel\"",
+    "campo_anidado_inexistente": "InvalidQueryError: Cannot resolve field \"ratign\"",
+    "update_inspeccionable": "no hay forma pública; transform.update es interno"
+   }
+  },
+  "R03": {
+   "titulo": "Contratos",
+   "hechos": {
+    "integracion_pydantic": "ninguna",
+    "to_json": "ok: '{\"title\": \"a\", \"body\": \"\", \"itag\": \"default\", \"status\": \"new\", \"info\": {\"source\": \"web\", \"rating\": 0}, \"created_at\": {\"$date\": 1798143792017}, \"updated_at\": {\"$date\": 1798143792017}}'",
+    "json_schema": "AttributeError: type object 'Note' has no attribute 'schema'"
+   }
+  },
+  "R04": {
+   "titulo": "Mismo modelo en dos bases simultáneas",
+   "hechos": {
+    "switch_db_en_2_hilos": {
+     "r0_a": [],
+     "r0_b": [
+      "en b",
+      "en default"
+     ]
+    },
+    "consulta_con_using": "ok: <Plain: Plain object>",
+    "using_guarda_en": [
+     "r0_a"
+    ]
+   }
+  },
+  "R07": {
+   "titulo": "Dos set encadenados y conflicto padre/hijo",
+   "hechos": {
+    "dos_set": {
+     "$set": {
+      "title": "t1",
+      "body": "b1",
+      "itag": "z"
+     }
+    },
+    "padre_e_hijo": "OperationError: Update failed (Updating the path 'info.rating' would create a conflict at 'info', full error: {'index': 0, 'code': 40, 'errmsg': \"Updating the path 'info.rating' would create a conflict at 'info'\"})",
+    "llego_al_servidor": true
+   }
+  },
+  "R08": {
+   "titulo": "Cambios disjuntos de dos lectores y campos desconocidos",
+   "hechos": {
+    "comando_de_save": {
+     "update": "plain",
+     "ordered": true,
+     "updates": [
+      {
+       "q": {
+        "_id": "ObjectId('6b2d7f307a62095ff5fbc152')"
+       },
+       "u": {
+        "$set": {
+         "title": "de A"
+        }
+       },
+       "multi": false,
+       "upsert": true
+      }
+     ],
+     "$db": "r0_a"
+    },
+    "save_por_defecto": {
+     "_id": "ObjectId('6b2d7f307a62095ff5fbc152')",
+     "title": "de A",
+     "body": "de B",
+     "otro_servicio": 1
+    },
+    "leer_campo_desconocido_en_modo_strict": "FieldDoesNotExist: The fields \"{'body', 'otro_servicio'}\" do not exist on the document \"Strict\"",
+    "submodelo_disjunto": {
+     "source": "A",
+     "rating": 9
+    },
+    "save_de_documento_borrado": [
+     "ok: <Plain: Plain object>",
+     {
+      "_id": "ObjectId('6b2d7f307a62095ff5fbc154')",
+      "title": "cambio"
+     }
+    ],
+    "revision_optimista": "manual con save(save_condition={...})"
+   }
+  },
+  "R09": {
+   "titulo": "Índices parciales con las mismas claves",
+   "hechos": {
+    "ensure_indexes": "ok: None",
+    "en_el_servidor": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ],
+    "compare_indexes": "ok: {'missing': [], 'extra': []}",
+    "mismo_nombre_otras_opciones": "OperationFailure: An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation. Requested index: { v: 2, unique: true, key: { email: 1 }, name: \"email_1\", background: false, sparse: false }, existing index: { v: 2, key: { email: 1 }, name: \"email_1\" }, full error: {'ok': 0.0, 'errm",
+    "comandos_del_primer_uso": [
+     "createIndexes",
+     "find"
+    ],
+    "avisos_en_el_log": []
+   }
+  },
+  "R10": {
+   "titulo": "Fechas administradas y codificación",
+   "hechos": {
+    "save()": "NO actualiza updated_at",
+    "hora_-06:00_leida": "datetime.datetime(2026, 1, 1, 18, 0)",
+    "submodelo_en_coleccion_cruda": "InvalidDocument: Invalid document: cannot encode object: <Meta: Meta object>, of type: <class '__main__.Meta'>"
+   }
+  },
+  "R11": {
+   "titulo": "Referencia por id sin carga implícita",
+   "hechos": {
+    "bson": {
+     "_id": "ObjectId('6b2d7f307a62095ff5fbc162')",
+     "title": "x0",
+     "tag": "ObjectId('6b2d7f307a62095ff5fbc15f')"
+    },
+    "consultas_al_leer_3": 1,
+    "consultas_extra_al_acceder_.tag": 3,
+    "LazyReferenceField_consultas": 1,
+    "referencia_huerfana": "DoesNotExist: Trying to dereference unknown document DBRef('tags', ObjectId('6b2d7f307a62095ff5fbc15f'))"
+   }
+  },
+  "R12": {
+   "titulo": "Filtro, orden, proyección y conteo con alias",
+   "hechos": {
+    "titulos": [
+     "n4",
+     "n2"
+    ],
+    "conteo": 3,
+    "conteo_con_limit": 2,
+    "only()_campo_no_leido": "'default'",
+    "orden_con_alias": [
+     "n1",
+     "n3",
+     "n5",
+     "n0",
+     "n2",
+     "n4"
+    ],
+    "comandos": [
+     {
+      "find": "notes",
+      "filter": {
+       "itag": "a"
+      },
+      "sort": {
+       "title": -1
+      },
+      "limit": 2,
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": "a"
+        }
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": "a"
+        }
+       },
+       {
+        "$limit": 2
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "find": "notes",
+      "filter": {
+       "itag": "a"
+      },
+      "projection": {
+       "title": 1
+      },
+      "limit": 1,
+      "singleBatch": true,
+      "$db": "r0_a"
+     },
+     {
+      "find": "notes",
+      "filter": {},
+      "sort": {
+       "itag": -1,
+       "title": 1
+      },
+      "$db": "r0_a"
+     }
+    ]
+   }
+  },
+  "R13": {
+   "titulo": "find_one_and_update y reclamación concurrente",
+   "hechos": {
+    "comandos": [
+     "findAndModify"
+    ],
+    "ganados": 10,
+    "distintos": 10
+   }
+  },
+  "R14": {
+   "titulo": "Transacción real, rollback y servidor sin soporte",
+   "hechos": {
+    "quedan_tras_rollback": [
+     "previo",
+     "save() dentro del bloque"
+    ],
+    "save_acepta_session": "ok: <Plain: Plain object>"
+   }
+  }
+ }
+}

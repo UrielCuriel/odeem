@@ -1,0 +1,115 @@
+{
+ "biblioteca": "pymongo_pydantic",
+ "entorno": {
+  "python": "3.14.6",
+  "so": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "fastapi": "0.168.4",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "casos": {
+  "R01": {
+   "titulo": "Modelo completo válido/inválido sin MongoDB",
+   "hechos": {
+    "valido": "ok: Note(id=ObjectId('6b2d7d9c5e5b40e1fdc55ad3'), title='Hola', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 16, 28, 929922, tzinfo=datetime.timezone.utc))",
+    "invalido": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+   }
+  },
+  "R02": {
+   "titulo": "Metadatos públicos sin conexión",
+   "hechos": {
+    "ruta": "meta.rating",
+    "alias": "itag",
+    "restricciones": "[MinLen(min_length=1), MaxLen(max_length=80)]"
+   }
+  },
+  "R03": {
+   "titulo": "Contratos con create_model",
+   "hechos": {
+    "restriccion_heredada": 422,
+    "campo_interno_rechazado": 422,
+    "patch_omitido": {
+     "body": "b"
+    },
+    "patch_null_no_permitido": 422,
+    "openapi": {
+     "NoteCreate": [
+      "body",
+      "title"
+     ],
+     "NotePatch": [
+      "body",
+      "title"
+     ]
+    }
+   }
+  },
+  "R04": {
+   "titulo": "Mismo modelo en dos bases simultáneas",
+   "hechos": {
+    "concurrente": {
+     "r0_a": [
+      "en r0_a"
+     ],
+     "r0_b": [
+      "en r0_b"
+     ]
+    },
+    "sin_ambito": "RuntimeError: Note: no hay ámbito activo"
+   }
+  },
+  "R06": {
+   "titulo": "Inspección de filtro sin ejecutar",
+   "hechos": {
+    "filtro": "ok: {'itag': 'x', 'meta.rating': 3}",
+    "campo_inexistente": "KeyError: 'titel'",
+    "valor_de_tipo_incorrecto": "ok: {'meta.rating': 'no int'}"
+   }
+  },
+  "R08": {
+   "titulo": "Cambios disjuntos",
+   "hechos": {
+    "final": {
+     "title": "de A",
+     "body": "de B",
+     "otro_servicio": 1
+    },
+    "documento_borrado": "ok: None"
+   }
+  },
+  "R09": {
+   "titulo": "Índices parciales con las mismas claves",
+   "hechos": {
+    "en_el_servidor": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ]
+   }
+  },
+  "R12": {
+   "titulo": "Filtro, orden y conteo con alias",
+   "hechos": {
+    "titulos": [
+     "n4",
+     "n2"
+    ]
+   }
+  },
+  "R13": {
+   "titulo": "find_one_and_update y reclamación concurrente",
+   "hechos": {
+    "ganados": 10,
+    "distintos": 10
+   }
+  },
+  "R14": {
+   "titulo": "Transacción con sesión en el ámbito",
+   "hechos": {
+    "quedan_tras_rollback": [],
+    "standalone": "OperationFailure: Transaction numbers are only allowed on a replica set member or mongos, full error: {'ok': 0.0, 'errmsg': 'Transaction numbers are only allowed on a replica set member or mongos', 'code': 20, 'codeName': 'IllegalOperation'}"
+   }
+  }
+ }
+}

@@ -1,0 +1,93 @@
+{
+ "biblioteca": "odmantic",
+ "versiones": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "casos": {
+  "T1": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "NO cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T2": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Argument type is unknown",
+   "mypy_strict": "cumple: error: \"type[Note]\" has no attribute \"titel\"  [attr-defined]",
+   "ty": "NO cumple"
+  },
+  "T3": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Operator \">\" not supported for types \"int\" and \"Literal['x']\"",
+   "pyright_strict": "cumple: Argument type is unknown",
+   "mypy_strict": "cumple: error: Unsupported operand types for > (\"int\" and \"str\")  [operator]",
+   "ty": "NO cumple"
+  },
+  "T5": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "NO cumple: Type of \"find_one\" is partially unknown",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T6": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "cumple",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T7": {
+   "esperado": "error",
+   "pyright_standard": "cumple: Argument missing for parameter \"id\"",
+   "pyright_strict": "cumple: Argument missing for parameter \"id\"",
+   "mypy_strict": "cumple: error: Argument \"title\" to \"Note\" has incompatible type \"int\"; expected \"str\"  [arg-type]",
+   "ty": "cumple: error[invalid-argument-type] Argument is incorrect: Expected `LaxStr`, found `Literal[1]`"
+  },
+  "T8": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "NO cumple",
+   "ty": "NO cumple"
+  },
+  "T9": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Argument type is unknown",
+   "mypy_strict": "cumple: error: \"Meta\" has no attribute \"sourze\"; maybe \"source\"?  [attr-defined]",
+   "ty": "NO cumple"
+  },
+  "T10": {
+   "esperado": "ok",
+   "pyright_standard": "cumple",
+   "pyright_strict": "NO cumple: Type of \"find\" is partially unknown",
+   "mypy_strict": "cumple",
+   "ty": "cumple"
+  },
+  "T12": {
+   "esperado": "error",
+   "pyright_standard": "NO cumple",
+   "pyright_strict": "cumple: Condition will always evaluate to False since the types \"int\" and \"Literal['x']\" have no overlap",
+   "mypy_strict": "cumple: error: Non-overlapping equality check (left operand type: \"int\", right operand type: \"Literal['x']\")  [comparison-overlap]",
+   "ty": "NO cumple"
+  },
+  "T13": {
+   "esperado": "ok",
+   "pyright_standard": "NO cumple: Argument missing for parameter \"id\"",
+   "pyright_strict": "NO cumple: Argument missing for parameter \"id\"",
+   "mypy_strict": "NO cumple: error: Missing named argument \"id\" for \"Note\"  [call-arg]",
+   "ty": "NO cumple: error[missing-argument] No argument provided for required parameter `id`"
+  }
+ },
+ "errores_fuera_de_los_casos": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}
