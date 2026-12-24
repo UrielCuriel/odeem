@@ -9,14 +9,14 @@ status: Completado, pendiente de revisión
 
 ## 1. Conclusión
 
-**Gate de alternativas: Go.** Recomiendo continuar con P1 y P2, sin ampliar ese alcance.
+**Gate de alternativas: Go.** Recomendé continuar con P1 y P2, sin ampliar ese alcance, y Uriel lo aprobó el 2026-12-24.
 
 - Ninguna biblioteca probada ofrece a la vez contratos derivados del modelo, un selector de campos con tipos comprobables y un contexto que se resuelve al ejecutar y falla si no existe. Ese conjunto es el hueco de Odeem.
 - El [prototipo P0](https://github.com/UrielCuriel/odeem/pull/1) cubre ese hueco. Lo pasé por el mismo arnés que a las demás: es el único que detectó todos los errores de tipo en Pyright, mypy y ty.
 - Buena parte de lo demás ya existe. Beanie 3 trae modelos sin conexión, bloques por base, diff y revisión optimista. Mongoz trae plan de índices, consultas inmutables y parches validados.
 - Una capa propia de 64 líneas sobre PyMongo y Pydantic resuelve contexto, alias, contratos dinámicos, modificación atómica y sesión ambiental. No da tipado estático, validación de valores en filtros, detección de conflictos ni vigencia del ámbito.
 
-El valor de Odeem está en esas cuatro cosas. El prototipo ocupa unas 1750 líneas para darlas, y declara los campos como `title: Attr[str]` en vez de `title: str`. Uriel aceptó esa forma de declarar los campos el 2026-12-24. Si el resto del coste no compensa, la alternativa razonable es la capa pequeña, no otro ODM. La decisión final corresponde a R4.
+El valor de Odeem está en esas cuatro cosas. El prototipo ocupa unas 1750 líneas para darlas, y declara los campos como `title: Attr[str]` en vez de `title: str`. Uriel aceptó esa forma de declarar los campos el 2026-12-24. Si más adelante el resto del coste no compensa, la alternativa razonable es la capa pequeña, no otro ODM.
 
 **Sobre Beanie:** la rama 2.x sigue siendo Apache-2.0, pero declara Python `<3.14`. La 3.x cambió a Business Source License 1.1 y [no acepta pull requests externos](https://github.com/BeaniePlatform/beanie/blob/main/CONTRIBUTING.md). Contribuir las mejoras a Beanie 3 ya no es una vía.
 
