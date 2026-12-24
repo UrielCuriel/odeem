@@ -92,7 +92,7 @@ Límites:
 | Sin contexto, toda operación falla antes de llegar al driver | Pasa |
 | Una consulta construida en un ámbito usa el ámbito en que se ejecuta | Pasa |
 | Restauración tras salida normal, excepción y cancelación | Pasa |
-| Veinte tareas con el mismo `Context`, dos bases y anidamiento | Pasa |
+| Veinte tareas con el mismo `OdeemContext`, dos bases y anidamiento | Pasa |
 | Una tarea hija opera dentro del bloque y recibe `ExpiredContextError` después | Pasa |
 | Salir del bloque espera las operaciones en curso | Pasa |
 | `using=` suple la falta de ámbito, pero no lo contradice ni revive uno expirado | Pasa |

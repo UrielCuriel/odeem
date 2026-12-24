@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 from models import Note, NoteCreate, Tag
-from odeem import Context, transaction
+from odeem import OdeemContext, transaction
 from odeem.context import _active
 from odeem.errors import (
     ContextMismatchError,
@@ -23,7 +23,7 @@ async def labels() -> list[str]:
     return [t.label for t in await Tag.find().sort(Tag.id.asc()).to_list()]
 
 
-async def seed(db: Context, *ids: str) -> None:
+async def seed(db: OdeemContext, *ids: str) -> None:
     async with db:
         for key in ids:
             await Tag.insert(Tag(id=key, label=key))
@@ -56,7 +56,7 @@ async def test_without_context_fails_before_touching_the_driver() -> None:
 
 
 async def test_query_built_in_one_scope_runs_in_the_executing_one(
-    db: Context, db_b: Context
+    db: OdeemContext, db_b: OdeemContext
 ) -> None:
     await seed(db, "a")
     await seed(db_b, "b")
@@ -68,7 +68,9 @@ async def test_query_built_in_one_scope_runs_in_the_executing_one(
         assert [t.id for t in await query.to_list()] == ["a"]
 
 
-async def test_scope_is_restored_after_error_and_cancellation(db: Context, db_b: Context) -> None:
+async def test_scope_is_restored_after_error_and_cancellation(
+    db: OdeemContext, db_b: OdeemContext
+) -> None:
     async with db:
         outer = _active.get()
         with pytest.raises(RuntimeError):
@@ -92,11 +94,13 @@ async def test_scope_is_restored_after_error_and_cancellation(db: Context, db_b:
     assert _active.get() is None
 
 
-async def test_same_context_in_concurrent_tasks_and_nested(db: Context, db_b: Context) -> None:
+async def test_same_context_in_concurrent_tasks_and_nested(
+    db: OdeemContext, db_b: OdeemContext
+) -> None:
     await seed(db, "a")
     await seed(db_b, "b")
 
-    async def work(context: Context, delay: float) -> list[str]:
+    async def work(context: OdeemContext, delay: float) -> list[str]:
         async with context:
             await asyncio.sleep(delay)
             async with context:
@@ -110,7 +114,7 @@ async def test_same_context_in_concurrent_tasks_and_nested(db: Context, db_b: Co
 # ------------------------------------------------------------ tareas hijas
 
 
-async def test_child_task_works_inside_and_expires_outside(db: Context) -> None:
+async def test_child_task_works_inside_and_expires_outside(db: OdeemContext) -> None:
     await seed(db, "a")
     gate = asyncio.Event()
 
@@ -129,7 +133,9 @@ async def test_child_task_works_inside_and_expires_outside(db: Context) -> None:
         await task
 
 
-async def test_expired_task_cannot_be_revived_with_using_but_can_open_its_own(db: Context) -> None:
+async def test_expired_task_cannot_be_revived_with_using_but_can_open_its_own(
+    db: OdeemContext,
+) -> None:
     await seed(db, "a")
     gate = asyncio.Event()
 
@@ -147,7 +153,7 @@ async def test_expired_task_cannot_be_revived_with_using_but_can_open_its_own(db
     assert await task == ["a"]
 
 
-async def test_exit_waits_for_running_operations(db: Context) -> None:
+async def test_exit_waits_for_running_operations(db: OdeemContext) -> None:
     async with db:
         scope = _active.get()
         assert scope is not None
@@ -161,7 +167,7 @@ async def test_exit_waits_for_running_operations(db: Context) -> None:
 # ------------------------------------------------------------ using
 
 
-async def test_using(db: Context, db_b: Context) -> None:
+async def test_using(db: OdeemContext, db_b: OdeemContext) -> None:
     await Tag.insert(Tag(id="a", label="a"), using=db)
     assert len(await Tag.find().to_list(using=db)) == 1
     assert _active.get() is None
@@ -174,7 +180,7 @@ async def test_using(db: Context, db_b: Context) -> None:
 # ------------------------------------------------------------ transacciones
 
 
-async def test_transaction_commits_and_rolls_back(db: Context) -> None:
+async def test_transaction_commits_and_rolls_back(db: OdeemContext) -> None:
     async with db:
         async with transaction():
             await Tag.insert(Tag(id="a", label="a"))
@@ -191,7 +197,7 @@ async def test_transaction_commits_and_rolls_back(db: Context) -> None:
         assert await labels() == ["a"]
 
 
-async def test_transaction_aborts_on_cancellation(db: Context) -> None:
+async def test_transaction_aborts_on_cancellation(db: OdeemContext) -> None:
     async def work() -> None:
         async with db, transaction():
             await Tag.insert(Tag(id="a", label="a"))
@@ -206,7 +212,7 @@ async def test_transaction_aborts_on_cancellation(db: Context) -> None:
         assert await labels() == []
 
 
-async def test_transaction_belongs_to_its_task(db: Context, db_b: Context) -> None:
+async def test_transaction_belongs_to_its_task(db: OdeemContext, db_b: OdeemContext) -> None:
     async with db:
         with pytest.raises(TransactionError):
             async with transaction():
@@ -235,7 +241,7 @@ async def _attempt() -> str:
     return "aceptada"
 
 
-async def test_unsupported_topology_fails_before_writing(standalone: Context) -> None:
+async def test_unsupported_topology_fails_before_writing(standalone: OdeemContext) -> None:
     async with standalone:
         reached = False
         with pytest.raises(UnsupportedTransactionError):
@@ -248,7 +254,9 @@ async def test_unsupported_topology_fails_before_writing(standalone: Context) ->
 # ------------------------------------------------------------ cursores y generadores
 
 
-async def test_stream_closes_early_and_does_not_migrate(db: Context, db_b: Context) -> None:
+async def test_stream_closes_early_and_does_not_migrate(
+    db: OdeemContext, db_b: OdeemContext
+) -> None:
     await seed(db, "a", "b", "c")
     async with db:
         async with Tag.find().sort(Tag.id.asc()).stream() as rows:
@@ -268,7 +276,7 @@ async def test_stream_closes_early_and_does_not_migrate(db: Context, db_b: Conte
         assert len([row async for row in rows]) == 3
 
 
-async def test_abandoned_generator_needs_a_single_use_scope(db: Context) -> None:
+async def test_abandoned_generator_needs_a_single_use_scope(db: OdeemContext) -> None:
     """Un generador abandonado se cierra desde otra tarea."""
 
     async def shared() -> AsyncIterator[int]:
@@ -295,7 +303,7 @@ async def test_abandoned_generator_needs_a_single_use_scope(db: Context) -> None
     assert _active.get() is None
 
 
-async def test_known_limit_suspended_generator_leaks_scope_to_its_caller(db: Context) -> None:
+async def test_known_limit_suspended_generator_leaks_scope_to_its_caller(db: OdeemContext) -> None:
     """Python no aísla `ContextVar` en generadores: el llamador ve el ámbito entre `yield`."""
 
     async def rows() -> AsyncIterator[int]:
@@ -312,7 +320,7 @@ async def test_known_limit_suspended_generator_leaks_scope_to_its_caller(db: Con
 
 async def test_activation_does_not_touch_the_server() -> None:
     client: AsyncMongoClient = AsyncMongoClient("mongodb://127.0.0.1:1", connect=False)
-    async with Context(client["x"]):
+    async with OdeemContext(client["x"]):
         assert Note.find().compile().collection == "notes"
         assert NoteCreate(title="a", body="b")
     await client.close()

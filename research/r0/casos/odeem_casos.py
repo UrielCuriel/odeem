@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any
 
 from odeem import (
-    Attr, BsonName, Context, Contract, CreatedAt, Embedded, Generated, Id, Internal, Model,
+    Attr, BsonName, OdeemContext, Contract, CreatedAt, Embedded, Generated, Id, Internal, Model,
     UpdatedAt, default, default_factory, metadata, transaction,
 )
 from pydantic import Field
@@ -92,7 +92,7 @@ def r03() -> dict:
 @caso("R04", "Mismo modelo en dos bases simultáneas")
 async def r04() -> dict:
     preparar()
-    ctx = {b: Context(CLIENTE[b]) for b in ("r0_a", "r0_b")}
+    ctx = {b: OdeemContext(CLIENTE[b]) for b in ("r0_a", "r0_b")}
 
     async def en(b: str) -> None:
         async with ctx[b]:
@@ -126,7 +126,7 @@ def r06() -> dict:
 @caso("R07", "Dos set encadenados y conflicto padre/hijo")
 async def r07() -> dict:
     db = preparar()
-    async with Context(CLIENTE["r0_a"]):
+    async with OdeemContext(CLIENTE["r0_a"]):
         n = await nueva("t0")
         await Note.update().where(Note.id.eq(n.id)).set(Note.title, "t1").set(Note.body, "b1").one()
         d = db.notes.find_one({"_id": n.id})
@@ -138,7 +138,7 @@ async def r07() -> dict:
 @caso("R12", "Orden, conteo con alias")
 async def r12() -> dict:
     preparar()
-    async with Context(CLIENTE["r0_a"]):
+    async with OdeemContext(CLIENTE["r0_a"]):
         for i in range(6):
             await nueva(f"n{i}", "ab"[i % 2])
         q = Note.find().where(Note.internal_tag.eq("a"))
@@ -150,7 +150,7 @@ async def r12() -> dict:
 @caso("R13", "find_one_and_update y reclamación concurrente")
 async def r13() -> dict:
     preparar()
-    async with Context(CLIENTE["r0_a"]):
+    async with OdeemContext(CLIENTE["r0_a"]):
         for i in range(10):
             await nueva(f"n{i}")
         u = Note.update().where(Note.status.eq("new")).set(Note.status, "taken")
@@ -164,7 +164,7 @@ async def r14() -> dict:
     db = preparar()
     db.create_collection("notes")
     try:
-        async with Context(CLIENTE["r0_a"]), transaction():
+        async with OdeemContext(CLIENTE["r0_a"]), transaction():
             await nueva("sin pasar sesión")
             raise RuntimeError("forzar rollback")
     except RuntimeError:
@@ -173,7 +173,7 @@ async def r14() -> dict:
     solo = AsyncMongoClient(SOLO_URI)
 
     async def sin_soporte() -> None:
-        async with Context(solo["r0_a"]), transaction():
+        async with OdeemContext(solo["r0_a"]), transaction():
             await nueva("standalone")
 
     out = {"quedan_tras_rollback": db.notes.distinct("title"), "standalone": await aintento(sin_soporte()),

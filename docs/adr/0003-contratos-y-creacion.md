@@ -1,6 +1,6 @@
 # ADR-0003 — Contratos y creación
 
-- Estado: propuesto
+- Estado: aceptado por Uriel (2026-12-24)
 - Fecha: 2026-12-24
 - Evidencia: [P0-RESULTS.md](../research/P0-RESULTS.md), R2
 

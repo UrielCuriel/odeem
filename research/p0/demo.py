@@ -12,13 +12,13 @@ from typing import Annotated
 from odeem import (
     Attr,
     BsonName,
-    Context,
     Contract,
     CreatedAt,
     Generated,
     Id,
     Internal,
     Model,
+    OdeemContext,
     UpdatedAt,
     default,
     omitted,
@@ -60,7 +60,7 @@ async def main() -> None:
         print("Sin contexto:", error)
 
     client: AsyncMongoClient = AsyncMongoClient(os.environ["ODEEM_MONGO_RS"])
-    left, right = Context(client["odeem_demo_a"]), Context(client["odeem_demo_b"])
+    left, right = OdeemContext(client["odeem_demo_a"]), OdeemContext(client["odeem_demo_b"])
     try:
         async with left:
             user = await User.insert(UserCreate(name="Ada"), password_hash="<hash>")

@@ -156,7 +156,7 @@ La atribución de identidad, los campos generados y cualquier transformación de
 ### Consulta explícita
 
 ```python
-db = Context(client["example"])
+db = OdeemContext(client["example"])
 
 query = User.find().where(User.email.eq("person@example.org"))
 command = query.compile()  # no requiere contexto activo ni conexión
