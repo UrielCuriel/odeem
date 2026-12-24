@@ -8,12 +8,12 @@ from fastapi import Depends, FastAPI
 from fastapi.responses import StreamingResponse
 from httpx import ASGITransport, AsyncClient
 from models import Tag
-from odeem import Context
+from odeem import OdeemContext
 from odeem.context import _active
 from odeem.errors import NoActiveContextError
 
 
-async def test_scope_per_request_and_streaming(db: Context) -> None:
+async def test_scope_per_request_and_streaming(db: OdeemContext) -> None:
     async def activate() -> AsyncIterator[None]:
         async with db.scope():
             yield
@@ -53,7 +53,7 @@ async def test_scope_per_request_and_streaming(db: Context) -> None:
     assert _active.get() is None
 
 
-async def test_lifespan_task_does_not_activate_requests(db: Context) -> None:
+async def test_lifespan_task_does_not_activate_requests(db: OdeemContext) -> None:
     """Los servidores ASGI ejecutan lifespan en su propia tarea."""
     ready, stop = asyncio.Event(), asyncio.Event()
 

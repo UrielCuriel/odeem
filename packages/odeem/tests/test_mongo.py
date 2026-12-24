@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from bson import Decimal128, ObjectId
 from models import Author, Note, NoteCreate, NotePatch, NoteSummary, Tag
-from odeem import Attr, BsonName, Context, Embedded, Model
+from odeem import Attr, BsonName, Embedded, Model, OdeemContext
 from odeem.errors import MultipleResultsError, NotFoundError
 from pydantic import ValidationError
 
@@ -31,7 +31,7 @@ class Order(Model, collection="orders"):
     when: Attr[datetime]
 
 
-async def test_note_lifecycle(db: Context) -> None:
+async def test_note_lifecycle(db: OdeemContext) -> None:
     async with db:
         note = await Note.insert(NoteCreate(title="Hola", body="b"), internal_tag="x")
         assert note.internal_tag == "x" and note.created_at == note.updated_at
@@ -57,7 +57,7 @@ async def test_note_lifecycle(db: Context) -> None:
         }
 
 
-async def test_unknown_stored_fields_survive_updates(db: Context) -> None:
+async def test_unknown_stored_fields_survive_updates(db: OdeemContext) -> None:
     async with db:
         note = await Note.insert(NoteCreate(title="a", body="b"))
         await db.database["notes"].update_one({}, {"$set": {"legacy": 1}})
@@ -67,7 +67,7 @@ async def test_unknown_stored_fields_survive_updates(db: Context) -> None:
         assert stored is not None and stored["legacy"] == 1
 
 
-async def test_cardinality_and_count(db: Context) -> None:
+async def test_cardinality_and_count(db: OdeemContext) -> None:
     async with db:
         with pytest.raises(NotFoundError):
             await Note.find().one()
@@ -84,7 +84,7 @@ async def test_cardinality_and_count(db: Context) -> None:
         assert await second.count() == 2
 
 
-async def test_codec_round_trip(db: Context) -> None:
+async def test_codec_round_trip(db: OdeemContext) -> None:
     line = Line(price=Decimal("1.10"))
     order = Order(
         id=uuid4(),
@@ -103,7 +103,7 @@ async def test_codec_round_trip(db: Context) -> None:
         assert raw["lines"] == [{"p": Decimal128("1.10")}] and raw["color"] == "red"
 
 
-async def test_atomic_claim_under_concurrency(db: Context) -> None:
+async def test_atomic_claim_under_concurrency(db: OdeemContext) -> None:
     async with db:
         note = await Note.insert(NoteCreate(title="job", body=""))
         claim = Note.update().where(Note.id.eq(note.id), Note.views.eq(0)).inc(Note.views, 1)
@@ -121,13 +121,13 @@ async def test_atomic_claim_under_concurrency(db: Context) -> None:
         assert await missing.one_and_return("after") is None
 
 
-async def test_no_indexes_are_created_implicitly(db: Context) -> None:
+async def test_no_indexes_are_created_implicitly(db: OdeemContext) -> None:
     async with db:
         await Note.insert(NoteCreate(title="a", body=""))
         assert list(await db.database["notes"].index_information()) == ["_id_"]
 
 
-async def test_delete_and_explain(db: Context) -> None:
+async def test_delete_and_explain(db: OdeemContext) -> None:
     async with db:
         for key in "abc":
             await Tag.insert(Tag(id=key, label="x"))
@@ -139,7 +139,7 @@ async def test_delete_and_explain(db: Context) -> None:
         assert await by_label.many() == 0
 
 
-async def test_mutated_entity_is_validated_before_writing(db: Context) -> None:
+async def test_mutated_entity_is_validated_before_writing(db: OdeemContext) -> None:
     tag = Tag(id="a", label="b")
     tag.label = 5  # type: ignore[assignment]
     async with db:

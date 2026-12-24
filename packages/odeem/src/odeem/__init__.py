@@ -1,6 +1,6 @@
 """Odeem: ODM metadata-first para MongoDB. En desarrollo, sin publicar."""
 
-from .context import Context, transaction
+from .context import OdeemContext, transaction
 from .contracts import (
     Contract,
     ContractFieldMeta,
@@ -27,8 +27,8 @@ from .meta import FieldMeta, ModelMeta, metadata
 from .model import Embedded, Model
 
 __all__ = [
-    "Attr", "BsonName", "Context", "Contract", "ContractFieldMeta", "ContractMeta", "CreatedAt",
+    "Attr", "BsonName", "Contract", "ContractFieldMeta", "ContractMeta", "CreatedAt",
     "Embedded", "FieldMeta", "FieldRef", "Generated", "Id", "Internal", "Model", "ModelMeta",
-    "NotPersisted", "UniqueIndex", "UpdatedAt", "contract_metadata", "default",
+    "NotPersisted", "OdeemContext", "UniqueIndex", "UpdatedAt", "contract_metadata", "default",
     "default_factory", "materialize", "metadata", "omitted", "transaction",
 ]  # fmt: skip

@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 
 from .codec import decode, encode, utc_ms
-from .context import CODEC, Context, Scope, _active, operation
+from .context import CODEC, OdeemContext, Scope, _active, operation
 from .contracts import Contract, materialize, plain
 from .errors import (
     ConflictingUpdateError,
@@ -189,16 +189,16 @@ class Find[M: Model, R: BaseModel]:
             limit=self.limited,
         )
 
-    async def _fetch(self, limit: int, using: Context | None) -> list[R]:
+    async def _fetch(self, limit: int, using: OdeemContext | None) -> list[R]:
         command = replace(self.compile(), limit=limit)
         async with operation(using) as scope:
             documents = await _cursor(scope, command).to_list()
         return [_load(self.model, self.result, d) for d in documents]
 
-    async def to_list(self, *, using: Context | None = None) -> list[R]:
+    async def to_list(self, *, using: OdeemContext | None = None) -> list[R]:
         return await self._fetch(self.limited, using)
 
-    async def one_or_none(self, *, using: Context | None = None) -> R | None:
+    async def one_or_none(self, *, using: OdeemContext | None = None) -> R | None:
         """El único resultado o `None`. Falla si hay más de uno."""
         limit = min(self.limited, 2) if self.limited else 2
         rows = await self._fetch(limit, using)
@@ -206,13 +206,13 @@ class Find[M: Model, R: BaseModel]:
             raise MultipleResultsError(f"{self.model.__name__}: hay más de un resultado")
         return rows[0] if rows else None
 
-    async def one(self, *, using: Context | None = None) -> R:
+    async def one(self, *, using: OdeemContext | None = None) -> R:
         row = await self.one_or_none(using=using)
         if row is None:
             raise NotFoundError(f"{self.model.__name__}: sin resultados")
         return row
 
-    async def count(self, *, using: Context | None = None) -> int:
+    async def count(self, *, using: OdeemContext | None = None) -> int:
         """Total que cumple el filtro. Ignora `skip` y `limit`: es el total de la paginación."""
         command = self.compile()
         async with operation(using) as scope:
@@ -220,7 +220,7 @@ class Find[M: Model, R: BaseModel]:
                 command.filter, session=scope.session
             )
 
-    async def explain(self, *, using: Context | None = None) -> Document:
+    async def explain(self, *, using: OdeemContext | None = None) -> Document:
         """Plan real que elige el servidor. Para ver sólo el comando, usa `compile()`."""
         command = self.compile()
         find: Document = {"find": command.collection, "filter": command.filter}
@@ -239,7 +239,7 @@ class Find[M: Model, R: BaseModel]:
             )
 
     @asynccontextmanager
-    async def stream(self, *, using: Context | None = None) -> AsyncGenerator[Rows[R]]:
+    async def stream(self, *, using: OdeemContext | None = None) -> AsyncGenerator[Rows[R]]:
         """Cursor ligado al ámbito en que se abre; se cierra con el bloque o con el ámbito."""
         command = self.compile()
         managed = using is not None and _active.get() is None
@@ -307,7 +307,7 @@ def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[s
 
 
 async def insert[E: Model](
-    model: type[E], data: E | Contract[E], internal: Mapping[str, Any], using: Context | None
+    model: type[E], data: E | Contract[E], internal: Mapping[str, Any], using: OdeemContext | None
 ) -> E:
     if isinstance(data, Contract):
         entity = materialize(model, data, now=utc_ms(datetime.now(UTC)), internal=internal)
@@ -432,7 +432,7 @@ class Update[M: Model]:
             raise InvalidQueryError("Una actualización necesita where()")
         return self.compile(now=datetime.now(UTC))
 
-    async def one(self, *, using: Context | None = None) -> UpdateResult:
+    async def one(self, *, using: OdeemContext | None = None) -> UpdateResult:
         """Actualiza a lo sumo un documento."""
         command = self._command()
         if self.order:
@@ -443,7 +443,7 @@ class Update[M: Model]:
             )
         return UpdateResult(result.matched_count, result.modified_count)
 
-    async def many(self, *, using: Context | None = None) -> UpdateResult:
+    async def many(self, *, using: OdeemContext | None = None) -> UpdateResult:
         command = self._command()
         if self.order:
             raise InvalidQueryError("sort() sólo aplica a one_and_return()")
@@ -454,7 +454,7 @@ class Update[M: Model]:
         return UpdateResult(result.matched_count, result.modified_count)
 
     async def one_and_return(
-        self, returning: Literal["before", "after"], *, using: Context | None = None
+        self, returning: Literal["before", "after"], *, using: OdeemContext | None = None
     ) -> M | None:
         """Busca y modifica en un único comando atómico (`find_one_and_update`)."""
         command = self._command()
@@ -490,7 +490,7 @@ class Delete[M: Model]:
             raise InvalidQueryError("Un borrado necesita where()")
         return DeleteCommand(self.model.__odeem_collection__, _filter(self.model, self.predicates))
 
-    async def one(self, *, using: Context | None = None) -> int:
+    async def one(self, *, using: OdeemContext | None = None) -> int:
         """Borra a lo sumo un documento y devuelve cuántos borró."""
         command = self.compile()
         async with operation(using) as scope:
@@ -499,7 +499,7 @@ class Delete[M: Model]:
             )
         return result.deleted_count
 
-    async def many(self, *, using: Context | None = None) -> int:
+    async def many(self, *, using: OdeemContext | None = None) -> int:
         command = self.compile()
         async with operation(using) as scope:
             result = await scope.collection(command.collection).delete_many(

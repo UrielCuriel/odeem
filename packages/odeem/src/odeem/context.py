@@ -1,6 +1,6 @@
 """Ámbito de ejecución: qué base usa la tarea actual y hasta cuándo.
 
-`Context` es configuración reutilizable y no guarda estado de activación. Cada activación
+`OdeemContext` es configuración reutilizable y no guarda estado de activación. Cada activación
 crea un `Scope`, que es el valor del `ContextVar` y conserva su propia vigencia.
 """
 
@@ -41,7 +41,7 @@ class Scope:
     """Una activación concreta. Las tareas hijas heredan la referencia, no la vigencia."""
 
     def __init__(
-        self, context: Context, parent: Scope | None, session: AsyncClientSession | None = None
+        self, context: OdeemContext, parent: Scope | None, session: AsyncClientSession | None = None
     ) -> None:
         self.context = context
         self.parent = parent
@@ -92,7 +92,7 @@ class Scope:
 _active: ContextVar[Scope | None] = ContextVar("odeem.scope", default=None)
 
 
-class Context:
+class OdeemContext:
     """Base de datos de destino. Se puede activar a la vez en varias tareas o anidada."""
 
     def __init__(self, database: AsyncDatabase[Any]) -> None:
@@ -127,11 +127,11 @@ class Context:
 
 
 class Activation:
-    def __init__(self, context: Context) -> None:
+    def __init__(self, context: OdeemContext) -> None:
         self._context = context
         self._scope: Scope | None = None
 
-    async def __aenter__(self) -> Context:
+    async def __aenter__(self) -> OdeemContext:
         if self._scope is not None:
             raise ScopeExitError("Esta activación ya se usó; crea otra con scope()")
         self._scope = _enter(self._context)
@@ -147,7 +147,7 @@ class Activation:
         await _exit(self._scope, kind is None)
 
 
-def _enter(context: Context) -> Scope:
+def _enter(context: OdeemContext) -> Scope:
     parent = _active.get()
     if parent is not None and parent.active and parent.session is not None:
         raise TransactionError("No se puede cambiar de contexto dentro de una transacción")
@@ -179,7 +179,7 @@ def current_scope() -> Scope:
 
 
 @asynccontextmanager
-async def operation(using: Context | None) -> AsyncGenerator[Scope]:
+async def operation(using: OdeemContext | None) -> AsyncGenerator[Scope]:
     """Resuelve el destino al ejecutar. `using` sólo suple la ausencia de ámbito."""
     if using is not None and _active.get() is None:
         scope = Scope(using, None)

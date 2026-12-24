@@ -11,7 +11,7 @@ from .fields import Attr
 from .meta import metadata
 
 if TYPE_CHECKING:
-    from .context import Context
+    from .context import OdeemContext
     from .contracts import Contract
     from .query import Delete, Find, Update
 
@@ -75,7 +75,7 @@ class Model(Embedded):
         data: Self | Contract[Self],
         /,
         *,
-        using: Context | None = None,
+        using: OdeemContext | None = None,
         **internal: Any,
     ) -> Self:
         """Inserta y devuelve la entidad completa y validada.

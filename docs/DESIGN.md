@@ -120,7 +120,7 @@ Empezar con una distribución modular; separar paquetes publicables únicamente 
 | Expresiones | Referencias de campo y valores | IR estructurado no ligado a conexión |
 | Codec | Campo, tipo y valor | Representación BSON coherente |
 | Compiler | IR + metadatos | Comando Mongo con parámetros codificados |
-| Context | Base, opciones y ámbito activo | Resolución en ejecución, aislamiento por tarea y sesión |
+| OdeemContext | Base, opciones y ámbito activo | Resolución en ejecución, aislamiento por tarea y sesión |
 | Inspector | Declaraciones + catálogo MongoDB | Plan de divergencias sin cambios |
 | Adaptador | Contratos + IR público | Integración no dependiente de detalles privados |
 
@@ -419,8 +419,8 @@ El núcleo soportará inicialmente igualdad, comparación, pertenencia, lógica,
 **El contexto pertenece a la ejecución, no al modelo.** No existe inicialización o vinculación obligatoria por modelos; la biblioteca administra internamente el contexto activo de una tarea. La activación es explícita y la resolución del destino es estado ambiental delimitado por tarea. Para scripts y pruebas: `await query.to_list(using=db)` activa un ámbito gestionado si no existe uno; si existe, valida compatibilidad y no permite saltarse una transacción ni revivir un ámbito expirado. No hay conexión global de modelo. Un cursor/stream prolongado requiere un ámbito gestionado sostenido por el consumidor.
 
 ```python
-a = Context(client["db_a"])
-b = Context(client["db_b"])
+a = OdeemContext(client["db_a"])
+b = OdeemContext(client["db_b"])
 
 query = Note.find().where(Note.title.eq("A"))
 
@@ -434,7 +434,7 @@ async with a:
 
 El bloque `async with` activa el contexto, no crea índices, no ejecuta migraciones y no cierra automáticamente un cliente suministrado por el usuario. Si Odeem crea un cliente, la apertura y el cierre de ese recurso tendrán un ciclo de vida explícito, distinto de activar un ámbito.
 
-Un mismo objeto `Context` DEBE poder activarse en tareas independientes o ámbitos anidados, incluso simultáneamente. El token de activación no se guarda como atributo compartido de la configuración del contexto. La clase del modelo y la consulta no reciben estado de base.
+Un mismo objeto `OdeemContext` DEBE poder activarse en tareas independientes o ámbitos anidados, incluso simultáneamente. El token de activación no se guarda como atributo compartido de la configuración del contexto. La clase del modelo y la consulta no reciben estado de base.
 
 ### 9.2 Resolución y vigencia
 
@@ -635,7 +635,7 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 | A20 | Seguridad de origen | Dependencias del núcleo no incluyen FastAPI, CLI de generación o plataformas externas | P1 |
 | A21 | Sin contexto activo | Ejecutar CRUD, explain, cursores o índices reales sin ámbito ni using explícito compatible falla antes de acceder al driver; construcción y compilación funcionan | P2 |
 | A22 | Restauración | Al salir normalmente, por excepción o cancelación se restaura el contexto anterior; en ausencia de uno, la ejecución posterior falla | P2 |
-| A23 | Tareas independientes | Dos tareas concurrentes pueden activar el mismo Context o bases distintas sin contaminación; los tokens no se sobrescriben | P2 |
+| A23 | Tareas independientes | Dos tareas concurrentes pueden activar el mismo OdeemContext o bases distintas sin contaminación; los tokens no se sobrescriben | P2 |
 | A24 | Vigencia heredada | Una tarea hija con frame heredado no puede comenzar nuevas operaciones tras cerrar el ámbito; una tarea independiente no se invalida | P2 |
 | A25 | Resolución tardía | La misma IR se compila offline y ejecuta en dos contextos distintos; los cursores no migran entre ámbitos | P2 |
 | A26 | Sesión transaccional | Operaciones dentro de transaction() usan la sesión activa sin pasarla manualmente; se rechazan concurrencia incompatible, cambio de contexto y ámbito inválido | P2 |
