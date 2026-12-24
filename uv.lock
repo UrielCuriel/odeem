@@ -342,7 +342,7 @@ wheels = [
 
 [[package]]
 name = "odeem"
-version = "0.0.0"
+version = "0.1.0a1"
 source = { editable = "packages/odeem" }
 dependencies = [
     { name = "annotated-types" },
@@ -352,9 +352,9 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "annotated-types", specifier = ">=0.7" },
-    { name = "pydantic", specifier = ">=2.12" },
-    { name = "pymongo", specifier = ">=4.13" },
+    { name = "annotated-types", specifier = ">=0.7.0" },
+    { name = "pydantic", specifier = ">=2.12.5,<3" },
+    { name = "pymongo", specifier = ">=4.15.2,<5" },
 ]
 
 [[package]]

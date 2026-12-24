@@ -1,7 +1,7 @@
-"""Ámbito de ejecución: qué base usa la tarea actual y hasta cuándo.
+"""Execution scope: which database the current task uses, and for how long.
 
-`OdeemContext` es configuración reutilizable y no guarda estado de activación. Cada activación
-crea un `Scope`, que es el valor del `ContextVar` y conserva su propia vigencia.
+`OdeemContext` is reusable configuration and holds no activation state. Each activation creates
+a `Scope`, which is the value of the `ContextVar` and tracks its own lifetime.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ CODEC: CodecOptions[Document] = CodecOptions(
 
 
 class Scope:
-    """Una activación concreta. Las tareas hijas heredan la referencia, no la vigencia."""
+    """A single activation. Child tasks inherit the reference, not its lifetime."""
 
     def __init__(
         self, context: OdeemContext, parent: Scope | None, session: AsyncClientSession | None = None
@@ -56,11 +56,11 @@ class Scope:
     def check(self) -> None:
         if not self.active:
             raise ExpiredContextError(
-                "El ámbito ya se cerró; activa uno propio en esta tarea o espera la tarea "
-                "dentro del bloque"
+                "The scope is already closed; activate one in this task, or await the task "
+                "inside the block"
             )
         if self.session is not None and asyncio.current_task() is not self.owner:
-            raise TransactionError("Sólo la tarea que abrió la transacción puede usarla")
+            raise TransactionError("Only the task that opened the transaction can use it")
 
     def collection(self, name: str) -> AsyncCollection[Document]:
         return self.context.database.get_collection(name, codec_options=CODEC)
@@ -81,7 +81,7 @@ class Scope:
         return lambda: self._closers.discard(closer)
 
     async def close(self, *, drain: bool) -> None:
-        """Impide operaciones nuevas, cierra cursores y espera las que están en curso."""
+        """Refuse new operations, close cursors and wait for the running ones."""
         self.active = False
         for closer in list(self._closers):
             await closer()
@@ -93,13 +93,13 @@ _active: ContextVar[Scope | None] = ContextVar("odeem.scope", default=None)
 
 
 class OdeemContext:
-    """Base de datos de destino. Se puede activar a la vez en varias tareas o anidada."""
+    """Target database. It can be active in several tasks at once, or nested."""
 
     def __init__(self, database: AsyncDatabase[Any]) -> None:
         self.database = database
 
     def scope(self) -> Activation:
-        """Activación de un solo uso, que además se cierra bien desde otra tarea."""
+        """Single-use activation that also closes correctly from another task."""
         return Activation(self)
 
     async def __aenter__(self) -> Self:
@@ -112,7 +112,7 @@ class OdeemContext:
         error: BaseException | None,
         trace: TracebackType | None,
     ) -> None:
-        # `self` es compartido, así que la activación se busca en el ámbito de la tarea.
+        # `self` is shared, so the activation is looked up in the scope of this task.
         scope = _active.get()
         while scope is not None and not (
             scope.context is self and scope.active and scope.owner is asyncio.current_task()
@@ -120,8 +120,8 @@ class OdeemContext:
             scope = scope.parent
         if scope is None:
             raise ScopeExitError(
-                "El bloque se cerró desde otra tarea (p. ej. un generador abandonado); "
-                "usa `async with contexto.scope()`"
+                "The block was closed from another task (e.g. an abandoned generator); "
+                "use `async with context.scope()`"
             )
         await _exit(scope, kind is None)
 
@@ -133,7 +133,9 @@ class Activation:
 
     async def __aenter__(self) -> OdeemContext:
         if self._scope is not None:
-            raise ScopeExitError("Esta activación ya se usó; crea otra con scope()")
+            raise ScopeExitError(
+                "This activation was already used; create another one with scope()"
+            )
         self._scope = _enter(self._context)
         return self._context
 
@@ -150,7 +152,7 @@ class Activation:
 def _enter(context: OdeemContext) -> Scope:
     parent = _active.get()
     if parent is not None and parent.active and parent.session is not None:
-        raise TransactionError("No se puede cambiar de contexto dentro de una transacción")
+        raise TransactionError("Cannot switch contexts inside a transaction")
     scope = Scope(context, parent)
     _active.set(scope)
     return scope
@@ -160,7 +162,7 @@ async def _exit(scope: Scope, drain: bool) -> None:
     try:
         await scope.close(drain=drain)
     finally:
-        # Desde otra tarea la variable no contiene este ámbito y no hay nada que restaurar.
+        # From another task the variable does not hold this scope: nothing to restore.
         current = _active.get()
         while current is not None and current is not scope:
             current = current.parent
@@ -172,7 +174,7 @@ def current_scope() -> Scope:
     scope = _active.get()
     if scope is None:
         raise NoActiveContextError(
-            "No hay contexto activo; usa `async with contexto:` o pasa `using=contexto`"
+            "No active context; use `async with context:` or pass `using=context`"
         )
     scope.check()
     return scope
@@ -180,7 +182,7 @@ def current_scope() -> Scope:
 
 @asynccontextmanager
 async def operation(using: OdeemContext | None) -> AsyncGenerator[Scope]:
-    """Resuelve el destino al ejecutar. `using` sólo suple la ausencia de ámbito."""
+    """Resolve the target at execution time. `using` only covers a missing scope."""
     if using is not None and _active.get() is None:
         scope = Scope(using, None)
         try:
@@ -191,13 +193,13 @@ async def operation(using: OdeemContext | None) -> AsyncGenerator[Scope]:
         return
     scope = current_scope()
     if using is not None and scope.context is not using:
-        raise ContextMismatchError("`using` no coincide con el ámbito activo")
+        raise ContextMismatchError("`using` does not match the active scope")
     async with scope.track():
         yield scope
 
 
-class transaction:  # noqa: N801 - se usa como `async with transaction():`
-    """Transacción ligada a la tarea que la abre. Confirma al salir y aborta ante un error."""
+class transaction:  # noqa: N801 - used as `async with transaction():`
+    """Transaction bound to the task that opens it. Commits on exit, aborts on error."""
 
     def __init__(self) -> None:
         self._scope: Scope | None = None
@@ -206,14 +208,12 @@ class transaction:  # noqa: N801 - se usa como `async with transaction():`
     async def __aenter__(self) -> None:
         parent = current_scope()
         if parent.session is not None:
-            raise TransactionError("Las transacciones anidadas no se admiten")
+            raise TransactionError("Nested transactions are not supported")
         client = parent.context.database.client
-        # Se comprueba antes de escribir: nunca se degrada a escrituras sueltas.
+        # Checked before writing: never degrade to non-transactional writes.
         hello = await client.admin.command("hello")
         if "setName" not in hello and hello.get("msg") != "isdbgrid":
-            raise UnsupportedTransactionError(
-                "MongoDB debe ser un replica set o un clúster fragmentado"
-            )
+            raise UnsupportedTransactionError("MongoDB must be a replica set or a sharded cluster")
         self._tracking = parent.track()
         await self._tracking.__aenter__()
         session = client.start_session()
@@ -243,12 +243,12 @@ class transaction:  # noqa: N801 - se usa como `async with transaction():`
                 except PyMongoError as failure:
                     if failure.has_error_label("UnknownTransactionCommitResult"):
                         raise UnknownCommitResultError(
-                            "MongoDB no confirmó si el commit se aplicó"
+                            "MongoDB did not confirm whether the commit was applied"
                         ) from failure
                     raise
         finally:
             try:
-                # Aborta la transacción si sigue abierta.
+                # Aborts the transaction if it is still open.
                 await session.end_session()
             finally:
                 await self._tracking.__aexit__(None, None, None)

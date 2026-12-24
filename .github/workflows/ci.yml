@@ -4,22 +4,20 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  static:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      ODEEM_MONGO_RS: mongodb://127.0.0.1:27117/?directConnection=true
-      ODEEM_MONGO_STANDALONE: mongodb://127.0.0.1:27118
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --all-packages --locked
       - run: uv run ruff format --check packages research/p0
       - run: uv run ruff check .
@@ -28,13 +26,65 @@ jobs:
       - run: uv run ty check packages/odeem/src
       - name: Matriz de tipado
         run: uv run python research/p0/typing/run.py --strict
+
+  test:
+    name: test (MongoDB ${{ matrix.mongo }}, ${{ matrix.deps }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mongo: 8, deps: locked }
+          - { mongo: 7, deps: locked }
+          - { mongo: 6, deps: lowest }
+    env:
+      ODEEM_MONGO_RS: mongodb://127.0.0.1:27117/?directConnection=true
+      ODEEM_MONGO_STANDALONE: mongodb://127.0.0.1:27118
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv sync --all-packages --locked
+      - name: Instalar las versiones mínimas declaradas
+        if: matrix.deps == 'lowest'
+        run: uv pip install annotated-types==0.7.0 pydantic==2.12.5 pymongo==4.15.2
       - name: Iniciar MongoDB
+        env:
+          IMAGE: mongo:${{ matrix.mongo }}
         run: |
-          docker run -d --name rs -p 127.0.0.1:27117:27017 mongo:8 --replSet rs0 --bind_ip_all
-          docker run -d --name sa -p 127.0.0.1:27118:27017 mongo:8
+          docker run -d --name rs -p 127.0.0.1:27117:27017 "$IMAGE" --replSet rs0 --bind_ip_all
+          docker run -d --name sa -p 127.0.0.1:27118:27017 "$IMAGE"
           init='rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
           timeout 60 sh -c "until docker exec rs mongosh --quiet --eval '$init'; do sleep 1; done"
           primary='if (!db.hello().isWritablePrimary) quit(1)'
           timeout 60 sh -c "until docker exec rs mongosh --quiet --eval '$primary'; do sleep 1; done"
           timeout 60 sh -c "until docker exec sa mongosh --quiet --eval 1; do sleep 1; done"
-      - run: uv run pytest
+      - run: uv run --no-sync pytest
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: uv build --package odeem --no-sources --out-dir dist
+      - name: Probar wheel y sdist en entornos limpios
+        run: |
+          version=$(uv version --package odeem --short)
+          for file in dist/*.whl dist/*.tar.gz; do
+            uv run --isolated --no-project --python 3.14 --with "$file" \
+              packages/odeem/tests/smoke.py "$version"
+          done
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error

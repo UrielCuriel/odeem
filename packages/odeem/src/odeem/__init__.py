@@ -1,4 +1,6 @@
-"""Odeem: ODM metadata-first para MongoDB. En desarrollo, sin publicar."""
+"""Odeem: the metadata-first MongoDB ODM for modern Python."""
+
+from importlib.metadata import version as _version
 
 from .context import OdeemContext, transaction
 from .contracts import (
@@ -26,7 +28,10 @@ from .fields import (
 from .meta import FieldMeta, ModelMeta, metadata
 from .model import Embedded, Model
 
+__version__ = _version("odeem")
+
 __all__ = [
+    "__version__",
     "Attr", "BsonName", "Contract", "ContractFieldMeta", "ContractMeta", "CreatedAt",
     "Embedded", "FieldMeta", "FieldRef", "Generated", "Id", "Internal", "Model", "ModelMeta",
     "NotPersisted", "OdeemContext", "UniqueIndex", "UpdatedAt", "contract_metadata", "default",

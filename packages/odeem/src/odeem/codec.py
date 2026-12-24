@@ -1,4 +1,4 @@
-"""Codificación BSON guiada por metadatos. Es independiente de la serialización JSON."""
+"""Metadata-driven BSON encoding, independent from JSON serialization."""
 
 from __future__ import annotations
 
@@ -20,9 +20,9 @@ if TYPE_CHECKING:
 
 
 def utc_ms(value: datetime) -> datetime:
-    """UTC con la precisión de milisegundos que guarda BSON."""
+    """Convert to UTC with the millisecond precision BSON stores."""
     if value.tzinfo is None:
-        raise InvalidValueError("Las fechas deben tener zona horaria")
+        raise InvalidValueError("Datetimes must be timezone-aware")
     value = value.astimezone(UTC)
     return value - timedelta(microseconds=value.microsecond % 1000)
 
@@ -45,21 +45,19 @@ def encode(value: Any) -> Any:
         return Decimal128(value)
     if isinstance(value, Mapping):
         if not all(isinstance(k, str) for k in value):
-            raise UnsupportedBsonTypeError("Las claves de un documento deben ser texto")
+            raise UnsupportedBsonTypeError("Document keys must be strings")
         return {k: encode(v) for k, v in value.items()}
     if isinstance(value, (list, tuple, set, frozenset)):
         return [encode(v) for v in value]
     if isinstance(value, (date, re.Pattern)):
-        raise UnsupportedBsonTypeError(
-            f"{type(value).__name__} no tiene codificación BSON definida"
-        )
-    raise UnsupportedBsonTypeError(f"Tipo sin codificación BSON: {type(value).__name__}")
+        raise UnsupportedBsonTypeError(f"{type(value).__name__} has no defined BSON encoding")
+    raise UnsupportedBsonTypeError(f"No BSON encoding for type {type(value).__name__}")
 
 
 def decode(model: type[Embedded], document: Mapping[str, Any]) -> dict[str, Any]:
-    """Traduce nombres y tipos BSON a los del modelo. La validación es un paso aparte.
+    """Map BSON names and types back to the model's. Validation is a separate step.
 
-    Las claves desconocidas se ignoran; no se pierden porque no existe `replace()`.
+    Unknown keys are ignored. They are not lost, because there is no `replace()`.
     """
     meta = metadata(model)
     return {
@@ -76,7 +74,7 @@ def _decode_value(tp: Any, value: Any) -> Any:
         return value
     base, _ = unwrap(tp)
     if is_union(base):
-        # `embedded_in` ya garantiza un único subdocumento por unión.
+        # `embedded_in` already guarantees a single embedded model per union.
         options = [a for a in get_args(base) if a is not type(None)]
         base = next((a for a in options if embedded_in(a)), options[0])
         base, _ = unwrap(base)

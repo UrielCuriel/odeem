@@ -56,7 +56,7 @@ def test_metadata_is_public_offline_and_json_serializable() -> None:
 
 
 def test_bson_name_collision_fails_at_definition() -> None:
-    with pytest.raises(InvalidModelError, match="nombre BSON"):
+    with pytest.raises(InvalidModelError, match="BSON name"):
 
         class Bad(Embedded):
             a: Attr[Annotated[str, BsonName("x")]]
@@ -64,14 +64,14 @@ def test_bson_name_collision_fails_at_definition() -> None:
 
 
 def test_misplaced_marker_is_not_ignored() -> None:
-    with pytest.raises(InvalidModelError, match="marcadores"):
+    with pytest.raises(InvalidModelError, match="markers"):
 
         class Bad(Embedded):
             a: Attr[Annotated[str, Internal()] | None]
 
 
 def test_model_requires_identity() -> None:
-    with pytest.raises(InvalidModelError, match="id"):
+    with pytest.raises(InvalidModelError, match="`id`"):
 
         class Bad(Model):
             a: Attr[str]
@@ -99,27 +99,27 @@ def test_contract_inherits_constraints_and_validators() -> None:
 
 
 def test_contract_rejects_unknown_incompatible_and_internal_fields() -> None:
-    with pytest.raises(InvalidContractError, match="no tiene ese campo"):
+    with pytest.raises(InvalidContractError, match="no such field"):
 
         class Unknown(Contract[Note]):
             nope: str
 
-    with pytest.raises(InvalidContractError, match="tipo no coincide"):
+    with pytest.raises(InvalidContractError, match="type does not match"):
 
         class WrongType(Contract[Note]):
             title: int
 
-    with pytest.raises(InvalidContractError, match="tipo no coincide"):
+    with pytest.raises(InvalidContractError, match="type does not match"):
 
         class WrongNull(Contract[Note]):
             title: str | None
 
-    with pytest.raises(InvalidContractError, match="es interno"):
+    with pytest.raises(InvalidContractError, match="is internal"):
 
         class Leak(Contract[Note]):
             internal_tag: str
 
-    with pytest.raises(InvalidContractError, match="campos internos"):
+    with pytest.raises(InvalidContractError, match="internal fields"):
 
         class NestedLeak(Contract[Note]):
             author: Author | None
@@ -203,7 +203,7 @@ def test_materialize_returns_complete_entity() -> None:
 def test_materialize_requires_explicit_internals_and_rejects_managed() -> None:
     data = NoteCreate(title="a", body="b")
     assert materialize(Note, data, now=NOW, internal={"internal_tag": "x"}).internal_tag == "x"
-    with pytest.raises(InvalidContractError, match="administra"):
+    with pytest.raises(InvalidContractError, match="managed by"):
         materialize(Note, data, now=NOW, internal={"created_at": NOW})
 
     class WithId(Contract[Note]):
@@ -211,7 +211,7 @@ def test_materialize_requires_explicit_internals_and_rejects_managed() -> None:
         title: str
         body: str
 
-    with pytest.raises(InvalidContractError, match="administra"):
+    with pytest.raises(InvalidContractError, match="managed by"):
         materialize(Note, WithId(id=ObjectId(), title="a", body="b"), now=NOW)
 
     class NoBody(Contract[Note]):
@@ -306,14 +306,14 @@ def test_patch_becomes_partial_update() -> None:
 @pytest.mark.filterwarnings("ignore::pydantic.warnings.UnsupportedFieldAttributeWarning")
 def test_field_options_that_pydantic_would_ignore_are_rejected() -> None:
     for option in (Field(default=3), Field(alias="X"), Field(exclude=True)):
-        with pytest.raises(InvalidModelError, match="dentro de Attr"):
+        with pytest.raises(InvalidModelError, match="inside Attr"):
 
             class Bad(Embedded):
                 x: Attr[Annotated[int, option]]
 
 
 def test_managed_values_need_a_model() -> None:
-    with pytest.raises(InvalidModelError, match="administrados"):
+    with pytest.raises(InvalidModelError, match="managed values"):
 
         class Bad(Embedded):
             at: Attr[Annotated[datetime, CreatedAt()]]
@@ -368,7 +368,7 @@ def test_boundary_alias_is_independent_from_bson_name() -> None:
 
 
 def test_contract_cannot_accept_extras() -> None:
-    with pytest.raises(InvalidContractError, match="extras"):
+    with pytest.raises(InvalidContractError, match="extra fields"):
 
         class Open(Contract[Note]):
             model_config = {"extra": "allow"}
@@ -378,7 +378,7 @@ def test_contract_cannot_accept_extras() -> None:
 def test_dynamic_contract_names_are_stable() -> None:
     first = Note.contract("Stable", include=("title", "body"))
     assert Note.contract("Stable", include=("body", "title")) is first
-    with pytest.raises(InvalidContractError, match="otra forma"):
+    with pytest.raises(InvalidContractError, match="different contract"):
         Note.contract("Stable", include=("title",))
 
 
