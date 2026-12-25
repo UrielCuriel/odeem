@@ -1,0 +1,429 @@
+"""What Odeem costs on top of PyMongo, compared with hand-written Pydantic and Beanie.
+
+    uv run --with beanie==2.4.0 python benchmarks/run.py --json results.json
+
+Needs `ODEEM_MONGO_RS`, like the tests. `--offline` skips everything that talks to MongoDB, and
+Beanie is skipped when it is not installed. Every run uses databases of its own and drops them.
+
+Two numbers per operation: wall time, which includes the server, and CPU time of this process,
+which does not and is the one to compare. Variants take turns in random order in every round, so
+that a slow moment of the machine does not count against only one of them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import gc
+import json
+import os
+import platform
+import random
+import statistics
+import sys
+import time
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from importlib.metadata import version
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import models as m
+from bson import ObjectId
+from odeem import OdeemContext
+from odeem.codec import decode, encode
+from odeem.state import remember
+from pymongo import AsyncMongoClient
+
+try:
+    import beanie
+    import beanie_models as b
+    from beanie.odm.operators.update.general import Set
+except ImportError:
+    beanie = None  # type: ignore[assignment]
+
+type Operation = Callable[[int], Awaitable[Any]]
+
+SMALL, LARGE = 1000, 100
+PYMONGO, PYDANTIC, ODEEM = "PyMongo (dict)", "PyMongo + Pydantic", "Odeem"
+BEANIE, BEANIE_STATE = "Beanie", "Beanie with state"
+IDS = [ObjectId(f"{i:024x}") for i in range(SMALL)]
+NOW = datetime(2026, 1, 2, 3, 4, 5, 678000, tzinfo=UTC)
+
+
+def small(i: int) -> dict[str, Any]:
+    return {
+        "title": f"note {i}",
+        "body": "x" * 200,
+        "views": i,
+        "tags": ["a", "b", "c"],
+        "author": {"name": f"author {i}", "email": f"a{i}@example.com"},
+        "created_at": NOW,
+    }
+
+
+def large(i: int) -> dict[str, Any]:
+    lines = [{"sku": f"sku-{n}", "quantity": n + 1, "price": n * 1.5} for n in range(50)]
+    return {"customer": f"customer {i}", "lines": lines, "created_at": NOW}
+
+
+# --------------------------------------------------------------------------- operations
+
+
+def pymongo_operations(db: Any) -> dict[str, Operation]:
+    async def insert(i: int) -> Any:
+        return await db.notes.insert_one(small(i))
+
+    async def modify(i: int) -> None:
+        note = await db.notes.find_one({"_id": IDS[i % SMALL]})
+        note["title"] = f"saved {i}"
+        await db.notes.update_one({"_id": note["_id"]}, {"$set": {"title": note["title"]}})
+
+    return {
+        "get": lambda i: db.notes.find_one({"_id": IDS[i % SMALL]}),
+        "list_small": lambda i: db.notes.find().to_list(),
+        "list_large": lambda i: db.orders.find().to_list(),
+        "project": lambda i: db.notes.find({}, {"_id": 0, "title": 1, "views": 1}).to_list(),
+        "insert": insert,
+        "update": lambda i: db.notes.update_one(
+            {"_id": IDS[i % SMALL]}, {"$set": {"title": f"changed {i}"}}
+        ),
+        "modify": modify,
+    }
+
+
+def pydantic_operations(db: Any) -> dict[str, Operation]:
+    async def get(i: int) -> Any:
+        return m.PlainNote.model_validate(await db.notes.find_one({"_id": IDS[i % SMALL]}))
+
+    async def list_small(i: int) -> Any:
+        return [m.PlainNote.model_validate(d) for d in await db.notes.find().to_list()]
+
+    async def list_large(i: int) -> Any:
+        return [m.PlainOrder.model_validate(d) for d in await db.orders.find().to_list()]
+
+    async def project(i: int) -> Any:
+        found = await db.notes.find({}, {"_id": 0, "title": 1, "views": 1}).to_list()
+        return [m.PlainSummary.model_validate(d) for d in found]
+
+    async def insert(i: int) -> Any:
+        note = m.PlainNote.model_validate({"_id": ObjectId(), **small(i)})
+        await db.notes.insert_one(note.model_dump(by_alias=True))
+
+    async def modify(i: int) -> None:
+        note = await get(i)
+        note.title = f"saved {i}"
+        await db.notes.update_one({"_id": note.id}, {"$set": {"title": note.title}})
+
+    # A direct update has nothing to validate by hand: it would be the PyMongo one again.
+    return {
+        "get": get,
+        "list_small": list_small,
+        "list_large": list_large,
+        "project": project,
+        "insert": insert,
+        "modify": modify,
+    }
+
+
+def odeem_operations() -> dict[str, Operation]:
+    async def modify(i: int) -> None:
+        note = await m.Note.find().where(m.Note.id.eq(IDS[i % SMALL])).one()
+        note.title = f"saved {i}"
+        if not await note.save():
+            raise RuntimeError("save() found nothing to write, so there is nothing to measure")
+
+    return {
+        "get": lambda i: m.Note.find().where(m.Note.id.eq(IDS[i % SMALL])).one(),
+        "list_small": lambda i: m.Note.find().to_list(),
+        "list_large": lambda i: m.Order.find().to_list(),
+        "project": lambda i: m.Note.find().select(m.NoteSummary).to_list(),
+        "insert": lambda i: m.Note.insert(m.NoteCreate.model_validate(small(i))),
+        "update": lambda i: (
+            m.Note.update()
+            .where(m.Note.id.eq(IDS[i % SMALL]))
+            .set(m.Note.title, f"changed {i}")
+            .one()
+        ),
+        "modify": modify,
+    }
+
+
+def beanie_operations(note: Any, order: Any, *, state: bool) -> dict[str, Operation]:
+    async def modify(i: int) -> None:
+        found = await note.find_one(note.id == IDS[i % SMALL])
+        found.title = f"saved {i}"
+        await found.save_changes()
+
+    async def update(i: int) -> Any:
+        return await note.find_one(note.id == IDS[i % SMALL]).update(
+            Set({note.title: f"changed {i}"})
+        )
+
+    async def get(i: int) -> Any:
+        return await note.find_one(note.id == IDS[i % SMALL])
+
+    result: dict[str, Operation] = {
+        "get": get,
+        "list_small": lambda i: note.find_all().to_list(),
+        "list_large": lambda i: order.find_all().to_list(),
+    }
+    if state:
+        # Only with state can Beanie send just what changed, as Odeem does.
+        return result | {"modify": modify}
+    return result | {
+        "project": lambda i: note.find_all().project(m.PlainSummary).to_list(),
+        "insert": lambda i: note(**small(i)).insert(),
+        "update": update,
+    }
+
+
+# ---------------------------------------------------------------------------- measuring
+
+SCENARIOS = {
+    # name: (description, operations per sample, documents per operation)
+    "get": ("Read one document by id", 50, 1),
+    "list_small": (f"Read {SMALL} small documents", 1, SMALL),
+    "list_large": (f"Read {LARGE} documents with 50 embedded models", 1, LARGE),
+    "project": (f"Read 2 fields of {SMALL} documents", 1, SMALL),
+    "insert": ("Validate and insert one document", 50, 1),
+    "update": ("Change one field by id, without reading", 50, 1),
+    "modify": ("Read one document, change a field and save", 30, 1),
+}
+
+
+async def seed(db: Any) -> None:
+    await db.notes.delete_many({})
+    await db.notes.insert_many([{"_id": IDS[i], **small(i)} for i in range(SMALL)])
+    await db.orders.delete_many({})
+    await db.orders.insert_many([{"_id": IDS[i], **large(i)} for i in range(LARGE)])
+
+
+def as_data(value: Any) -> Any:
+    """Reduce any variant's result to the same plain shape."""
+    if isinstance(value, list):
+        return [as_data(v) for v in value]
+    if hasattr(value, "model_dump"):
+        value = value.model_dump()
+    value = dict(value)
+    if "_id" in value:
+        value["id"] = value.pop("_id")
+    value.pop("revision_id", None)  # Beanie's own field
+    return value
+
+
+async def check(databases: dict[str, Any], variants: dict[str, dict[str, Operation]]) -> None:
+    """Fail unless all variants return and store the same: otherwise times mean nothing."""
+    for scenario in SCENARIOS:
+        seen: dict[str, Any] = {}
+        for name, operations in variants.items():
+            if scenario not in operations:
+                continue
+            result = await operations[scenario](7)
+            if scenario in ("insert", "update", "modify"):
+                query = {"_id": {"$nin": IDS}} if scenario == "insert" else {"_id": IDS[7]}
+                result = await databases[name].notes.find_one(query)
+                if scenario == "insert":
+                    del result["_id"]
+            seen[name] = as_data(result)
+        expected = seen[PYMONGO]
+        if different := [name for name, value in seen.items() if value != expected]:
+            raise SystemExit(f"{scenario}: {different} do not match PyMongo")
+
+
+async def measure_server(uri: str, rounds: int, rng: random.Random) -> tuple[list[Any], str]:
+    client: AsyncMongoClient = AsyncMongoClient(
+        uri, tz_aware=True, uuidRepresentation="standard", serverSelectionTimeoutMS=3000
+    )
+    prefix = f"odeem_bench_{uuid4().hex[:8]}"
+    names = [PYMONGO, PYDANTIC, ODEEM, *([BEANIE, BEANIE_STATE] if beanie else [])]
+    databases = {name: client[f"{prefix}_{i}"] for i, name in enumerate(names)}
+    try:
+        server = (await client.server_info())["version"]
+        variants = {
+            PYMONGO: pymongo_operations(databases[PYMONGO]),
+            PYDANTIC: pydantic_operations(databases[PYDANTIC]),
+            ODEEM: odeem_operations(),
+        }
+        if beanie:
+            for name, note, order in (
+                (BEANIE, b.Note, b.Order),
+                (BEANIE_STATE, b.StateNote, b.StateOrder),
+            ):
+                await beanie.init_beanie(database=databases[name], document_models=[note, order])
+                variants[name] = beanie_operations(note, order, state=name == BEANIE_STATE)
+        for db in databases.values():
+            await seed(db)
+        results = []
+        async with OdeemContext(databases[ODEEM]):
+            await check(databases, variants)
+            for scenario, (title, operations, documents) in SCENARIOS.items():
+                samples: dict[str, tuple[list[float], list[float]]] = {
+                    name: ([], []) for name, ops in variants.items() if scenario in ops
+                }
+                for turn in range(rounds + 1):  # the first one only warms up
+                    for name in rng.sample(list(samples), len(samples)):
+                        operation = variants[name][scenario]
+                        wall = []
+                        gc.collect()
+                        cpu = time.process_time_ns()
+                        for i in range(operations):
+                            start = time.perf_counter_ns()
+                            # Never repeats a value, or a write would have nothing to change.
+                            await operation(SMALL + turn * operations + i)
+                            wall.append((time.perf_counter_ns() - start) / 1000)
+                        cpu = time.process_time_ns() - cpu
+                        if turn:
+                            samples[name][0].extend(wall)
+                            samples[name][1].append(cpu / operations / 1000)
+                        if scenario == "insert":
+                            await databases[name].notes.delete_many({"_id": {"$nin": IDS}})
+                results.append(
+                    {
+                        "scenario": scenario,
+                        "title": title,
+                        "documents": documents,
+                        "variants": {
+                            name: {"wall_us": spread(wall), "cpu_us": spread(cpu)}
+                            for name, (wall, cpu) in samples.items()
+                        },
+                    }
+                )
+        return results, server
+    finally:
+        for db in databases.values():
+            await client.drop_database(db.name)
+        await client.close()
+
+
+def spread(values: list[float]) -> dict[str, float]:
+    cuts = statistics.quantiles(values, n=20, method="inclusive")
+    return {
+        "p10": round(cuts[1], 2),
+        "median": round(statistics.median(values), 2),
+        "p90": round(cuts[17], 2),
+        "p95": round(cuts[18], 2),
+    }
+
+
+def measure_offline(rounds: int, rng: random.Random) -> list[Any]:
+    """Where Odeem's own time goes, one step at a time and without a connection."""
+    note, order = {"_id": IDS[0], **small(0)}, {"_id": IDS[0], **large(0)}
+    results = []
+    steps: dict[str, Callable[[], Any]] = {
+        "Compile a filter by id": lambda: m.Note.find().where(m.Note.id.eq(IDS[0])).compile(),
+        "Compile an update of one field": lambda: (
+            m.Note.update()
+            .where(m.Note.id.eq(IDS[0]))
+            .set(m.Note.title, "changed")
+            .compile(now=NOW)
+        ),
+    }
+    for label, model, plain, document in (
+        ("small", m.Note, m.PlainNote, note),
+        ("large", m.Order, m.PlainOrder, order),
+    ):
+        data = decode(model, document)
+        entity, plain_entity = model.model_validate(data), plain.model_validate(document)
+        steps |= {
+            f"Read, {label}: rename and convert (decode)": lambda t=model, d=document: decode(t, d),
+            f"Read, {label}: validate with Pydantic": lambda t=model, d=data: t.model_validate(d),
+            f"Read, {label}: keep what was read (remember)": lambda e=entity, d=document: remember(
+                e, d
+            ),
+            f"Read, {label}: plain Pydantic, for reference": lambda t=plain, d=document: (
+                t.model_validate(d)
+            ),
+            f"Write, {label}: encode": lambda e=entity: encode(e),
+            f"Write, {label}: Pydantic model_dump, for reference": lambda e=plain_entity: (
+                e.model_dump(by_alias=True)
+            ),
+        }
+    samples: dict[str, list[float]] = {name: [] for name in steps}
+    for turn in range(rounds + 1):
+        for name in rng.sample(list(steps), len(steps)):
+            step = steps[name]
+            start = time.process_time_ns()
+            for _ in range(200):
+                step()
+            if turn:
+                samples[name].append((time.process_time_ns() - start) / 200 / 1000)
+    for name, values in samples.items():
+        results.append({"step": name, "cpu_us": spread(values)})
+    return results
+
+
+# ----------------------------------------------------------------------------- reporting
+
+
+def tables(report: dict[str, Any]) -> str:
+    lines = []
+    for item in report["server"]:
+        reference = item["variants"].get(PYDANTIC, item["variants"][PYMONGO])["cpu_us"]["median"]
+        base = "Pydantic" if PYDANTIC in item["variants"] else "PyMongo"
+        lines += [
+            f"### {item['title']}",
+            "",
+            f"| Variant | CPU (µs) | p10 to p90 | vs {base} | Wall p50 (µs) | Wall p95 (µs) |",
+            "| --- | ---: | ---: | ---: | ---: | ---: |",
+        ]
+        for name, value in item["variants"].items():
+            cpu, wall = value["cpu_us"], value["wall_us"]
+            lines.append(
+                f"| {name} | {cpu['median']:,.0f} | {cpu['p10']:,.0f} to {cpu['p90']:,.0f} "
+                f"| {cpu['median'] / reference:.2f}x "
+                f"| {wall['median']:,.0f} | {wall['p95']:,.0f} |"
+            )
+        lines.append("")
+    lines += ["### Steps without a connection", "", "| Step | CPU (µs) | p10 to p90 |"]
+    lines.append("| --- | ---: | ---: |")
+    for item in report["offline"]:
+        cpu = item["cpu_us"]
+        lines.append(
+            f"| {item['step']} | {cpu['median']:.1f} | {cpu['p10']:.1f} to {cpu['p90']:.1f} |"
+        )
+    return "\n".join(lines)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--rounds", type=int, default=30, help="samples per variant")
+    parser.add_argument("--seed", type=int, default=0, help="order in which variants take turns")
+    parser.add_argument("--offline", action="store_true", help="skip what needs MongoDB")
+    parser.add_argument("--json", type=Path, help="also write the full report here")
+    args = parser.parse_args()
+    uri = os.environ.get("ODEEM_MONGO_RS")
+    if not uri and not args.offline:
+        raise SystemExit("Set ODEEM_MONGO_RS, or use --offline")
+    if not beanie and not args.offline:
+        print("Beanie is not installed: it will not be compared", file=sys.stderr)
+
+    rng = random.Random(args.seed)
+    server: list[Any] = []
+    mongodb = None
+    if uri and not args.offline:
+        server, mongodb = asyncio.run(measure_server(uri, args.rounds, rng))
+    packages = ["odeem", "pydantic", "pymongo", *(["beanie"] if beanie else [])]
+    report = {
+        "environment": {
+            "python": platform.python_version(),
+            "platform": platform.platform(),
+            "cpus": os.cpu_count(),
+            "mongodb": mongodb,
+            "rounds": args.rounds,
+            "seed": args.seed,
+            **{name: version(name) for name in packages},
+        },
+        "server": server,
+        "offline": measure_offline(args.rounds, rng),
+    }
+    print(json.dumps(report["environment"]))
+    print()
+    print(tables(report))
+    if args.json:
+        args.json.write_text(json.dumps(report, indent=1, ensure_ascii=False) + "\n")
+
+
+if __name__ == "__main__":
+    main()
