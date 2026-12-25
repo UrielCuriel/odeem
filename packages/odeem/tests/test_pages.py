@@ -79,12 +79,12 @@ async def walk(query: Any, size: int) -> list[Any]:
 
 def test_compile_page_offline() -> None:
     query = Item.find().where(Item.state.eq("on")).sort(Item.name.desc())
-    command = query.compile_page(10)
+    (command,) = query.compile_page(10)
     assert (command.sort, command.limit) == ((("name", -1), ("_id", -1)), 11)
     assert command.filter == query.compile().filter
-    assert Item.find().compile_page(1).sort == (("_id", 1),)
+    assert Item.find().compile_page(1)[0].sort == (("_id", 1),)
     by_id = Item.find().sort(Item.id.desc(), Item.name.asc())
-    assert by_id.compile_page(1).sort == (("_id", -1),)
+    assert by_id.compile_page(1)[0].sort == (("_id", -1),)
 
 
 def test_unsupported_orders_and_sizes() -> None:
@@ -144,9 +144,38 @@ async def test_every_page_follows_the_order_of_the_server(db: OdeemContext) -> N
     async with db:
         for order in orders:
             query = Item.find().sort(*order)
-            sort = list(query.compile_page(1).sort)
+            sort = list(query.compile_page(1)[0].sort)
             expected = [d["_id"] async for d in db.database["items"].find({}, sort=sort)]
             assert [i.id for i in await walk(query, 37)] == expected, sort
+
+
+async def test_a_page_reads_only_what_it_returns(db: OdeemContext) -> None:
+    """Con el índice adecuado, el coste no crece con la posición ni con lo que queda detrás."""
+    rows = db.database["items"]
+    start = [{"_id": n, "when": NOW + timedelta(n // 2), "price": n % 9} for n in range(3000)]
+    await rows.insert_many([{**row, "state": "on"} for row in start])
+    orders = [
+        ([("when", -1), ("_id", -1)], (Item.when.desc(),)),
+        ([("when", 1), ("_id", 1)], (Item.when.asc(),)),
+        ([("price", -1), ("when", 1), ("_id", 1)], (Item.price.desc(), Item.when.asc())),
+    ]
+    for keys, order in orders:
+        for base in ([], [Item.state.eq("on")]):
+            await rows.drop_indexes()
+            await rows.create_index([*([("state", 1)] if base else []), *keys])
+            query = Item.find().where(*base).sort(*order)
+            after = (await query.page(1500, using=db)).next
+            command = query.compile_page(20, after)[0]
+            find = {
+                "find": "items",
+                "filter": command.filter,
+                "sort": dict(command.sort),
+                "limit": command.limit,
+            }
+            plan = await db.database.command("explain", find, verbosity="executionStats")
+            assert plan["executionStats"]["nReturned"] == 21
+            assert plan["executionStats"]["totalKeysExamined"] <= 25, (keys, base)
+            assert plan["executionStats"]["totalDocsExamined"] <= 25, (keys, base)
 
 
 async def test_a18_count_and_pages_share_the_filter(db: OdeemContext) -> None:

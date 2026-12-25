@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
+from itertools import groupby
 from types import NoneType
 from typing import Any, Literal, get_args, get_origin
 
@@ -47,7 +48,7 @@ class Page[R]:
 class SortKey:
     path: str
     direction: int
-    numeric: bool
+    has_nan: bool
 
 
 def sort_keys(model: type[Model], order: Sequence[Order[Any]]) -> tuple[SortKey, ...]:
@@ -81,7 +82,9 @@ def _sort_key(ref: FieldRef[Any, Any], direction: int) -> SortKey:
     # MongoDB compares values of a single type; others would be skipped without notice.
     if not numeric and (len(kinds) != 1 or not issubclass(next(iter(kinds)), _SCALARS)):
         raise InvalidQueryError(f"{ref}: page() needs sort fields with a single scalar type")
-    return SortKey(path, direction, numeric)
+    # An integer identity cannot be NaN, and looking for it would spoil the index plan.
+    has_nan = numeric and (path != "_id" or kinds != {int})
+    return SortKey(path, direction, has_nan)
 
 
 def _kinds(tp: Any) -> set[type]:
@@ -103,14 +106,32 @@ def _kinds(tp: Any) -> set[type]:
 # --------------------------------------------------------------------------- continuation
 
 
-def continue_after(keys: Sequence[SortKey], values: Sequence[Any]) -> Document:
-    """Documents that come after `values` in the order."""
-    options: list[Document] = []
-    equal: list[Document] = []
-    for key, value in zip(keys, values, strict=True):
-        options += [{"$and": [*equal, c]} if equal else c for c in _beyond(key, value)]
-        equal.append({key.path: {"$eq": value}})
-    return {"$or": options}
+def continue_after(
+    keys: Sequence[SortKey], values: Sequence[Any], base: Document
+) -> list[Document]:
+    """Filters for the documents of `base` that come after `values`, in order.
+
+    Every result of a filter precedes those of the next one, so the later ones are only needed
+    when a page is not full. A single `$or` would be simpler, but an equality with null inside
+    it prevents MongoDB from merging the branches in index order: it would sort all the rest.
+    """
+    ranges: list[_Range] = []
+    for position in reversed(range(len(keys))):
+        equal = [
+            _Range({k.path: {"$eq": v}}, v is not None)
+            for k, v in zip(keys[:position], values[:position], strict=True)
+        ]
+        for item in _beyond(keys[position], values[position]):
+            # `base` goes in every branch: outside `$or` it would not narrow the index scan.
+            parts = [*([base] if base else []), *(e.filter for e in equal), item.filter]
+            merged = parts[0] if len(parts) == 1 else {"$and": parts}
+            ranges.append(_Range(merged, item.mergeable and all(e.mergeable for e in equal)))
+
+    filters: list[Document] = []
+    for mergeable, group in groupby(ranges, key=lambda r: r.mergeable):
+        found = [r.filter for r in group]
+        filters += [{"$or": found}] if mergeable and len(found) > 1 else found
+    return filters
 
 
 def _is_nan(value: Any) -> bool:
@@ -119,29 +140,37 @@ def _is_nan(value: Any) -> bool:
     return isinstance(value, float) and math.isnan(value)
 
 
-def _beyond(key: SortKey, value: Any) -> list[Document]:
-    """Conditions for a single key.
+@dataclass(frozen=True, slots=True)
+class _Range:
+    filter: Document
+    mergeable: bool
+    """Whether it is one interval of the index. Null is two: null and undefined."""
+
+
+def _beyond(key: SortKey, value: Any) -> list[_Range]:
+    """Ranges that follow the value of a single key, in order.
 
     MongoDB sorts missing and null first, then NaN, then the rest, but `$gt` and `$lt` only
     match values of the same type, and never NaN.
     """
     path = key.path
-    empty: Document = {path: {"$eq": None}}
-    nan: Document = {path: {"$eq": math.nan}}
     if key.direction > 0:
         if value is None:
-            return [{path: {"$ne": None}}]
+            return [_Range({path: {"$ne": None}}, False)]
         if _is_nan(value):
-            return [{path: {"$gte": -math.inf}}]
-        return [{path: {"$gt": value}}]
+            return [_Range({path: {"$gte": -math.inf}}, True)]
+        return [_Range({path: {"$gt": value}}, True)]
     if value is None:
         return []
-    below: list[Document] = [] if path == "_id" else [empty]
-    if _is_nan(value):
-        return below
-    if key.numeric:
-        below.insert(0, nan)
-    return [{path: {"$lt": value}}, *below]
+    below: list[_Range] = []
+    if not _is_nan(value):
+        below.append(_Range({path: {"$lt": value}}, True))
+        if key.has_nan:
+            # For an identity, MongoDB would prefer the index on _id, in another order.
+            below.append(_Range({path: {"$eq": math.nan}}, path != "_id"))
+    if path != "_id":
+        below.append(_Range({path: {"$eq": None}}, False))
+    return below
 
 
 # --------------------------------------------------------------------------- cursors
