@@ -95,6 +95,10 @@ async def main(uri: str) -> None:
         updated = await this_user.inc(User.logins, 1).one_and_return("after")
         print(updated)
 
+        # Only sends the name: the login counted above is not overwritten.
+        user.name = "Grace"
+        await user.save()
+
     await client.close()
 
 
@@ -104,6 +108,14 @@ if __name__ == "__main__":
 
 Contracts are Pydantic models, so FastAPI accepts them as request bodies and as `response_model`.
 
+## Saving an instance
+
+`save()` sends only the fields that changed since the entity was read, as at the end of the example.
+
+Two processes that change different fields do not overwrite each other. To also detect that the document changed
+since you read it, declare `revision: Attr[Annotated[int, Revision()]] = default(0)`: an outdated `save()` raises
+`RevisionConflictError`. `await user.replace()` overwrites the whole document.
+
 ## Good to know
 
 - Inside async generators, including FastAPI dependencies with `yield`, activate the context with
@@ -111,8 +123,11 @@ Contracts are Pydantic models, so FastAPI accepts them as request bodies and as 
 - Declaring `UniqueIndex()` records metadata. It does not create the index.
 - A model with a `@model_validator` rejects partial updates unless you call `without_model_validators()`,
   because the rule cannot be checked without the whole document.
-- Unknown keys in stored documents are ignored when reading and kept when updating.
-- `save()`, change tracking, index management, references and migrations are not implemented.
+- `save()` writes a list or a dict as a unit, and embedded models field by field. On a model with a
+  `@model_validator` it needs a `Revision()` field, because a concurrent write could break the rule.
+- Unknown keys in stored documents are ignored when reading and kept when updating. `save()` and `replace()`
+  raise an error rather than erase them.
+- Index management, references and migrations are not implemented.
 
 ## Links
 
