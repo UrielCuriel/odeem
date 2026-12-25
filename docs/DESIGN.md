@@ -709,7 +709,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 - Codec: Decimal128, UUID y representación, datetimes naive frente a UTC, precisión y tipos desconocidos.
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.
-- Paginación estable: orden total y desempate por identidad, cursor frente a offset, consistencia con escrituras concurrentes.
+- Paginación estable: implementada en P4 con cursor y desempate por identidad ([ADR-0012](adr/0012-paginacion-por-cursor.md), propuesto).
 - Herencia y uniones discriminadas: fuera del primer release hasta validar mapeo y metadata.
 - Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, aplicada en 0.1.0a1 a README, mensajes de error y docstrings. Los documentos de diseño siguen en español.
 

@@ -27,6 +27,16 @@ from .errors import (
 from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import embedded_in, metadata, owner_of, query_adapter, resolve, unwrap, write_adapter
 from .model import Embedded, Model
+from .pages import (
+    Page,
+    SortKey,
+    continue_after,
+    decode_cursor,
+    encode_cursor,
+    narrow,
+    sort_keys,
+    widen,
+)
 from .state import remember, restore
 
 type Document = dict[str, Any]
@@ -212,6 +222,62 @@ class Find[M: Model, R: BaseModel]:
         if row is None:
             raise NotFoundError(f"{self.model.__name__}: no results")
         return row
+
+    def compile_page(self, size: int, after: str | None = None) -> tuple[FindCommand, ...]:
+        """Commands that `page()` will send, in order, until the page is full. Pure.
+
+        There is more than one only when the rest of the order includes null values.
+        """
+        return self._page(size, after)[0]
+
+    def _page(
+        self, size: int, after: str | None
+    ) -> tuple[tuple[FindCommand, ...], tuple[SortKey, ...]]:
+        if size < 1:
+            raise InvalidQueryError("The page size must be at least 1")
+        if self.skipped or self.limited:
+            raise InvalidQueryError("page() cannot be combined with skip() or limit()")
+        base = self.compile()
+        keys = sort_keys(self.model, self.order)
+        filters = [base.filter]
+        if after is not None:
+            values = decode_cursor(base.collection, keys, after)
+            filters = continue_after(keys, values, base.filter)
+        command = replace(
+            base,
+            projection=None if base.projection is None else widen(base.projection, keys),
+            sort=tuple((k.path, k.direction) for k in keys),
+            # One more tells whether there is another page.
+            limit=size + 1,
+        )
+        return tuple(replace(command, filter=f) for f in filters), keys
+
+    async def page(
+        self, size: int, after: str | None = None, *, using: OdeemContext | None = None
+    ) -> Page[R]:
+        """Up to `size` results that follow the cursor `after`, which is `Page.next`.
+
+        The identity breaks ties, so documents that do not change are neither repeated nor
+        skipped, whatever is inserted or deleted between pages. The cost does not grow with the
+        position if an index covers the filter and the order, ending in the identity.
+        """
+        commands, keys = self._page(size, after)
+        projection = self.compile().projection
+        documents: list[Document] = []
+        async with operation(using) as scope:
+            for command in commands:
+                missing = command.limit - len(documents)
+                documents += await _cursor(scope, replace(command, limit=missing)).to_list()
+                if len(documents) > size:
+                    break
+        more = len(documents) > size
+        documents = documents[:size]
+        following = None
+        if more:
+            following = encode_cursor(self.model.__odeem_collection__, keys, documents[-1])
+        if projection is not None:
+            documents = [narrow(d, projection, keys) for d in documents]
+        return Page([_load(self.model, self.result, d) for d in documents], following)
 
     async def count(self, *, using: OdeemContext | None = None) -> int:
         """Total matching the filter. Ignores `skip` and `limit`: it is the pagination total."""
