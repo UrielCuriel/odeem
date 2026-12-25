@@ -34,6 +34,9 @@ instead of working around it.
 - No type checker plugin, code generation or private Pydantic API. The one exception is `__pydantic_decorators__`,
   in `meta.py`.
 - The core does not import FastAPI or any other framework.
+- Performance is part of every feature. Measure what a change adds to reads and writes, and show it before and after
+  in the pull request. Code that runs per document or per value never inspects types: resolve them once per model.
+  A cost that cannot be avoided needs a reason; if the feature is optional, only those who use it pay.
 
 ## Working
 
