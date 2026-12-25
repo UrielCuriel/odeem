@@ -502,6 +502,8 @@ class Membership(Model):
     role: Attr[str]
 ```
 
+Implementado en P4: [ADR-0011](adr/0011-referencias-explicitas.md), propuesto.
+
 `Ref[T]` almacena exclusivamente el identificador compatible del modelo referenciado (p. ej., ObjectId o string); no un DBRef por defecto. La carga es explícita, por consulta agrupada con `$in` o mediante `$lookup` compatible con la topología y el contexto. Las referencias no se transforman en objetos de un tipo diferente según opciones de consulta. Una vista expandida declara un contrato de resultado distinto.
 
 No se ofrecen claves foráneas ni cascadas automáticas. Una herramienta de diagnóstico podrá detectar referencias huérfanas; no garantiza ausencia de carreras. El tipado de identificadores por entidad será evaluado en P0 con un posible `Id[T]`; la primera versión puede utilizar un tipo de identidad ligero y validación de contexto si el enfoque avanzado no es fiable.

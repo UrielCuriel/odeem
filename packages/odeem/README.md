@@ -128,7 +128,9 @@ since you read it, declare `revision: Attr[Annotated[int, Revision()]] = default
   `@model_validator` it needs a `Revision()` field, because a concurrent write could break the rule.
 - Unknown keys in stored documents are ignored when reading and kept when updating. `save()` and `replace()`
   raise an error rather than erase them.
-- Creating indexes, references and migrations are not implemented.
+- `Attr[Ref[User]]` stores only the identity of a user. Reading it never runs another query: load the entities with
+  `await load_refs(m.user for m in members)`. There are no foreign keys or cascades.
+- Creating indexes and migrations are not implemented.
 
 ## Links
 
