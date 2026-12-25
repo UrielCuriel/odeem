@@ -3,19 +3,6 @@
 Versions follow [PEP 440](https://peps.python.org/pep-0440/). During 0.x any release can break the API; breaking
 changes are listed here with how to migrate.
 
-## Unreleased
-
-- `entity.save()` sends only the fields that changed since the entity was read. It never recreates a deleted
-  document.
-- `Revision()` marks a managed counter for optimistic concurrency: an outdated `save()` or `replace()` raises
-  `RevisionConflictError`.
-- `entity.replace()` overwrites the whole document, and refuses to erase fields the model does not declare
-  unless you pass `drop_unknown=True`.
-- `save_command()` shows what `save()` would send, without a connection.
-- Sets are stored in a stable order.
-- **Breaking:** a `Model` can no longer have fields named `save` or `replace`. Rename the field and keep its
-  stored name with `BsonName`.
-
 ## 0.1.0a1 — Unreleased
 
 First experimental release.
