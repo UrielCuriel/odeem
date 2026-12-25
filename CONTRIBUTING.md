@@ -30,7 +30,7 @@ export ODEEM_MONGO_STANDALONE='mongodb://127.0.0.1:27118'
 
 ```bash
 uv run pytest                                     # skips the MongoDB tests without the variables
-uv run ruff format packages research/p0
+uv run ruff format packages scripts research/p0
 uv run ruff check .
 uv run pyright
 uv run mypy
@@ -39,8 +39,23 @@ uv run python research/p0/typing/run.py --strict  # typing guarantees
 ```
 
 Behaviour that depends on MongoDB is tested against a real server, never an in-memory imitation. A change to a
-public guarantee needs a test and a line in the [changelog](packages/odeem/CHANGELOG.md). Maintainers can find
-the release steps in [docs/RELEASING.md](docs/RELEASING.md) (Spanish).
+public guarantee needs a test.
+
+## Changelog and version
+
+Do not edit the version or the [changelog](packages/odeem/CHANGELOG.md): both are derived from pull requests when a
+release is prepared. Each pull request has exactly one of these labels, and a check fails without it. If you cannot
+add labels, a maintainer does it.
+
+| Label | Use it when | "Changelog" section of the description |
+| --- | --- | --- |
+| `change: breaking` | Existing code must change | Required, with an item that starts with `**Breaking:**` |
+| `change: feature` | Users can do something new | Required |
+| `change: fix` | Something works as it should have | Required |
+| `change: internal` | Users notice nothing | Empty |
+
+A pull request may be stacked on another one. Its entry appears in the release that takes the whole stack to `main`.
+Maintainers can find the release steps in [docs/RELEASING.md](docs/RELEASING.md) (Spanish).
 
 ## Sign your pull request
 

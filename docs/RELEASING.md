@@ -1,7 +1,7 @@
 # Publicar una versión de Odeem
 
-Publicar es definitivo: PyPI no permite reemplazar una versión. Nada se publica sin una etiqueta y la aprobación
-del mantenedor.
+Publicar es definitivo: PyPI no permite reemplazar una versión. Nada se publica sin que el
+mantenedor fusione el pull request de release y apruebe el entorno `pypi`.
 
 ## Una sola vez
 
@@ -13,18 +13,40 @@ del mantenedor.
    `odeem`, propietario `UrielCuriel`, repositorio `odeem`, workflow `release.yml` y entorno `pypi` o `testpypi`.
    No reserva el nombre: queda libre hasta la primera publicación.
 3. Activar *Private vulnerability reporting* (Settings → Advanced Security), que es el canal de `SECURITY.md`.
+4. Activar *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General). Sin ese
+   permiso no se puede abrir el pull request de release.
+5. Opcional: exigir el check `changelog` en las reglas de la rama `main`, para no fusionar sin etiqueta.
+
+## Cómo se decide la versión
+
+Cada pull request lleva una etiqueta `change:` y, si el usuario lo va a notar, una sección "Changelog" en su
+descripción ([CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-version)). Al llegar algo a `main`,
+`prepare-release.yml` reúne lo fusionado desde la última etiqueta de git, incluidos los pull requests apilados, y
+abre o actualiza el pull request **Release X** con la versión, `uv.lock` y el changelog.
+
+| Versión actual | Cambios | Siguiente |
+| --- | --- | --- |
+| Todavía sin publicar ninguna | cualquiera | la que ya está en `pyproject.toml` |
+| `0.1.0a1` | cualquiera | `0.1.0a2` |
+| `0.1.0` | sólo `change: fix` o `change: internal` | `0.1.1` |
+| `0.1.0` | algún `change: feature` o `change: breaking` | `0.2.0` |
+
+Para cambiar de etapa se añade una etiqueta al pull request de release: `release: alpha`, `release: beta`,
+`release: rc` o `release: stable`. Por ejemplo, `release: beta` lleva de `0.1.0a3` a `0.1.0b1`, y `release: alpha`
+lleva de `0.1.0` a `0.2.0a1`. Las reglas a partir de 1.0 no están decididas, y el script se detiene ahí.
+
+Si todo es `change: internal`, no hay release. Un pull request fusionado sin etiqueta detiene la preparación con
+un error que dice cuál es. Se corrige en ese pull request y se vuelve a ejecutar *Prepare release* a mano, igual que
+para retocar un texto del changelog. Un commit subido a `main` sin pull request no aparece en el changelog.
 
 ## Cada versión
 
-1. En un pull request, cambiar la versión con `uv version --package odeem <versión>` y poner la fecha en
-   `packages/odeem/CHANGELOG.md` (`## 0.1.0a1 — 2026-12-31`).
-2. Con el pull request fusionado y la CI en verde, etiquetar ese commit de `main`:
-
-   ```bash
-   git tag odeem-v0.1.0a1 && git push origin odeem-v0.1.0a1
-   ```
-
-3. El workflow comprueba la etiqueta, repite la CI, construye una sola vez y publica en TestPyPI. Probarlo allí:
+1. Revisar el pull request **Release X**. GitHub no inicia solo su CI porque lo abre un workflow: hay que pulsar
+   *Approve workflows to run*.
+2. Fusionarlo. Eso crea la etiqueta `odeem-vX` en ese commit e inicia `release.yml`, que repite la CI, construye
+   una sola vez y publica en TestPyPI. Si la etiqueta se creó pero `release.yml` no arrancó, se inicia a mano
+   eligiendo esa etiqueta.
+3. Probarlo allí:
 
    ```bash
    uv run --isolated --no-project --with odeem==0.1.0a1 --prerelease allow \

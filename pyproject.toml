@@ -23,7 +23,8 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["packages/odeem/tests"]
+testpaths = ["packages/odeem/tests", "scripts"]
+pythonpath = ["scripts"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]
@@ -39,7 +40,7 @@ select = ["E", "F", "I", "UP", "B", "ASYNC"]
 "research/p0/typing/cases/*" = ["B018", "E501"]
 
 [tool.pyright]
-include = ["packages/odeem/src"]
+include = ["packages/odeem/src", "scripts/release.py"]
 typeCheckingMode = "standard"
 pythonVersion = "3.14"
 venvPath = "."
@@ -47,4 +48,4 @@ venv = ".venv"
 
 [tool.mypy]
 strict = true
-files = ["packages/odeem/src"]
+files = ["packages/odeem/src", "scripts/release.py"]

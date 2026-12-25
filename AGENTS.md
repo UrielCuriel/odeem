@@ -15,6 +15,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem/src/odeem/codec.py` | BSON encoding |
 | `packages/odeem/tests/` | Tests; `smoke.py` checks an installed package |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |
+| `scripts/release.py` | Version and changelog, derived from pull request labels |
 | `docs/` | Design, decisions and research, in Spanish |
 
 Read `docs/adr/` before changing an area it covers. If the task contradicts an accepted decision, stop and say so
@@ -38,6 +39,8 @@ instead of working around it.
 - Without `ODEEM_MONGO_RS` and `ODEEM_MONGO_STANDALONE`, the MongoDB tests are **skipped, not passed**. If you
   cannot start MongoDB, say so in the pull request.
 - Fix the cause. Do not skip a test, loosen an assertion or add `type: ignore` to get a green result.
+- Do not edit the version or `CHANGELOG.md`. Fill in the "Changelog" section of the pull request and add its
+  `change:` label, as CONTRIBUTING.md explains.
 - Write code, docstrings and error messages in English.
 - Keep the diff to the task. Propose unrelated improvements in an issue.
 - Do not add a runtime dependency without an accepted issue.
