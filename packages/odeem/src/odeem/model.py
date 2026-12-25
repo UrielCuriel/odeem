@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 from pydantic import BaseModel, ConfigDict
@@ -13,6 +14,7 @@ from .meta import metadata
 if TYPE_CHECKING:
     from .context import OdeemContext
     from .contracts import Contract
+    from .indexes import Index, IndexPlan
     from .query import Delete, Find, Update
 
 
@@ -51,6 +53,7 @@ class Model(Embedded):
         if "id" not in cls.model_fields:
             raise InvalidModelError(f"{cls.__name__} needs an `id` field")
         reserved = {"find", "update", "delete", "insert", "contract", "save", "replace"}
+        reserved |= {"indexes", "inspect_indexes"}
         if clash := reserved & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: reserved names {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
@@ -89,6 +92,18 @@ class Model(Embedded):
         from .query import insert
 
         return await insert(cls, data, internal, using)
+
+    @classmethod
+    def indexes(cls) -> Iterable[Index]:
+        """Override it to declare indexes. Nothing is created: see `inspect_indexes()`."""
+        return ()
+
+    @classmethod
+    async def inspect_indexes(cls, *, using: OdeemContext | None = None) -> IndexPlan:
+        """Compare the declared indexes with the ones in MongoDB, without changing them."""
+        from .indexes import inspect_indexes
+
+        return await inspect_indexes(cls, using)
 
     async def save(self, *, using: OdeemContext | None = None) -> bool:
         """Send only the fields that changed since the entity was read or written.

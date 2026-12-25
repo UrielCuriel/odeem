@@ -120,14 +120,15 @@ since you read it, declare `revision: Attr[Annotated[int, Revision()]] = default
 
 - Inside async generators, including FastAPI dependencies with `yield`, activate the context with
   `async with db.scope():`.
-- Declaring `UniqueIndex()` records metadata. It does not create the index.
+- Declaring an index, with `UniqueIndex()` or by overriding `Model.indexes()`, does not create it.
+  `await User.inspect_indexes()` reports what is missing or different, and changes nothing.
 - A model with a `@model_validator` rejects partial updates unless you call `without_model_validators()`,
   because the rule cannot be checked without the whole document.
 - `save()` writes a list or a dict as a unit, and embedded models field by field. On a model with a
   `@model_validator` it needs a `Revision()` field, because a concurrent write could break the rule.
 - Unknown keys in stored documents are ignored when reading and kept when updating. `save()` and `replace()`
   raise an error rather than erase them.
-- Index management, references and migrations are not implemented.
+- Creating indexes, references and migrations are not implemented.
 
 ## Links
 
