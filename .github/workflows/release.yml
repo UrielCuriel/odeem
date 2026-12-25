@@ -4,6 +4,8 @@ name: Release
 on:
   push:
     tags: ["odeem-v*"]
+  # prepare-release.yml lo inicia sobre la etiqueta que acaba de crear.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,6 +29,7 @@ jobs:
       - name: La etiqueta coincide con la versión y está en main
         run: |
           version=$(uv version --package odeem --short)
+          test "$GITHUB_REF_TYPE" = tag
           test "$GITHUB_REF_NAME" = "odeem-v$version"
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
           grep -q "^## $version — 20" packages/odeem/CHANGELOG.md
