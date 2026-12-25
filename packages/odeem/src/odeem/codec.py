@@ -8,8 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from functools import cache
-from itertools import repeat
-from typing import TYPE_CHECKING, Any, get_args, get_origin
+from typing import Any, get_args, get_origin
 from uuid import UUID
 
 import bson
@@ -18,13 +17,16 @@ from bson import Decimal128, Int64, ObjectId
 from .context import CODEC
 from .errors import InvalidValueError, UnsupportedBsonTypeError
 from .meta import FieldMeta, ModelMeta, embedded_in, is_union, metadata, unwrap
+from .model import Embedded
 from .refs import Ref
 
-if TYPE_CHECKING:
-    from .model import Embedded
+type Decoder = Callable[[Any, list[str]], Any]
+"""Takes a stored value and the list where fields without one are recorded."""
 
-type Decoder = Callable[[Any], Any]
-type Check = Callable[[Any], bool]
+# Stored and read as they are. Checked by exact type, before anything slower: most values are here.
+_SCALARS = frozenset({type(None), bool, int, float, str, bytes, ObjectId, UUID, Int64, Decimal128})
+# Decimal128 becomes Decimal when reading, and datetimes are adjusted only when writing.
+_UNCHANGED = (_SCALARS - {Decimal128}) | {datetime}
 
 
 def utc_ms(value: datetime) -> datetime:
@@ -45,11 +47,13 @@ def same_bson(left: Any, right: Any) -> bool:
 
 
 def encode(value: Any) -> Any:
-    from .model import Embedded
-
+    if type(value) in _SCALARS:
+        return value
     if isinstance(value, Embedded):
-        meta = metadata(type(value))
-        return {f.bson_name: encode(getattr(value, f.name)) for f in meta.fields.values()}
+        return {
+            bson_name: item if type(item := getattr(value, name)) in _SCALARS else encode(item)
+            for name, bson_name, _ in _decoders(type(value))
+        }
     if isinstance(value, Ref):
         return encode(value.id)
     if isinstance(value, Enum):
@@ -76,16 +80,24 @@ def encode(value: Any) -> Any:
     raise UnsupportedBsonTypeError(f"No BSON encoding for type {type(value).__name__}")
 
 
-def decode(model: type[Embedded], document: Mapping[str, Any]) -> dict[str, Any]:
+def decode(
+    model: type[Embedded], document: Mapping[str, Any], missing: list[str] | None = None
+) -> dict[str, Any]:
     """Map BSON names and types back to the model's. Validation is a separate step.
 
     Unknown keys are ignored. Writes that would erase them look for them with `unknown_paths`.
+    Fields the document lacks, at any depth, are added to `missing`: validating will fill them in.
     """
-    return {
-        name: decoder(document[bson_name])
-        for name, bson_name, decoder in _decoders(model)
+    missing = [] if missing is None else missing
+    decoders = _decoders(model)
+    result = {
+        name: value if type(value := document[bson_name]) in _UNCHANGED else decoder(value, missing)
+        for name, bson_name, decoder in decoders
         if bson_name in document
     }
+    if len(result) < len(decoders):
+        missing += [name for name, _, _ in decoders if name not in result]
+    return result
 
 
 def _container(tp: Any) -> Any:
@@ -106,12 +118,12 @@ def _decoders(model: type[Embedded]) -> tuple[tuple[str, str, Decoder], ...]:
     return tuple((f.name, f.bson_name, _decoder(f.annotation)) for f in fields)
 
 
-def _decode_plain(value: Any) -> Any:
+def _decode_plain(value: Any, missing: list[str]) -> Any:
     """Decode a value whose type has nothing to say about how it is stored."""
     if isinstance(value, dict):
-        return {k: _decode_plain(v) for k, v in value.items()}
+        return {k: _decode_plain(v, missing) for k, v in value.items()}
     if isinstance(value, list):
-        return [_decode_plain(v) for v in value]
+        return [v if type(v) in _UNCHANGED else _decode_plain(v, missing) for v in value]
     return value.to_decimal() if isinstance(value, Decimal128) else value
 
 
@@ -120,7 +132,7 @@ def _decoder(tp: Any) -> Decoder:
     origin, args = get_origin(base), get_args(base)
     if origin is Ref:
         # Resolved when decoding: the model may be the one being defined.
-        return lambda value: _decode_identity(args[0], value)
+        return lambda value, missing: _decode_identity(args[0], value, missing)
     embedded = embedded_in(base) if origin is not dict else None
     fixed = origin is tuple and len(args) > 1 and args[1] is not Ellipsis
     positions = [_decoder(a) for a in args] if fixed else []
@@ -129,22 +141,22 @@ def _decoder(tp: Any) -> Decoder:
     if embedded is None and not fixed and item is entry is _decode_plain:
         return _decode_plain
 
-    def decoder(value: Any) -> Any:
+    def decoder(value: Any, missing: list[str]) -> Any:
         if isinstance(value, dict):
             if embedded is not None:
-                return decode(embedded, value)
-            return {k: entry(v) for k, v in value.items()}
+                return decode(embedded, value, missing)
+            return {k: entry(v, missing) for k, v in value.items()}
         if isinstance(value, list):
             if fixed:
-                return [d(v) for d, v in zip(positions, value, strict=False)]
-            return [item(v) for v in value]
-        return _decode_plain(value)
+                return [d(v, missing) for d, v in zip(positions, value, strict=False)]
+            return [item(v, missing) for v in value]
+        return _decode_plain(value, missing)
 
     return decoder
 
 
-def _decode_identity(model: type[Embedded], value: Any) -> Any:
-    return next(d for name, _, d in _decoders(model) if name == "id")(value)
+def _decode_identity(model: type[Embedded], value: Any, missing: list[str]) -> Any:
+    return next(d for name, _, d in _decoders(model) if name == "id")(value, missing)
 
 
 def _documents(
@@ -185,40 +197,3 @@ def unknown_paths(tp: Any, value: Any) -> list[str]:
 def embeds_one(field: FieldMeta) -> bool:
     """`X` or `X | None`, but not a list or a dict of `X`."""
     return field.embedded is not None and _container(field.annotation) is field.embedded
-
-
-@cache
-def _default_checks(model: type[Embedded]) -> tuple[tuple[str, Check], ...]:
-    fields = metadata(model).fields.values()
-    return tuple((f.bson_name, c) for f in fields if (c := _default_check(f.annotation)))
-
-
-def _default_check(tp: Any) -> Check | None:
-    """Whether a stored value of this type lacks fields. `None` if it holds no embedded model."""
-    if embedded_in(tp) is None:
-        return None
-    base = _container(tp)
-    args = get_args(base)
-    if not args:
-        return lambda value: isinstance(value, dict) and uses_defaults(base, value)
-    fixed = get_origin(base) is tuple and len(args) > 1 and args[1] is not Ellipsis
-    checks = [_default_check(a) for a in (args if fixed else args[-1:])]
-
-    def check(value: Any) -> bool:
-        if not isinstance(value, (dict, list)):
-            return False
-        items = value.values() if isinstance(value, dict) else value
-        pairs = zip(checks if fixed else repeat(checks[0]), items, strict=False)
-        return any(item(v) for item, v in pairs if item)
-
-    return check
-
-
-def uses_defaults(model: type[Embedded], document: Mapping[str, Any]) -> bool:
-    """Whether reading the document fills in any field that it does not have.
-
-    Runs on every read, so types are inspected only once per model.
-    """
-    if not metadata(model).by_bson.keys() <= document.keys():
-        return True
-    return any(check(document[name]) for name, check in _default_checks(model))

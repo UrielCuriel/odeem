@@ -301,9 +301,10 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
 
 
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
-    loaded = result.model_validate(decode(model, document))
+    missing: list[str] = []
+    loaded = result.model_validate(decode(model, document, missing))
     if isinstance(loaded, Model):
-        remember(loaded, document)
+        remember(loaded, document, filled=bool(missing))
     return loaded
 
 

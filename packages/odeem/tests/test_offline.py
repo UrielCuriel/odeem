@@ -25,7 +25,7 @@ from odeem import (
     materialize,
     metadata,
 )
-from odeem.codec import decode, uses_defaults
+from odeem.codec import decode
 from odeem.errors import (
     ConflictingUpdateError,
     InvalidContractError,
@@ -479,7 +479,9 @@ def test_decode_follows_the_type_of_each_container() -> None:
         ({"one": None, "many": [], "by_name": {}}, False),
     ],
 )
-def test_uses_defaults_looks_inside_containers(change: dict[str, Any], expected: bool) -> None:
+def test_decode_reports_missing_fields_inside_containers(
+    change: dict[str, Any], expected: bool
+) -> None:
     class Part(Embedded):
         label: Attr[str] = default("none")
 
@@ -492,4 +494,6 @@ def test_uses_defaults_looks_inside_containers(change: dict[str, Any], expected:
 
     full = {"label": "a"}
     document = {"_id": 1, "one": full, "many": [full], "by_name": {"a": full}, "pair": [full, full]}
-    assert uses_defaults(Box, document | change) is expected
+    missing: list[str] = []
+    decode(Box, document | change, missing)
+    assert bool(missing) is expected
