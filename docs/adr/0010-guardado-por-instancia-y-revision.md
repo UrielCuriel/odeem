@@ -1,6 +1,6 @@
 # ADR-0010 — Guardado por instancia y revisión
 
-- Estado: propuesto, pendiente de Uriel
+- Estado: aceptado por Uriel (2026-12-25)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_save.py`, contra MongoDB real (A05 y A06)
 

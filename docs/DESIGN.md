@@ -533,7 +533,7 @@ Una creación debe usar inserción explícita con un contrato apto o entidad com
 
 Cambios disjuntos a escala de ruta BSON no se pisan si el operador no reemplaza su ancestro. Para la escritura sobre la misma ruta, Odeem no promete detección por defecto: una revisión optimista configurable compara la revisión esperada y la incrementa atómicamente. Un fallo por versión devuelve un conflicto explícito; no reintentar automáticamente transformaciones de negocio. Revisión y updates por filtro siguen un contrato coherente.
 
-Propuesta implementada en P3: [ADR-0010](adr/0010-guardado-por-instancia-y-revision.md).
+Implementado en P3: [ADR-0010](adr/0010-guardado-por-instancia-y-revision.md).
 
 ### 10.3 Valores administrados y eventos
 
@@ -701,7 +701,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 
 ### Semántica pendiente antes de estabilizar APIs
 
-- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico. `save()` y `replace()` rechazan borrar campos no conocidos ([ADR-0010](adr/0010-guardado-por-instancia-y-revision.md), propuesto).
+- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico. `save()` y `replace()` rechazan borrar campos no conocidos ([ADR-0010](adr/0010-guardado-por-instancia-y-revision.md)).
 - Codec: Decimal128, UUID y representación, datetimes naive frente a UTC, precisión y tipos desconocidos.
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.
