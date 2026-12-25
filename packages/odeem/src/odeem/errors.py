@@ -9,6 +9,10 @@ class InvalidModelError(OdeemError):
     """A model declaration is ambiguous or contradictory."""
 
 
+class InvalidIndexError(OdeemError):
+    """An index declaration is not valid for MongoDB or for its model."""
+
+
 class InvalidContractError(OdeemError):
     """A contract is not compatible with its source model."""
 

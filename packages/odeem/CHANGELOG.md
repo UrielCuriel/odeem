@@ -12,8 +12,11 @@ changes are listed here with how to migrate.
 - `entity.replace()` overwrites the whole document, and refuses to erase fields the model does not declare
   unless you pass `drop_unknown=True`.
 - `save_command()` shows what `save()` would send, without a connection.
+- `Model.indexes()` declares compound, partial, unique, sparse and expiring indexes with typed fields.
+  `inspect_indexes()` compares them with the ones in MongoDB and never changes anything.
 - Sets are stored in a stable order.
-- **Breaking:** a `Model` can no longer have fields named `save` or `replace`. Rename the field and keep its
+- **Breaking:** a `Model` can no longer have fields named `save`, `replace`, `indexes` or
+  `inspect_indexes`. Rename the field and keep its
   stored name with `BsonName`.
 
 ## 0.1.0a1 — Unreleased
