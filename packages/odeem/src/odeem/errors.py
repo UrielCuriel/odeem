@@ -33,6 +33,22 @@ class NotFoundError(OdeemError):
     """One document was required and none was found."""
 
 
+class NotLoadedError(OdeemError):
+    """`save()` was called on an instance that did not come from MongoDB."""
+
+
+class StaleDocumentError(OdeemError):
+    """The stored document changed in a way that is incompatible with the write."""
+
+
+class RevisionConflictError(StaleDocumentError):
+    """The document has a different revision than the one that was read."""
+
+
+class UnknownFieldsError(OdeemError):
+    """The write would erase stored fields that the model does not declare."""
+
+
 class MultipleResultsError(OdeemError):
     """At most one document was expected and more were found."""
 

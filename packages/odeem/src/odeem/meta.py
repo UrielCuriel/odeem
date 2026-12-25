@@ -32,6 +32,7 @@ from .fields import (
     Generated,
     Internal,
     Marker,
+    Revision,
     UniqueIndex,
     UpdatedAt,
 )
@@ -42,11 +43,12 @@ if TYPE_CHECKING:
 DESCRIPTION_FORMAT = 1
 """Version of the `describe()` format."""
 
-type Managed = Literal["generated", "created_at", "updated_at"]
+type Managed = Literal["generated", "created_at", "updated_at", "revision"]
 _MANAGED: dict[type[Marker], Managed] = {
     Generated: "generated",
     CreatedAt: "created_at",
     UpdatedAt: "updated_at",
+    Revision: "revision",
 }
 
 
@@ -185,6 +187,8 @@ def metadata(model: type[Embedded]) -> ModelMeta:
                 f"use the BSON name {meta.bson_name!r}"
             )
         fields[name] = by_bson[meta.bson_name] = meta
+    if sum(f.managed == "revision" for f in fields.values()) > 1:
+        raise InvalidModelError(f"{model.__name__}: only one field can be the revision")
     return ModelMeta(
         model=model,
         collection=getattr(model, "__odeem_collection__", None),
@@ -211,7 +215,9 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     managed: list[Managed] = [_MANAGED[type(m)] for m in markers if type(m) in _MANAGED]
     if len(managed) > 1:
         raise InvalidModelError(f"{where}: more than one managed rule")
-    if managed and managed[0] != "generated" and base is not datetime:
+    if managed == ["revision"] and base is not int:
+        raise InvalidModelError(f"{where}: a revision must be an int")
+    if managed and managed[0] in ("created_at", "updated_at") and base is not datetime:
         raise InvalidModelError(f"{where}: a managed date must be a datetime")
     if managed and not issubclass(model, Model):
         raise InvalidModelError(f"{where}: managed values are only supported on a Model")

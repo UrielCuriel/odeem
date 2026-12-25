@@ -37,6 +37,9 @@ class Embedded(BaseModel):
 class Model(Embedded):
     """Document with an `id` identity (`_id` in MongoDB) and a collection."""
 
+    # Read and written through `odeem.state`; a slot stays out of fields, dumps and equality.
+    __slots__ = ("__odeem_snapshot__",)
+
     __odeem_collection__: ClassVar[str]
 
     def __init_subclass__(cls, *, collection: str | None = None, **kwargs: Any) -> None:
@@ -47,7 +50,8 @@ class Model(Embedded):
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         if "id" not in cls.model_fields:
             raise InvalidModelError(f"{cls.__name__} needs an `id` field")
-        if clash := {"find", "update", "delete", "insert", "contract"} & cls.model_fields.keys():
+        reserved = {"find", "update", "delete", "insert", "contract", "save", "replace"}
+        if clash := reserved & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: reserved names {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
 
@@ -85,6 +89,41 @@ class Model(Embedded):
         from .query import insert
 
         return await insert(cls, data, internal, using)
+
+    async def save(self, *, using: OdeemContext | None = None) -> bool:
+        """Send only the fields that changed since the entity was read or written.
+
+        Returns whether there was anything to write. The whole entity is validated first. A
+        list or a dict is written as a unit; an embedded model, field by field.
+        """
+        from .save import save
+
+        return await save(self, using)
+
+    async def replace(
+        self, *, drop_unknown: bool = False, using: OdeemContext | None = None
+    ) -> None:
+        """Overwrite the whole stored document, which must exist.
+
+        Fails if it has fields the model does not declare, unless `drop_unknown` is set.
+        """
+        from .save import replace
+
+        await replace(self, drop_unknown, using)
+
+    def __copy__(self) -> Self:
+        from .state import restore, snapshot_of
+
+        copied = super().__copy__()
+        restore(copied, snapshot_of(self))
+        return copied
+
+    def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
+        from .state import restore, snapshot_of
+
+        copied = super().__deepcopy__(memo)
+        restore(copied, snapshot_of(self))
+        return copied
 
     @classmethod
     def contract(
