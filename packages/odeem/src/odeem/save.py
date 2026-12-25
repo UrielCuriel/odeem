@@ -96,22 +96,32 @@ def _values(model: type[Model], snapshot: Snapshot) -> Mapping[str, Any]:
     return values
 
 
-def _validated[E: Model](entity: E) -> E:
-    """Run every validator on the current state, and bring the normalized values back."""
+def _validated(entity: Model) -> Document:
+    """Run every validator on the current state, and return it encoded.
+
+    The values that the validators normalize are brought back to the entity.
+    """
     model = type(entity)
-    valid = model.model_validate(decode(model, encode(entity)))
-    _normalize(entity, valid)
-    return valid
+    before: Document = encode(entity)
+    valid = model.model_validate(decode(model, before))
+    after: Document = encode(valid)
+    _normalize(entity, valid, before, after)
+    return after
 
 
-def _normalize(target: Embedded, source: Embedded) -> None:
+def _normalize(
+    target: Embedded, source: Embedded, before: Mapping[str, Any], after: Mapping[str, Any]
+) -> None:
     # Only what differs is assigned: code may hold references to nested objects.
-    for name in metadata(type(target)).fields:
-        left, right = vars(target)[name], vars(source)[name]
+    for meta in metadata(type(target)).fields.values():
+        old, new = before[meta.bson_name], after[meta.bson_name]
+        if same_bson(old, new):
+            continue
+        left, right = vars(target)[meta.name], vars(source)[meta.name]
         if isinstance(left, Embedded) and type(left) is type(right):
-            _normalize(left, right)
-        elif not same_bson(encode(left), encode(right)):
-            vars(target)[name] = right
+            _normalize(left, right, old, new)
+        else:
+            vars(target)[meta.name] = right
 
 
 def _revision(model: type[Model]) -> FieldMeta | None:
@@ -135,7 +145,7 @@ def _plan(entity: Model, now: datetime) -> _Plan | None:
             f"{model.__name__}: this instance was not read from MongoDB, so its changes are "
             "unknown; use the entity returned by insert() or find(), or replace()"
         )
-    new = encode(_validated(entity))
+    new = _validated(entity)
     old = _values(model, snapshot)
     _refuse_managed_changes(model, old, new)
     diff = _Diff()
@@ -238,7 +248,7 @@ def _conflict(model: type[Model]) -> RevisionConflictError:
 async def replace(entity: Model, drop_unknown: bool, using: OdeemContext | None) -> None:
     model = type(entity)
     async with operation(using) as scope:
-        new = encode(_validated(entity))
+        new = _validated(entity)
         snapshot = snapshot_of(entity)
         if snapshot is not None:
             _refuse_managed_changes(model, _values(model, snapshot), new)

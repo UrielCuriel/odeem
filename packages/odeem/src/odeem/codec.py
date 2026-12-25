@@ -34,8 +34,14 @@ def _bytes(value: Any) -> bytes:
     return bson.encode({"v": value}, codec_options=CODEC)
 
 
+_EXACT = frozenset({type(None), bool, int, str, bytes, ObjectId, UUID})
+
+
 def same_bson(left: Any, right: Any) -> bool:
     """Compare as stored: Python would hide type changes (1 == 1.0 == True) and NaN != NaN."""
+    # Equal values of these types are stored alike, so most comparisons can skip encoding.
+    if type(left) is type(right) and type(left) in _EXACT:
+        return bool(left == right)
     return _bytes(left) == _bytes(right)
 
 
