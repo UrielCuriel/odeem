@@ -21,6 +21,10 @@ class InvalidQueryError(OdeemError):
     """A query or write is not valid for the model."""
 
 
+class InvalidCursorError(InvalidQueryError):
+    """The page cursor is damaged, or belongs to another query."""
+
+
 class InvalidValueError(InvalidQueryError):
     """The value does not match the type of the field."""
 

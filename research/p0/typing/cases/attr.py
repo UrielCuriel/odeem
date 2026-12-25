@@ -11,6 +11,7 @@ from odeem import (
     Generated,
     Id,
     Model,
+    Page,
     Ref,
     default,
     default_factory,
@@ -124,3 +125,11 @@ async def references(link: Link, note: Note, other: Other) -> None:
         await load_refs([link.note, link.maybe]), dict[Ref[Note], Note]
     )  # ok: P4 referencias
     link.note = Ref.to(other)  # error: P4 referencias
+
+
+async def pages() -> None:
+    page = await Note.find().select(NoteCreate).page(20)
+    assert_type(page, Page[NoteCreate])  # ok: P4 paginación
+    assert_type(page.items, list[NoteCreate])  # ok: P4 paginación
+    await Note.find().page(20, page.next)  # ok: P4 paginación
+    await Note.find().page(20, 5)  # error: P4 paginación
