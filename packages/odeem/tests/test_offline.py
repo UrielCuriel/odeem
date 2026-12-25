@@ -4,10 +4,11 @@ import json
 import subprocess
 import sys
 from datetime import UTC, datetime
-from typing import Annotated
+from decimal import Decimal
+from typing import Annotated, Any
 
 import pytest
-from bson import ObjectId
+from bson import Decimal128, ObjectId
 from models import Author, AuthorPublic, Note, NoteCreate, NotePatch, NoteSummary, Tag
 from odeem import (
     Attr,
@@ -20,9 +21,11 @@ from odeem import (
     Model,
     NotPersisted,
     contract_metadata,
+    default,
     materialize,
     metadata,
 )
+from odeem.codec import decode, uses_defaults
 from odeem.errors import (
     ConflictingUpdateError,
     InvalidContractError,
@@ -425,3 +428,68 @@ def test_core_does_not_import_frameworks() -> None:
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
+
+
+def test_decode_follows_the_type_of_each_container() -> None:
+    class Part(Embedded):
+        price: Attr[Annotated[Decimal, BsonName("p")]]
+
+    class Box(Model):
+        id: Attr[int]
+        one: Attr[Part | None]
+        many: Attr[list[Part]]
+        by_name: Attr[dict[str, Part]]
+        pair: Attr[tuple[Part, Decimal]]
+        nested: Attr[dict[str, list[Part] | None]]
+        # Unhashable metadata inside a type must not matter.
+        noted: Attr[list[Annotated[Decimal, {"unit": "kg"}]]]
+        anything: Attr[Any]
+
+    stored, plain = {"p": Decimal128("1.5")}, {"price": Decimal("1.5")}
+    document = {
+        "_id": 1,
+        "one": stored,
+        "many": [stored, stored],
+        "by_name": {"p": stored},
+        "pair": [stored, Decimal128("2")],
+        "nested": {"a": [stored], "b": None},
+        "noted": [Decimal128("3")],
+        "anything": {"p": [Decimal128("4")]},
+        "unknown": 1,
+    }
+    assert decode(Box, document) == {
+        "id": 1,
+        "one": plain,
+        "many": [plain, plain],
+        "by_name": {"p": plain},
+        "pair": [plain, Decimal("2")],
+        "nested": {"a": [plain], "b": None},
+        "noted": [Decimal("3")],
+        "anything": {"p": [Decimal("4")]},
+    }
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({}, False),
+        ({"many": [{"label": "a"}, {}]}, True),
+        ({"by_name": {"a": {}}}, True),
+        ({"pair": [{"label": "a"}, {}]}, True),
+        ({"one": None, "many": [], "by_name": {}}, False),
+    ],
+)
+def test_uses_defaults_looks_inside_containers(change: dict[str, Any], expected: bool) -> None:
+    class Part(Embedded):
+        label: Attr[str] = default("none")
+
+    class Box(Model):
+        id: Attr[int]
+        one: Attr[Part | None]
+        many: Attr[list[Part]]
+        by_name: Attr[dict[str, Part]]
+        pair: Attr[tuple[Part, Part]]
+
+    full = {"label": "a"}
+    document = {"_id": 1, "one": full, "many": [full], "by_name": {"a": full}, "pair": [full, full]}
+    assert uses_defaults(Box, document | change) is expected
