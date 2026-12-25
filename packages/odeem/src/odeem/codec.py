@@ -17,6 +17,7 @@ from bson import Decimal128, Int64, ObjectId
 from .context import CODEC
 from .errors import InvalidValueError, UnsupportedBsonTypeError
 from .meta import FieldMeta, ModelMeta, embedded_in, is_union, metadata, unwrap
+from .refs import Ref
 
 if TYPE_CHECKING:
     from .model import Embedded
@@ -45,6 +46,8 @@ def encode(value: Any) -> Any:
     if isinstance(value, Embedded):
         meta = metadata(type(value))
         return {f.bson_name: encode(getattr(value, f.name)) for f in meta.fields.values()}
+    if isinstance(value, Ref):
+        return encode(value.id)
     if isinstance(value, Enum):
         return encode(value.value)
     if value is None or isinstance(
@@ -99,6 +102,8 @@ def _decode_value(tp: Any, value: Any) -> Any:
     if value is None or not isinstance(value, (dict, list)):
         return value
     base = _container(tp)
+    if get_origin(base) is Ref:
+        return _decode_value(metadata(get_args(base)[0])["id"].annotation, value)
     args = get_args(base)
     if isinstance(value, dict):
         target = embedded_in(base)
