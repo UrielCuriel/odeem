@@ -1,0 +1,430 @@
+"""Uniones discriminadas de submodelos (ADR-0016)."""
+
+import json
+from datetime import UTC, datetime
+from enum import Enum
+from typing import Annotated, Any, Literal
+
+import pytest
+from bson import ObjectId
+from odeem import (
+    Attr,
+    BsonName,
+    Contract,
+    Embedded,
+    Generated,
+    Id,
+    Index,
+    Internal,
+    Model,
+    OdeemContext,
+    UniqueIndex,
+    declared_indexes,
+    default,
+    default_factory,
+    metadata,
+    omitted,
+    save_command,
+)
+from odeem.errors import (
+    ConflictingUpdateError,
+    InvalidContractError,
+    InvalidIndexError,
+    InvalidModelError,
+    InvalidQueryError,
+    InvalidValueError,
+    StaleDocumentError,
+    UnknownFieldsError,
+)
+from pydantic import Field, PydanticUserError, TypeAdapter, ValidationError, model_validator
+
+NOW = datetime(2026, 1, 2, tzinfo=UTC)
+
+
+class Brand(Enum):
+    VISA = "visa"
+
+
+class ByEnum(Embedded):
+    kind: Attr[Annotated[Literal[Brand.VISA], BsonName("k")]]
+
+
+class Holder(Embedded):
+    name: Attr[Annotated[str, BsonName("n")]]
+
+
+class Card(Embedded):
+    kind: Attr[Annotated[Literal["visa", "amex"], BsonName("k")]]
+    last4: Attr[Annotated[str, BsonName("l"), Field(max_length=4)]]
+    holder: Attr[Holder | None] = default(None)
+    note: Attr[Annotated[str, Internal()]] = default("")
+    amount: Attr[int] = default(0)
+
+
+class Transfer(Embedded):
+    kind: Attr[Annotated[Literal["transfer"], BsonName("k")]] = default("transfer")
+    iban: Attr[str]
+    note: Attr[str] = default("")
+    amount: Attr[int] = default(0)
+
+
+type Method = Annotated[Card | Transfer, Field(discriminator="kind")]
+
+
+class Order(Model, collection="orders"):
+    id: Attr[Annotated[Id, Generated()]]
+    payment: Attr[Annotated[Method, BsonName("p")]]
+    refund: Attr[Method | None] = default(None)
+    tries: Attr[list[Method]] = default_factory(list[Method])
+
+
+class CardOut(Contract[Card]):
+    kind: Literal["visa", "amex"]
+    last4: str
+    holder: Holder | None
+
+
+class TransferOut(Contract[Transfer]):
+    kind: Literal["transfer"]
+    iban: str
+    note: str
+
+
+type MethodOut = Annotated[CardOut | TransferOut, Field(discriminator="kind")]
+
+
+class OrderOut(Contract[Order]):
+    payment: MethodOut
+    refund: MethodOut | None
+    tries: list[MethodOut]
+
+
+def card(**values: Any) -> Card:
+    return Card.model_validate({"kind": "visa", "last4": "4242", **values})
+
+
+def order(**values: Any) -> Order:
+    return Order.model_validate({"id": ObjectId(), "payment": card(), **values})
+
+
+# ---------------------------------------------------------------- declaración y metadatos
+
+
+def test_metadata_describes_the_variants() -> None:
+    for name in ("payment", "refund", "tries"):
+        field = metadata(Order)[name]
+        assert field.embedded is None
+        assert field.embedded_models == (Card, Transfer)
+        assert field.variants is not None
+        assert field.variants.discriminator == "kind"
+        assert field.variants.bson_name == "k"
+        assert dict(field.variants.models) == {"visa": Card, "amex": Card, "transfer": Transfer}
+    described = json.loads(json.dumps(metadata(Order).describe()))["fields"]
+    assert described[1]["variants"]["models"][2] == {"value": "transfer", "model": "Transfer"}
+    assert described[0]["variants"] is None
+
+
+def _define(tp: Any) -> None:
+    type("Bad", (Embedded,), {"__annotations__": {"field": Attr[tp]}, "__module__": __name__})
+
+
+class NoKind(Embedded):
+    other: Attr[str]
+
+
+class Text(Embedded):
+    kind: Attr[str]
+
+
+class Renamed(Embedded):
+    kind: Attr[Literal["renamed"]]
+
+
+@pytest.mark.parametrize(
+    ("tp", "message"),
+    [
+        (Card | Transfer, "needs the name of one field"),
+        (list[Card | Transfer], "needs the name of one field"),
+        (Annotated[Transfer | ByEnum, Field(discriminator="kind")], "Literal of str or int"),
+        (Annotated[Card | Renamed, Field(discriminator="kind")], "same BSON name"),
+        (Annotated[Method | list[Holder], Field()], "combination"),
+    ],
+)
+def test_ambiguous_unions_fail_at_definition(tp: Any, message: str) -> None:
+    with pytest.raises(InvalidModelError, match=message):
+        _define(tp)
+
+
+@pytest.mark.parametrize("model", [NoKind, Text])
+def test_a_variant_without_a_literal_fails_at_definition(model: Any) -> None:
+    # Pydantic lo detecta antes que Odeem.
+    with pytest.raises((TypeError, PydanticUserError, InvalidModelError)):
+        _define(Annotated[Card | model, Field(discriminator="kind")])
+
+
+def test_recursive_union() -> None:
+    class Leaf(Embedded):
+        kind: Attr[Literal["leaf"]] = default("leaf")
+        value: Attr[int]
+
+    class Group(Embedded):
+        kind: Attr[Literal["group"]] = default("group")
+        items: Attr[list[Annotated[Leaf | Group, Field(discriminator="kind")]]]
+
+    Group.model_rebuild()
+    assert metadata(Group)["items"].embedded_models == (Leaf, Group)
+
+
+# ---------------------------------------------------------------- consultas
+
+
+def test_paths_use_the_names_of_the_chosen_variant() -> None:
+    find = Order.find().where(Order.payment.at(Card.last4).eq("4242"))
+    assert find.compile().filter == {"p.l": {"$eq": "4242"}}
+    find = Order.find().where(Order.tries.at(Card.holder).at(Holder.name).eq("Ada"))
+    assert find.compile().filter == {"tries.holder.n": {"$eq": "Ada"}}
+    find = Order.find().where(Order.tries.at(Card.holder.at(Holder.name)).eq("Ada"))
+    assert find.compile().filter == {"tries.holder.n": {"$eq": "Ada"}}
+    find = Order.find().where(Order.refund.at(Card.kind).eq("visa"))
+    assert find.compile().filter == {"refund.k": {"$eq": "visa"}}
+    find = Order.find().where(Order.payment.eq(Transfer(iban="ES1")))
+    assert find.compile().filter["p"]["$eq"]["k"] == "transfer"
+    with pytest.raises(InvalidValueError):
+        Order.find().where(Order.payment.at(Card.last4).eq(1)).compile()  # type: ignore[arg-type]
+    with pytest.raises(InvalidQueryError, match="does not contain"):
+        Order.payment.at(Holder.name)  # type: ignore[arg-type]
+
+
+def test_text_paths_must_mean_the_same_in_every_variant() -> None:
+    meta = metadata(Order)
+    assert meta.resolve("payment.last4")[1] == "p.l"
+    assert meta.resolve("payment.amount")[1] == "p.amount"
+    with pytest.raises(InvalidQueryError, match="not the same in every variant"):
+        meta.resolve("payment.note")  # interno sólo en Card
+    with pytest.raises(InvalidQueryError, match="has no field"):
+        meta.resolve("payment.nope")
+
+
+def test_page_does_not_sort_inside_a_union() -> None:
+    with pytest.raises(InvalidQueryError, match="inside a union"):
+        Order.find().sort(Order.payment.at(Card.amount).asc()).compile_page(10)
+
+
+# ---------------------------------------------------------------- escrituras
+
+
+def test_update_only_reaches_the_variant_it_writes_to() -> None:
+    update = Order.update().where(Order.refund.eq(None))
+    command = update.set(Order.payment.at(Card.last4), "1").compile(now=NOW)
+    assert command.filter == {
+        "$and": [{"refund": {"$eq": None}}, {"p.k": {"$in": ["visa", "amex"]}}]
+    }
+    assert command.update == {"$set": {"p.l": "1"}}
+    command = update.set(Order.payment.at(Transfer.iban), "x").compile(now=NOW)
+    assert command.filter["$and"][1] == {"p.k": {"$eq": "transfer"}}
+    with pytest.raises(ConflictingUpdateError, match="different variants"):
+        update.set(Order.payment.at(Card.last4), "1").set(
+            Order.payment.at(Transfer.iban), "x"
+        ).compile(now=NOW)
+    with pytest.raises(InvalidQueryError, match="tells the variants apart"):
+        update.unset(Order.payment.at(Transfer.kind)).compile(now=NOW)
+
+
+def test_update_of_a_union_inside_an_embedded_model() -> None:
+    class Checkout(Embedded):
+        method: Attr[Annotated[Method, BsonName("m")]]
+
+    class Basket(Model):
+        id: Attr[str]
+        checkout: Attr[Annotated[Checkout, BsonName("c")]]
+
+    iban = Basket.checkout.at(Checkout.method).at(Transfer.iban)
+    command = Basket.update().where(Basket.id.eq("a")).set(iban, "x").compile(now=NOW)
+    assert command.filter["$and"][1] == {"c.m.k": {"$eq": "transfer"}}
+    assert command.update == {"$set": {"c.m.iban": "x"}}
+
+
+def test_update_of_the_whole_union_is_validated() -> None:
+    update = Order.update().where(Order.refund.eq(None))
+    command = update.set(Order.payment, Transfer(iban="x")).compile(now=NOW)
+    assert command.filter == {"refund": {"$eq": None}}
+    assert command.update["$set"]["p"]["iban"] == "x"
+    with pytest.raises(InvalidValueError):
+        update.set(Order.payment, Holder(name="x")).compile(now=NOW)  # type: ignore[arg-type]
+
+
+def test_update_checks_the_validators_of_the_variant() -> None:
+    class Range(Embedded):
+        kind: Attr[Literal["range"]] = default("range")
+        low: Attr[int]
+
+        @model_validator(mode="after")
+        def check(self) -> Range:
+            return self
+
+    class Exact(Embedded):
+        kind: Attr[Literal["exact"]] = default("exact")
+        value: Attr[int]
+
+    class Rule(Model):
+        id: Attr[str]
+        limit: Attr[Annotated[Range | Exact, Field(discriminator="kind")]]
+
+    update = Rule.update().where(Rule.id.eq("a"))
+    update.set(Rule.limit.at(Exact.value), 1).compile(now=NOW)
+    with pytest.raises(InvalidQueryError, match="cannot check"):
+        update.set(Rule.limit.at(Range.low), 1).compile(now=NOW)
+
+
+def test_unique_index_inside_a_union_is_rejected() -> None:
+    class A(Embedded):
+        kind: Attr[Literal["a"]] = default("a")
+        code: Attr[Annotated[str, UniqueIndex()]]
+
+    class B(Embedded):
+        kind: Attr[Literal["b"]] = default("b")
+
+    class Holds(Model):
+        id: Attr[str]
+        item: Attr[Annotated[A | B, Field(discriminator="kind")]]
+
+    with pytest.raises(InvalidIndexError, match="inside a union"):
+        declared_indexes(Holds)
+
+
+def test_partial_index_over_a_variant() -> None:
+    class Indexed(Order, collection="indexed"):
+        @classmethod
+        def indexes(cls) -> list[Index]:
+            iban = Order.payment.at(Transfer.iban)
+            kind = Order.payment.at(Transfer.kind)
+            return [Index(iban.asc(), unique=True, where=kind.eq("transfer"))]
+
+    (spec,) = declared_indexes(Indexed)
+    assert spec.keys == (("p.iban", 1),)
+    assert spec.options["partialFilterExpression"] == {"p.k": {"$eq": "transfer"}}
+
+
+# ---------------------------------------------------------------- contratos
+
+
+def test_contracts_over_a_union() -> None:
+    class Whole(Contract[Order], internal=True):
+        payment: Method = omitted()
+
+    assert isinstance(
+        Whole.model_validate({"payment": {"kind": "visa", "last4": "1"}}).payment, Card
+    )
+    assert TypeAdapter(OrderOut).json_schema()["properties"]["payment"]["discriminator"]
+
+    with pytest.raises(InvalidContractError, match="internal fields"):
+
+        class Leak(Contract[Order]):
+            payment: Method
+
+    with pytest.raises(InvalidContractError, match="needs the discriminator"):
+
+        class Ambiguous(Contract[Order]):
+            tries: list[CardOut | TransferOut]
+
+    with pytest.raises(InvalidContractError, match="type does not match"):
+
+        class Partial(Contract[Order]):
+            payment: CardOut
+
+
+# ---------------------------------------------------------------- MongoDB
+
+
+async def test_round_trip(db: OdeemContext) -> None:
+    async with db:
+        original = order(
+            refund={"kind": "transfer", "iban": "ES1"},
+            tries=[card(kind="amex", holder={"name": "Ada"}), {"kind": "transfer", "iban": "ES2"}],
+        )
+        saved = await Order.insert(original)
+        assert saved == original
+        raw = await db.database["orders"].find_one({})
+        assert raw is not None
+        assert raw["p"]["k"] == "visa"
+        assert raw["tries"][0]["holder"] == {"n": "Ada"}
+        assert (await Order.find().one()) == original
+        found = Order.find().where(Order.tries.at(Transfer.iban).eq("ES2"))
+        assert await found.count() == 1
+
+
+async def test_unknown_variant_fails_when_read(db: OdeemContext) -> None:
+    async with db:
+        for kind in ("crypto", ["visa"], None, True):
+            await db.database["orders"].replace_one({"_id": 1}, {"p": {"k": kind}}, upsert=True)
+            with pytest.raises(ValidationError):
+                await Order.find().one()
+
+
+async def test_projection_keeps_each_contract_apart(db: OdeemContext) -> None:
+    async with db:
+        await Order.insert(
+            order(
+                payment=card(note="secreto"),
+                tries=[card(note="secreto"), Transfer(iban="ES1", note="visible")],
+            )
+        )
+        found = await Order.find().select(OrderOut).one()
+        assert isinstance(found.payment, CardOut)
+        assert found.payment.holder is None
+        assert found.refund is None
+        assert isinstance(found.tries[0], CardOut)
+        assert isinstance(found.tries[1], TransferOut)
+        assert found.tries[1].note == "visible"
+        assert "secreto" not in found.model_dump_json()
+
+
+async def test_save_writes_field_by_field_within_a_variant(db: OdeemContext) -> None:
+    async with db:
+        saved = await Order.insert(order(payment=card(holder={"name": "Ada"})))
+        other = await Order.find().one()
+        assert isinstance(saved.payment, Card)
+        assert isinstance(other.payment, Card)
+        saved.payment.last4 = "1111"
+        command = save_command(saved, now=NOW)
+        assert command is not None
+        assert command.update == {"$set": {"p.l": "1111"}}
+        assert command.filter["p.k"] == {"$in": ["visa", "amex"]}
+        await saved.save()
+        other.payment.kind = "amex"
+        assert other.payment.holder
+        other.payment.holder.name = "Grace"
+        await other.save()
+        now = await Order.find().one()
+        assert now.payment == card(kind="amex", last4="1111", holder={"name": "Grace"})
+
+
+async def test_save_replaces_another_variant_whole(db: OdeemContext) -> None:
+    async with db:
+        saved = await Order.insert(order())
+        stale = await Order.find().one()
+        saved.payment = Transfer(iban="ES1")
+        await saved.save()
+        assert (await Order.find().one()).payment == Transfer(iban="ES1")
+        # Escribir `last4` ahora dejaría un campo de Card dentro de Transfer.
+        assert isinstance(stale.payment, Card)
+        stale.payment.last4 = "1111"
+        with pytest.raises(StaleDocumentError):
+            await stale.save()
+
+        await db.database["orders"].update_one({}, {"$set": {"p.extra": 1}})
+        saved = await Order.find().one()
+        saved.payment = card()
+        with pytest.raises(UnknownFieldsError, match=r"p\.extra"):
+            await saved.save()
+
+
+async def test_update_does_not_touch_other_variants(db: OdeemContext) -> None:
+    async with db:
+        await Order.insert(order())
+        await Order.insert(order(payment=Transfer(iban="ES1")))
+        everything = Order.update().where(Order.refund.eq(None))
+        assert (await everything.set(Order.payment.at(Card.last4), "1").many()).matched == 1
+        assert (await everything.inc(Order.payment.at(Transfer.amount), 5).many()).matched == 1
+        payments = [o.payment for o in await Order.find().to_list()]
+        assert payments == [card(last4="1"), Transfer(iban="ES1", amount=5)]

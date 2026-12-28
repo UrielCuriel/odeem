@@ -178,7 +178,16 @@ def _unique_paths(
             if model in seen:
                 raise InvalidIndexError(f"{root.__name__}: UniqueIndex() in a recursive model")
             yield path
-        if field.embedded is None or model in seen:
+        if model in seen:
+            continue
+        for inner in field.embedded_models if field.variants else ():
+            for nested in _unique_paths(root, inner, f"{path}.", (*seen, model)):
+                # The documents of the other variants would all count as null.
+                raise InvalidIndexError(
+                    f"{root.__name__}: {nested!r} is inside a union, where UniqueIndex() is not "
+                    "supported; declare a partial index in indexes()"
+                )
+        if field.embedded is None:
             continue
         for nested in _unique_paths(root, field.embedded, f"{path}.", (*seen, model)):
             if not embeds_one(field) and not _is_list(field):

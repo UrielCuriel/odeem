@@ -4,14 +4,24 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import pytest
 from bson import ObjectId
 from fastapi import FastAPI, Query
 from httpx import ASGITransport, AsyncClient
 from models import Author, Note, NoteCreate, Tag
-from odeem import Attr, Contract, Model, OdeemContext, Page, Ref, default
+from odeem import (
+    Attr,
+    Contract,
+    Embedded,
+    Internal,
+    Model,
+    OdeemContext,
+    Page,
+    Ref,
+    default,
+)
 from odeem.errors import InvalidQueryError
 from odeem_filters import Filters, InvalidFilterError, PagedFilters, filter_by, sort_by
 from pydantic import Field, ValidationError
@@ -259,6 +269,29 @@ def declare(value: Any, base: Any = Filters[Note], name: str = "p") -> Any:
 def test_invalid_filters(value: Any, message: str) -> None:
     with pytest.raises(InvalidFilterError, match=message):
         declare(value())
+
+
+def test_fields_inside_a_union() -> None:
+    class Card(Embedded):
+        kind: Attr[Literal["card"]] = default("card")
+        note: Attr[Annotated[str, Internal()]] = default("")
+
+    class Transfer(Embedded):
+        kind: Attr[Literal["transfer"]] = default("transfer")
+        note: Attr[str] = default("")
+
+    class Payment(Model):
+        id: Attr[str]
+        method: Attr[Annotated[Card | Transfer, Field(discriminator="kind")]]
+
+    class PaymentFilters(Filters[Payment]):
+        note = filter_by(Payment.method.at(Transfer.note).eq)
+
+    assert where({"note": {"eq": "a"}}, PaymentFilters, Payment) == {"method.note": {"$eq": "a"}}
+    with pytest.raises(InvalidFilterError, match="internal"):
+        declare(filter_by(Payment.method.at(Card.note).eq), Filters[Payment])
+    with pytest.raises(InvalidFilterError, match="field of the embedded model"):
+        declare(filter_by(Payment.method.eq), Filters[Payment])
 
 
 def test_invalid_orders_and_names() -> None:

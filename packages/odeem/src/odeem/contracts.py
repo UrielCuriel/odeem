@@ -16,7 +16,18 @@ from pydantic.fields import FieldInfo
 
 from .errors import InvalidContractError
 from .fields import Marker, NotPersisted
-from .meta import DESCRIPTION_FORMAT, FieldMeta, annotate, embedded_in, is_union, metadata, unwrap
+from .meta import (
+    DESCRIPTION_FORMAT,
+    FieldMeta,
+    annotate,
+    discriminators,
+    embedded_models,
+    is_nullable,
+    is_union,
+    metadata,
+    options,
+    unwrap,
+)
 from .model import Embedded, Model
 
 
@@ -132,7 +143,23 @@ def _inherit(cls: type[Contract[Any]], source: type[Embedded], name: str, tp: An
     # Constraints declared by the contract are added to the inherited ones.
     extra = tuple(m for m in own if not isinstance(m, Marker) and m not in field.constraints)
     target = base if _contract_in(base) else field.annotation
-    return annotate(target, (*field.constraints, *extra))
+    result = annotate(target, (*field.constraints, *extra))
+    if field.variants and target is base and not _tells_apart(result, field.variants.discriminator):
+        raise InvalidContractError(
+            f"{where}: a union of contracts needs the discriminator of the model, "
+            f"{field.variants.discriminator!r}"
+        )
+    return result
+
+
+def _tells_apart(tp: Any, discriminator: str) -> bool:
+    """Whether every union of contracts in the type declares the discriminator."""
+    base, _ = unwrap(tp)
+    if is_union(base):
+        members = [unwrap(o)[0] for o in options(base)]
+        if sum(isinstance(m, type) and issubclass(m, Contract) for m in members) > 1:
+            return discriminators(tp) == {discriminator}
+    return all(_tells_apart(a, discriminator) for a in get_args(base))
 
 
 def _compatible(declared: Any, source: Any) -> bool:
@@ -143,8 +170,12 @@ def _compatible(declared: Any, source: Any) -> bool:
     if is_union(declared) or is_union(source):
         if not (is_union(declared) and is_union(source)):
             return False
-        left, right = list(get_args(declared)), list(get_args(source))
-        return len(left) == len(right) and all(any(_compatible(a, b) for b in right) for a in left)
+        left, right = options(declared), options(source)
+        return (
+            len(left) == len(right)
+            and is_nullable(declared) == is_nullable(source)
+            and all(any(_compatible(a, b) for b in right) for a in left)
+        )
     if get_origin(declared) is None and get_origin(source) is None:
         return bool(declared == source)
     left_args, right_args = get_args(declared), get_args(source)
@@ -163,10 +194,10 @@ def _contract_in(tp: Any) -> bool:
 
 
 def _exposes_internal(tp: Any) -> bool:
-    if _contract_in(tp) or (model := embedded_in(tp)) is None:
-        return False
-    return any(
-        f.internal or _exposes_internal(f.annotation) for f in metadata(model).fields.values()
+    return not _contract_in(tp) and any(
+        f.internal or _exposes_internal(f.annotation)
+        for model in embedded_models(tp)
+        for f in metadata(model).fields.values()
     )
 
 

@@ -4,7 +4,7 @@ A model is a Pydantic class. Its fields are declared with `Attr`, and nothing on
 
 ```python
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from bson import ObjectId
 from pydantic import Field
@@ -78,6 +78,46 @@ Use `default(value)`, or `default_factory(factory)` for a mutable value. Put con
 | `UniqueIndex()` | Declares a unique index, without creating it |
 
 `Internal()` controls exposure. It does not encrypt the value or check permissions.
+
+## One of several subdocuments
+
+A field can hold one of several embedded models, as long as a field of theirs tells them apart:
+
+```python
+class Card(Embedded):
+    kind: Attr[Literal["card"]] = default("card")
+    last4: Attr[str]
+
+
+class Transfer(Embedded):
+    kind: Attr[Literal["transfer"]] = default("transfer")
+    iban: Attr[str]
+
+
+type Method = Annotated[Card | Transfer, Field(discriminator="kind")]
+
+
+class Payment(Model, collection="payments"):
+    id: Attr[Annotated[Id, Generated()]]
+    method: Attr[Method]
+
+
+payment = Payment(id=ObjectId(), method=Transfer(iban="ES91"))
+if isinstance(payment.method, Transfer):
+    print(payment.method.iban)  # ES91
+```
+
+- `kind` is a normal field, stored in MongoDB. You choose its name and its values, a `Literal` of `str` or `int`.
+- `list[Method]` and `Method | None` work too. A union without a discriminator is rejected when the class is defined.
+- In a query or an update, `at()` takes a field of the variant:
+
+```python
+card = Payment.method.at(Card.last4)
+print(Payment.find().where(card.eq("4242")).compile().filter)  # {'method.last4': {'$eq': '4242'}}
+```
+
+An update that writes to a field of `Card` only reaches the payments made by card: Odeem adds that condition to the
+filter.
 
 ## Metadata
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import types
-import typing
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,7 +19,8 @@ from typing import (
 )
 
 from annotated_types import BaseMetadata, GroupedMetadata
-from pydantic import TypeAdapter
+from bson import Int64
+from pydantic import Discriminator, TypeAdapter
 from pydantic.fields import FieldInfo
 
 from .errors import InvalidModelError, InvalidQueryError
@@ -78,22 +78,125 @@ def is_union(tp: Any) -> bool:
 
 
 def is_nullable(tp: Any) -> bool:
-    return is_union(tp) and type(None) in get_args(tp)
+    """Whether a union accepts `None`, itself or through a union inside it."""
+    return is_union(tp) and any(
+        arg is type(None) or is_nullable(unwrap(arg)[0]) for arg in get_args(tp)
+    )
 
 
-def embedded_in(tp: Any) -> type[Embedded] | None:
-    """Embedded model inside `X`, `X | None`, `list[X]`, `dict[str, X]`, etc."""
+KINDS = frozenset({str, int, Int64})
+"""Stored types of a discriminator. Others may be unhashable, or equal to one of these."""
+
+
+@dataclass(frozen=True, slots=True)
+class Variants:
+    """Embedded models of a discriminated union. See `FieldMeta.variants`."""
+
+    discriminator: str
+    """Field that every variant declares, with a `Literal` of its own."""
+    bson_name: str
+    models: Mapping[Any, type[Embedded]]
+    """Model of each stored value of the discriminator."""
+
+    def of(self, document: Mapping[str, Any]) -> type[Embedded] | None:
+        """Model that describes a stored document, or `None` if it is none of them."""
+        return self.model_for(document.get(self.bson_name))
+
+    def model_for(self, value: Any) -> type[Embedded] | None:
+        """Model of a stored value of the discriminator."""
+        return self.models.get(value) if type(value) in KINDS else None
+
+    def condition(self, models: tuple[type[Embedded], ...]) -> dict[str, Any]:
+        """Filter for the discriminator that only these variants meet."""
+        values = [value for value, model in self.models.items() if model in models]
+        return {"$eq": values[0]} if len(values) == 1 else {"$in": values}
+
+
+def options(base: Any) -> list[Any]:
+    """Members of a union, `None` aside, including those of the unions inside it."""
+    found: list[Any] = []
+    for arg in get_args(base):
+        inner, _ = unwrap(arg)
+        found += options(inner) if is_union(inner) else [arg] if inner is not type(None) else []
+    return found
+
+
+def discriminators(tp: Any) -> set[Any]:
+    """What tells apart the members of a union, as declared in it or in a union inside it."""
+    base, meta = unwrap(tp)
+    if not is_union(base):
+        return set()
+    found = {m.discriminator for m in meta if isinstance(m, (FieldInfo, Discriminator))}
+    return (found - {None}).union(*(discriminators(arg) for arg in get_args(base)))
+
+
+def variants_of(tp: Any) -> Variants | None:
+    """Variants of `X | Y` or `X | Y | None`, but not of a list or a dict of them."""
+    from .model import Embedded
+
+    base, _ = unwrap(tp)
+    if not is_union(base):
+        return None
+    models = [unwrap(option)[0] for option in options(base)]
+    if len(set(models)) < 2 or not all(
+        isinstance(m, type) and issubclass(m, Embedded) for m in models
+    ):
+        return None
+    names = " | ".join(m.__name__ for m in models)
+    declared = discriminators(tp)
+    if len(declared) != 1 or not isinstance(name := declared.pop(), str):
+        raise InvalidModelError(
+            f"{names}: a union of embedded models needs the name of one field that tells them "
+            'apart: Annotated[X | Y, Field(discriminator="kind")]'
+        )
+    by_value: dict[Any, type[Embedded]] = {}
+    bson_names: set[str] = set()
+    for model in models:
+        info = model.model_fields.get(name)
+        literal, inner = unwrap(info.annotation) if info else (None, ())
+        if info is None or get_origin(literal) is not Literal:
+            raise InvalidModelError(f"{names}: {model.__name__}.{name} must be a Literal")
+        markers = (m for m in (*inner, *info.metadata) if isinstance(m, BsonName))
+        bson_names.add(next((m.name for m in markers), name))
+        for value in get_args(literal):
+            # Pydantic does not turn a stored value into the enum member of a `Literal`.
+            if type(value) not in (str, int):
+                raise InvalidModelError(
+                    f"{model.__name__}.{name}: a discriminator is a Literal of str or int"
+                )
+            if by_value.setdefault(value, model) is not model:
+                raise InvalidModelError(f"{names}: two models have the same {name!r}")
+    if len(bson_names) > 1:
+        raise InvalidModelError(f"{names}: {name!r} must have the same BSON name in all of them")
+    return Variants(name, bson_names.pop(), types.MappingProxyType(by_value))
+
+
+def variants_in(tp: Any) -> Variants | None:
+    """Like `variants_of()`, but also inside a list, a dict, etc."""
+    if (own := variants_of(tp)) is not None:
+        return own
+    base, _ = unwrap(tp)
+    if get_origin(base) is Ref:
+        return None
+    return next((v for arg in get_args(base) if (v := variants_in(arg)) is not None), None)
+
+
+def embedded_models(tp: Any) -> tuple[type[Embedded], ...]:
+    """Embedded models inside `X`, `X | None`, `list[X]`, `X | Y`, etc."""
     from .model import Embedded
 
     base, _ = unwrap(tp)
     if isinstance(base, type) and issubclass(base, Embedded):
-        return base
+        return (base,)
     if get_origin(base) is Ref:
-        return None  # Only the identity is stored, not the model.
-    found = {m for arg in get_args(base) if arg is not type(None) if (m := embedded_in(arg))}
-    if len(found) > 1:
-        raise InvalidModelError("Unions of several embedded models are not supported yet")
-    return found.pop() if found else None
+        return ()  # Only the identity is stored, not the model.
+    args = options(base) if is_union(base) else get_args(base)
+    return tuple(dict.fromkeys(m for arg in args for m in embedded_models(arg)))
+
+
+def embedded_in(tp: Any) -> type[Embedded] | None:
+    """Embedded model inside the type. In a union of several, the first one."""
+    return next(iter(embedded_models(tp)), None)
 
 
 def referenced_in(tp: Any) -> type[Model] | None:
@@ -125,6 +228,9 @@ class FieldMeta:
     unique: bool
     has_default: bool
     embedded: type[Embedded] | None
+    """The embedded model, also inside a list or a dict. `None` for a union of several."""
+    variants: Variants | None
+    """The embedded models of a discriminated union, also inside a list or a dict."""
     references: type[Model] | None
     method_validators: tuple[str, ...]
     """The model's `@field_validator`s that apply to the field."""
@@ -138,6 +244,13 @@ class FieldMeta:
     def constraints(self) -> tuple[Any, ...]:
         """What `Annotated` declares besides Odeem's markers."""
         return tuple(m for m in self.metadata if not isinstance(m, Marker))
+
+    @property
+    def embedded_models(self) -> tuple[type[Embedded], ...]:
+        """Every embedded model the field may hold."""
+        if self.variants is not None:
+            return tuple(dict.fromkeys(self.variants.models.values()))
+        return (self.embedded,) if self.embedded else ()
 
     @property
     def validation_type(self) -> Any:
@@ -181,6 +294,14 @@ class ModelMeta:
                     "required": f.required,
                     "has_default": f.has_default,
                     "embedded": f.embedded.__name__ if f.embedded else None,
+                    "variants": f.variants
+                    and {
+                        "discriminator": f.variants.discriminator,
+                        "models": [
+                            {"value": value, "model": model.__name__}
+                            for value, model in f.variants.models.items()
+                        ],
+                    },
                     "references": f.references.__name__ if f.references else None,
                     "nullable": f.nullable,
                     "internal": f.internal,
@@ -251,6 +372,13 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     identity = issubclass(model, Model) and name == "id"
     if identity and names:
         raise InvalidModelError(f"{where}: the identity is always stored as _id")
+    try:
+        variants = variants_in(annotate(base, meta))
+        models = embedded_models(base)
+    except InvalidModelError as error:
+        raise InvalidModelError(f"{where}: {error}") from None
+    if len(models) > 1 and (variants is None or set(models) != set(variants.models.values())):
+        raise InvalidModelError(f"{where}: this combination of embedded models is not supported")
     return FieldMeta(
         name=name,
         bson_name="_id" if identity else names[0] if names else name,
@@ -262,7 +390,8 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
         managed=managed[0] if managed else None,
         unique=any(isinstance(m, UniqueIndex) for m in markers),
         has_default=not info.is_required(),
-        embedded=embedded_in(base),
+        embedded=models[0] if len(models) == 1 else None,
+        variants=variants,
         references=referenced_in(base),
         method_validators=tuple(
             key for key, d in validators.items() if name in d.info.fields or "*" in d.info.fields
@@ -287,25 +416,74 @@ def _nested_marker(tp: Any) -> bool:
 # --------------------------------------------------------------------------- paths and types
 
 
+@dataclass(frozen=True, slots=True)
+class Step:
+    """One name of a path, and the models it can belong to: several only inside a union."""
+
+    owners: tuple[type[Embedded], ...]
+    field: FieldMeta
+
+
+def steps(ref: FieldRef[Any, Any]) -> list[Step]:
+    """Metadata of every name in the path."""
+    result: list[Step] = []
+    owners: tuple[type[Embedded], ...] = (ref.model,)
+    for position, name in enumerate(ref.path):
+        if len(owners) == 1:
+            leaf = metadata(owners[0])[name]
+        elif not owners:
+            raise InvalidQueryError(f"{ref}: {name!r} is not inside an embedded model")
+        else:
+            owners, leaf = _in_union(ref, position, owners)
+        result.append(Step(owners, leaf))
+        owners = (leaf.embedded,) if leaf.embedded is not None else leaf.embedded_models
+    return result
+
+
+def _in_union(
+    ref: FieldRef[Any, Any], position: int, owners: tuple[type[Embedded], ...]
+) -> tuple[tuple[type[Embedded], ...], FieldMeta]:
+    name = ref.path[position]
+    chosen = dict(ref.variants).get(position, object)
+    found = {
+        model: metadata(model).fields[name]
+        for model in owners
+        if issubclass(model, chosen) and name in metadata(model).fields
+    }
+    if not found:
+        names = " | ".join(m.__name__ for m in owners)
+        raise InvalidQueryError(f"{ref}: {names} has no field {name!r}")
+    first, *others = found.values()
+    if any(
+        (f.bson_name, f.annotation, f.metadata)
+        != (first.bson_name, first.annotation, first.metadata)
+        for f in others
+    ):
+        raise InvalidQueryError(
+            f"{ref}: {name!r} is not the same in every variant; use at() with a field of one"
+        )
+    return tuple(found), first
+
+
 def resolve(ref: FieldRef[Any, Any]) -> tuple[FieldMeta, str]:
     """Metadata of the leaf and its full BSON path."""
-    model: type[Embedded] | None = ref.model
-    parts: list[str] = []
-    leaf: FieldMeta | None = None
-    for name in ref.path:
-        if model is None:
-            raise InvalidQueryError(f"{ref}: {name!r} is not inside an embedded model")
-        leaf = metadata(model)[name]
-        parts.append(leaf.bson_name)
-        model = leaf.embedded
-    assert leaf is not None
-    return leaf, ".".join(parts)
+    if len(ref.path) == 1:
+        model: type[Embedded] = ref.model
+        leaf = metadata(model)[ref.path[0]]
+        return leaf, leaf.bson_name
+    found = steps(ref)
+    return found[-1].field, ".".join(s.field.bson_name for s in found)
 
 
-def check_nested(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> None:
-    leaf, _ = resolve(outer)
-    if leaf.embedded is None or not issubclass(leaf.embedded, inner.model):
+def nest(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> FieldRef[Any, Any]:
+    """Path of `outer` followed by that of `inner`."""
+    models = steps(outer)[-1].field.embedded_models
+    if not any(issubclass(m, inner.model) for m in models):
         raise InvalidQueryError(f"{outer} does not contain {inner.model.__name__}")
+    size = len(outer.path)
+    chosen = ((size, inner.model),) if len(models) > 1 else ()
+    later = tuple((size + position, model) for position, model in inner.variants)
+    return FieldRef(outer.model, (*outer.path, *inner.path), (*outer.variants, *chosen, *later))
 
 
 def _relax(tp: Any) -> Any:
@@ -319,6 +497,12 @@ def _relax(tp: Any) -> Any:
         if hasattr(m, "__get_pydantic_core_schema__")
         and not isinstance(m, (Marker, BaseMetadata, GroupedMetadata, FieldInfo))
         and type(m).__module__ != "pydantic.functional_validators"
+    )
+    # It is part of the type, but `Field()` also holds constraints.
+    keep += tuple(
+        Discriminator(m.discriminator)
+        for m in meta
+        if isinstance(m, FieldInfo) and isinstance(m.discriminator, str)
     )
     return annotate(base, keep)
 
@@ -351,7 +535,6 @@ def query_adapter(model: type[Embedded], name: str, item: bool = False) -> TypeA
 
 def owner_of(ref: FieldRef[Any, Any]) -> tuple[type[Embedded], str]:
     """Model that declares the leaf of the path, and the field name."""
-    model: type[Embedded] = ref.model
-    for name in ref.path[:-1]:
-        model = typing.cast("Any", metadata(model)[name].embedded)
-    return model, ref.path[-1]
+    if len(ref.path) == 1:
+        return ref.model, ref.path[0]
+    return steps(ref)[-1].owners[0], ref.path[-1]

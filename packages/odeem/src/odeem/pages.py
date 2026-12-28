@@ -24,8 +24,8 @@ from .codec import embeds_one
 from .context import CODEC
 from .errors import InvalidCursorError, InvalidQueryError
 from .fields import FieldRef, Order
-from .meta import is_union, metadata, resolve, unwrap
-from .model import Embedded, Model
+from .meta import is_union, metadata, resolve, steps, unwrap
+from .model import Model
 from .refs import Ref
 
 type Document = dict[str, Any]
@@ -69,15 +69,17 @@ def sort_keys(model: type[Model], order: Sequence[Order[Any]]) -> tuple[SortKey,
 
 
 def _sort_key(ref: FieldRef[Any, Any], direction: int) -> SortKey:
-    model: type[Embedded] | None = ref.model
-    for position, name in enumerate(ref.path):
-        assert model is not None
-        field = metadata(model)[name]
+    fields = [step.field for step in steps(ref)]
+    for position, field in enumerate(fields):
         if field.internal:
             raise InvalidQueryError(f"{ref} is internal, and a cursor would reveal its value")
-        if position < len(ref.path) - 1 and not embeds_one(field):
+        if position == len(fields) - 1:
+            break
+        if not embeds_one(field):
             raise InvalidQueryError(f"{ref}: page() cannot sort by a value inside a list")
-        model = field.embedded
+        if field.variants is not None:
+            # Another variant may store values of another type under the same name.
+            raise InvalidQueryError(f"{ref}: page() cannot sort by a value inside a union")
     leaf, path = resolve(ref)
     kinds = _kinds(leaf.annotation)
     numeric = bool(kinds) and all(k is not bool and issubclass(k, _NUMBERS) for k in kinds)

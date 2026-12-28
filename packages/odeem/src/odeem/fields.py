@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn, cast, get_args, overload
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, cast, get_args, overload
 
 from bson import ObjectId
 from pydantic import Field, GetCoreSchemaHandler, GetJsonSchemaHandler
@@ -141,6 +141,14 @@ class Order[M]:
     direction: int
 
 
+class _Inside[E, U](Protocol):
+    """A `FieldRef[X, U]` for any `X` that is part of `E`. Only type checkers use it."""
+
+    @property
+    def model(self) -> type[E]: ...
+    def eq(self, value: U) -> object: ...
+
+
 @dataclass(frozen=True, slots=True)
 class FieldRef[M, T]:
     """Reference to a path of `M` whose value is `T`.
@@ -151,6 +159,8 @@ class FieldRef[M, T]:
 
     model: type[M]
     path: tuple[str, ...]
+    variants: tuple[tuple[int, type[Any]], ...] = ()
+    """Position of each step into a union, and the model `at()` was given there."""
 
     def _compare(self, op: str, value: object) -> Expr[M]:
         return Compare(self.model, op, self, value)
@@ -195,16 +205,21 @@ class FieldRef[M, T]:
         """Descending order by this field."""
         return Order(self.model, self, -1)
 
+    # `_Inside` and not `FieldRef`, so that a field of one variant fits in a union of them.
     @overload
-    def at[E, U](self: FieldRef[M, list[E]], field: FieldRef[E, U]) -> FieldRef[M, U]: ...
+    def at[E, U](self: FieldRef[M, list[E]], field: _Inside[E, U]) -> FieldRef[M, U]: ...
     @overload
-    def at[E, U](self: FieldRef[M, E | None], field: FieldRef[E, U]) -> FieldRef[M, U]: ...
-    def at(self, field: FieldRef[Any, Any]) -> FieldRef[M, Any]:
-        """Step into an embedded model: `Note.author.at(Author.name)`."""
-        from .meta import check_nested
+    def at[E, U](self: FieldRef[M, E | None], field: _Inside[E, U]) -> FieldRef[M, U]: ...
+    @overload
+    def at[E, U](self: FieldRef[M, E], field: _Inside[E, U]) -> FieldRef[M, U]: ...
+    def at(self, field: _Inside[Any, Any]) -> FieldRef[M, Any]:
+        """Step into an embedded model: `Note.author.at(Author.name)`.
 
-        check_nested(self, field)
-        return FieldRef(self.model, (*self.path, *field.path))
+        In a union, the field says which variant is meant: `Order.payment.at(Card.last4)`.
+        """
+        from .meta import nest
+
+        return nest(self, cast("FieldRef[Any, Any]", field))
 
     def __bool__(self) -> NoReturn:
         raise TypeError("A field reference has no truth value")

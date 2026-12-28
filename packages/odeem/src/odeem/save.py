@@ -43,6 +43,8 @@ class _Diff:
     """New value of each changed BSON path."""
     parents: list[str] = field(default_factory=list)
     """Subdocuments that are written into, so they must still exist."""
+    variants: Document = field(default_factory=dict)
+    """Conditions so that those subdocuments are still the same variant of their union."""
     validated: list[type[Embedded]] = field(default_factory=list)
     """Models with a `@model_validator` that are only partially written."""
 
@@ -80,16 +82,29 @@ def _diff(
             and isinstance(current, dict)
             and isinstance(before, dict)
             and isinstance(after, dict)
+            and (inner := _same_model(meta, before, after)) is not None
         ):
-            assert meta.embedded is not None
             diff.parents.append(path)
-            result[name] = _diff(meta.embedded, current, before, after, diff, f"{path}.")
+            if meta.variants is not None:
+                key = f"{path}.{meta.variants.bson_name}"
+                diff.variants[key] = meta.variants.condition((inner,))
+            result[name] = _diff(inner, current, before, after, diff, f"{path}.")
             continue
-        _refuse_loss(model, path, unknown_paths(meta.annotation, current))
+        _refuse_loss(model, path, unknown_paths(meta.validation_type, current))
         diff.changes[path] = result[name] = after
     if len(diff.changes) > count and metadata(model).model_validators:
         diff.validated.append(model)
     return result
+
+
+def _same_model(
+    meta: FieldMeta, before: Mapping[str, Any], after: Mapping[str, Any]
+) -> type[Embedded] | None:
+    """Model of a subdocument, or `None` if it changed to another variant."""
+    if meta.variants is None:
+        return meta.embedded
+    model = meta.variants.of(after)
+    return model if meta.variants.of(before) is model else None
 
 
 def _refuse_loss(model: type[Embedded], path: str, unknown: list[str]) -> None:
@@ -174,6 +189,7 @@ def _plan(entity: Model, now: datetime) -> _Plan | None:
 
     conditions: Document = {"_id": {"$eq": new["_id"]}}
     conditions |= {path: {"$type": "object"} for path in diff.parents}
+    conditions |= diff.variants
     update: Document = {"$set": dict(diff.changes)}
     managed: Document = {}
     for meta in metadata(model).fields.values():
@@ -372,7 +388,8 @@ def _mismatch(
         if stored.get(revision.bson_name) != expected:
             return _conflict(model)
     return StaleDocumentError(
-        f"{model.__name__}: a subdocument with changes no longer exists; read it again"
+        f"{model.__name__}: a subdocument with changes no longer exists, or is now another "
+        "variant; read it again"
     )
 
 

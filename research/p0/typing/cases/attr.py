@@ -1,7 +1,7 @@
 """Candidato A (elegido): descriptor de acceso dual `Attr[T]`."""
 
 from datetime import datetime
-from typing import Annotated, assert_type
+from typing import Annotated, Literal, assert_type
 
 from odeem import (
     Attr,
@@ -20,6 +20,7 @@ from odeem import (
 )
 from odeem.query import Find
 from odeem_filters import Filters, PagedFilters, filter_by, sort_by
+from pydantic import Field
 
 
 class Author(Embedded):
@@ -56,6 +57,26 @@ class Link(Model):
     id: Attr[str]
     note: Attr[Ref[Note]]
     maybe: Attr[Ref[Note] | None] = default(None)
+
+
+class Card(Embedded):
+    kind: Attr[Literal["card"]] = default("card")
+    last4: Attr[str]
+
+
+class Transfer(Embedded):
+    kind: Attr[Literal["transfer"]] = default("transfer")
+    iban: Attr[str]
+
+
+type Method = Annotated[Card | Transfer, Field(discriminator="kind")]
+
+
+class Order(Model):
+    id: Attr[str]
+    payment: Attr[Method]
+    refund: Attr[Method | None] = default(None)
+    tries: Attr[list[Method]] = default_factory(list[Method])
 
 
 class NoteFilters(PagedFilters[Note]):
@@ -102,6 +123,19 @@ def nested() -> None:
     Note.tags.contains(1)  # error: S07 lista
     Note.subtitle.eq(None)  # ok: S07 nullable
     Note.title.eq(None)  # error: S07 nullable
+
+
+def unions(order: Order) -> None:
+    assert_type(Order.payment.at(Card.last4), FieldRef[Order, str])  # ok: S08 uniones
+    assert_type(Order.refund.at(Transfer.iban), FieldRef[Order, str])  # ok: S08 uniones
+    assert_type(Order.tries.at(Card.last4), FieldRef[Order, str])  # ok: S08 uniones
+    Order.update().set(Order.payment, Card(last4="1"))  # ok: S08 uniones
+    if isinstance(order.payment, Card):
+        assert_type(order.payment.last4, str)  # ok: S08 uniones
+    Order.payment.at(Author.name)  # error: S08 uniones
+    Order.tries.at(Author.name)  # error: S08 uniones
+    Order.payment.at(Card.last4).eq(1)  # error: S08 uniones
+    Order.update().set(Order.payment, Author(name="x"))  # error: S08 uniones
 
 
 def construct(now: datetime) -> None:
