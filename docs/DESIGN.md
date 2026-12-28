@@ -330,6 +330,8 @@ async def get_note(note_id: str):
 
 Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
 
+Filtros implementados en P5: [ADR-0013](adr/0013-filtros-externos.md), propuesto.
+
 ### 6.3 Ciclo de vida de una entidad
 
 La entidad persistida tiene identidad y fechas requeridas. No introducir un sentinel incompatible ni una falsa nulabilidad. Un contrato de creación excluye valores administrados; la inserción acepta un contrato apto o una entidad completa validada y devuelve la entidad completa validada. Una fábrica explícita puede generar id en cliente; si se materializa durante persistencia, el contrato de entrada no lo exige. Los timestamps tienen semántica declarada de inserción/creación y modificación (UTC).
@@ -722,6 +724,7 @@ ADRs prioritarios:
 - ADR-0005 — Aislamiento con ContextVar, ciclo de vida de ámbitos, sesiones y semántica de concurrencia.
 - ADR-0006 — Índices y política de cambios destructivos.
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
+- ADR-0013 — Filtros externos (propuesto).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas

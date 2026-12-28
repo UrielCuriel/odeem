@@ -86,6 +86,12 @@ def encode(value: Any) -> Any:
     raise UnsupportedBsonTypeError(f"No BSON encoding for type {type(value).__name__}")
 
 
+def storable(value: Any) -> None:
+    """Fail if the value cannot be sent to MongoDB, for example an integer over 64 bits."""
+    if type(value) is not str and type(value) not in (bool, ObjectId):
+        _bytes(encode(value))
+
+
 def decode(
     model: type[Embedded], document: Mapping[str, Any], missing: list[str] | None = None
 ) -> dict[str, Any]:

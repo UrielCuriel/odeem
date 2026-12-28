@@ -132,6 +132,9 @@ since you read it, declare `revision: Attr[Annotated[int, Revision()]] = default
   `await load_refs(m.user for m in members)`. There are no foreign keys or cascades.
 - `page = await query.page(20, after)` returns `page.items` and `page.next`, the cursor for the following page. Ties
   are broken by identity, so nothing is repeated or skipped. The cursor contains the values of the sort fields.
+- `PagedFilters[User]` declares the filters, orders and page size that an HTTP client may use, one by one:
+  `since: datetime = filter_by(User.created_at.gte)`. Use it in FastAPI as `Annotated[UserFilters, Query()]`, and run
+  it with `await filters.page(User.find())`. Anything that is not declared is rejected.
 - Creating indexes and migrations are not implemented.
 
 ## Links

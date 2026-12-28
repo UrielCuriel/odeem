@@ -16,6 +16,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem/src/odeem/indexes.py` | Declared indexes and their read-only inspection |
 | `packages/odeem/src/odeem/refs.py` | `Ref` and `load_refs()` |
 | `packages/odeem/src/odeem/pages.py` | Total order and cursors for `page()` |
+| `packages/odeem/src/odeem/filters.py` | `Filters`: conditions and orders a client may use |
 | `packages/odeem/src/odeem/codec.py` | BSON encoding |
 | `packages/odeem/tests/` | Tests; `smoke.py` checks an installed package |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |

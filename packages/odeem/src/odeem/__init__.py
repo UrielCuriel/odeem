@@ -26,6 +26,7 @@ from .fields import (
     default,
     default_factory,
 )
+from .filters import Filters, PagedFilters, filter_by, sort_by
 from .indexes import Index, IndexCheck, IndexPlan, IndexSpec, declared_indexes
 from .meta import FieldMeta, ModelMeta, metadata
 from .model import Embedded, Model
@@ -38,9 +39,9 @@ __version__ = _version("odeem")
 __all__ = [
     "__version__",
     "Attr", "BsonName", "Contract", "ContractFieldMeta", "ContractMeta", "CreatedAt",
-    "Embedded", "FieldMeta", "FieldRef", "Generated", "Id", "Index", "IndexCheck",
+    "Embedded", "FieldMeta", "FieldRef", "Filters", "Generated", "Id", "Index", "IndexCheck",
     "IndexPlan", "IndexSpec", "Internal", "Model", "ModelMeta", "NotPersisted", "OdeemContext",
-    "Page", "Ref", "Revision", "UniqueIndex", "UpdatedAt", "contract_metadata",
-    "declared_indexes", "default", "default_factory", "load_refs", "materialize", "metadata",
-    "omitted", "save_command", "transaction",
+    "Page", "PagedFilters", "Ref", "Revision", "UniqueIndex", "UpdatedAt", "contract_metadata",
+    "declared_indexes", "default", "default_factory", "filter_by", "load_refs", "materialize",
+    "metadata", "omitted", "save_command", "sort_by", "transaction",
 ]  # fmt: skip

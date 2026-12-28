@@ -40,6 +40,12 @@ def omitted() -> Any:
     return Field(default_factory=_omit)
 
 
+def drop_omitted(instance: BaseModel) -> None:
+    for name, value in list(instance.__dict__.items()):
+        if value is OMITTED:
+            object.__delattr__(instance, name)
+
+
 class Contract[M: Embedded](BaseModel):
     """Read or write boundary of `M`.
 
@@ -71,9 +77,7 @@ class Contract[M: Embedded](BaseModel):
             raise InvalidContractError(f"{cls.__name__}: a contract always forbids extra fields")
 
     def model_post_init(self, context: Any, /) -> None:
-        for name, value in list(self.__dict__.items()):
-            if value is OMITTED:
-                object.__delattr__(self, name)
+        drop_omitted(self)
 
     def provided(self) -> dict[str, Any]:
         """Values present in the input, without omitted or non-persisted fields."""
@@ -117,7 +121,7 @@ def _inherit(cls: type[Contract[Any]], source: type[Embedded], name: str, tp: An
             "which cannot be inherited; declare the validator in Annotated"
         )
     base, own = unwrap(tp)
-    if not _compatible(base, field.annotation):
+    if not compatible(base, field.annotation):
         raise InvalidContractError(f"{where}: the type does not match the one in {source.__name__}")
     if not cls.__odeem_internal__ and _exposes_internal(base):
         raise InvalidContractError(
@@ -129,7 +133,7 @@ def _inherit(cls: type[Contract[Any]], source: type[Embedded], name: str, tp: An
     return annotate(target, (*field.constraints, *extra))
 
 
-def _compatible(declared: Any, source: Any) -> bool:
+def compatible(declared: Any, source: Any) -> bool:
     declared, _ = unwrap(declared)
     source, _ = unwrap(source)
     if isinstance(declared, type) and issubclass(declared, Contract):
@@ -138,14 +142,14 @@ def _compatible(declared: Any, source: Any) -> bool:
         if not (is_union(declared) and is_union(source)):
             return False
         left, right = list(get_args(declared)), list(get_args(source))
-        return len(left) == len(right) and all(any(_compatible(a, b) for b in right) for a in left)
+        return len(left) == len(right) and all(any(compatible(a, b) for b in right) for a in left)
     if get_origin(declared) is None and get_origin(source) is None:
         return bool(declared == source)
     left_args, right_args = get_args(declared), get_args(source)
     return (
         get_origin(declared) == get_origin(source)
         and len(left_args) == len(right_args)
-        and all(_compatible(a, b) for a, b in zip(left_args, right_args, strict=True))
+        and all(compatible(a, b) for a, b in zip(left_args, right_args, strict=True))
     )
 
 
