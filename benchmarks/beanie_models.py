@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from beanie import Document
+from beanie import Document, Link
 from models import Count, PlainAuthor, PlainLine, Title
 from pydantic import BaseModel
 
@@ -45,3 +45,19 @@ class StateOrder(OrderFields, Document):
     class Settings:
         name = "orders"
         use_state_management = True
+
+
+class Event(Document):
+    at: int
+    name: str
+
+    class Settings:
+        name = "events"
+
+
+class Comment(Document):
+    text: str
+    note: Link[Note]
+
+    class Settings:
+        name = "comments"

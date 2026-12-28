@@ -1,0 +1,881 @@
+{
+ "format": 1,
+ "date": "2026-12-28",
+ "labels": {
+  "pymongo": "PyMongo (dict)",
+  "pymongo_pydantic": "PyMongo + Pydantic",
+  "odeem": "Odeem",
+  "beanie": "Beanie",
+  "beanie_state": "Beanie with state"
+ },
+ "environment": {
+  "python": "3.14.6",
+  "platform": "Linux-6.18.44-fc-v5796-x86_64-with-glibc2.39",
+  "cpus": 4,
+  "mongodb": "8.3.18",
+  "rounds": 25,
+  "seed": 2,
+  "odeem": "0.1.0a2",
+  "pydantic": "2.14.4",
+  "pymongo": "4.20.3",
+  "beanie": "2.4.0"
+ },
+ "server": [
+  {
+   "scenario": "get",
+   "title": "Read one document by id",
+   "documents": 1,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 811.3,
+      "median": 1093.57,
+      "p90": 1474.25,
+      "p95": 1667.49
+     },
+     "cpu_us": {
+      "p10": 564.34,
+      "median": 674.52,
+      "p90": 730.33,
+      "p95": 739.47
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 796.77,
+      "median": 1112.67,
+      "p90": 1498.11,
+      "p95": 1652.01
+     },
+     "cpu_us": {
+      "p10": 563.96,
+      "median": 674.78,
+      "p90": 777.33,
+      "p95": 790.23
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 906.6,
+      "median": 1278.64,
+      "p90": 1660.87,
+      "p95": 1802.54
+     },
+     "cpu_us": {
+      "p10": 676.31,
+      "median": 824.91,
+      "p90": 928.55,
+      "p95": 935.47
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 991.95,
+      "median": 1385.99,
+      "p90": 1878.26,
+      "p95": 2110.79
+     },
+     "cpu_us": {
+      "p10": 703.88,
+      "median": 888.53,
+      "p90": 1101.55,
+      "p95": 1142.64
+     }
+    },
+    "beanie_state": {
+     "wall_us": {
+      "p10": 1068.68,
+      "median": 1513.93,
+      "p90": 2001.99,
+      "p95": 2159.49
+     },
+     "cpu_us": {
+      "p10": 789.39,
+      "median": 998.99,
+      "p90": 1107.02,
+      "p95": 1148.85
+     }
+    }
+   }
+  },
+  {
+   "scenario": "list_small",
+   "title": "Read 1000 small documents",
+   "documents": 1000,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 6707.08,
+      "median": 8036.71,
+      "p90": 10470.88,
+      "p95": 10975.56
+     },
+     "cpu_us": {
+      "p10": 4982.72,
+      "median": 6501.06,
+      "p90": 8446.55,
+      "p95": 9084.48
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 10531.94,
+      "median": 12955.77,
+      "p90": 19976.69,
+      "p95": 20439.91
+     },
+     "cpu_us": {
+      "p10": 8756.15,
+      "median": 10736.41,
+      "p90": 18112.26,
+      "p95": 18433.38
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 14856.86,
+      "median": 17959.69,
+      "p90": 29744.94,
+      "p95": 32320.85
+     },
+     "cpu_us": {
+      "p10": 13418.46,
+      "median": 15597.75,
+      "p90": 27723.67,
+      "p95": 30020.3
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 22034.81,
+      "median": 24730.52,
+      "p90": 46084.6,
+      "p95": 50108.74
+     },
+     "cpu_us": {
+      "p10": 20240.94,
+      "median": 21895.56,
+      "p90": 43112.64,
+      "p95": 47768.16
+     }
+    },
+    "beanie_state": {
+     "wall_us": {
+      "p10": 65699.05,
+      "median": 98382.19,
+      "p90": 135963.15,
+      "p95": 146460.12
+     },
+     "cpu_us": {
+      "p10": 63733.67,
+      "median": 96231.82,
+      "p90": 133480.15,
+      "p95": 141912.76
+     }
+    }
+   }
+  },
+  {
+   "scenario": "list_large",
+   "title": "Read 100 documents with 50 embedded models",
+   "documents": 100,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 5272.08,
+      "median": 6335.17,
+      "p90": 8899.26,
+      "p95": 9247.77
+     },
+     "cpu_us": {
+      "p10": 4389.04,
+      "median": 5129.94,
+      "p90": 7749.66,
+      "p95": 7799.72
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 11154.1,
+      "median": 16426.58,
+      "p90": 21815.69,
+      "p95": 22152.42
+     },
+     "cpu_us": {
+      "p10": 10271.26,
+      "median": 15489.27,
+      "p90": 20498.15,
+      "p95": 20898.36
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 15733.02,
+      "median": 22303.44,
+      "p90": 30136.51,
+      "p95": 33725.13
+     },
+     "cpu_us": {
+      "p10": 14853.74,
+      "median": 20882.99,
+      "p90": 29088.87,
+      "p95": 31906.8
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 12980.57,
+      "median": 17781.86,
+      "p90": 24654.76,
+      "p95": 25037.47
+     },
+     "cpu_us": {
+      "p10": 11778.05,
+      "median": 16585.97,
+      "p90": 23350.37,
+      "p95": 23458.72
+     }
+    },
+    "beanie_state": {
+     "wall_us": {
+      "p10": 53044.01,
+      "median": 61041.17,
+      "p90": 97140.27,
+      "p95": 97468.21
+     },
+     "cpu_us": {
+      "p10": 51843.62,
+      "median": 57916.35,
+      "p90": 95690.34,
+      "p95": 95934.35
+     }
+    }
+   }
+  },
+  {
+   "scenario": "project",
+   "title": "Read 2 fields of 1000 documents",
+   "documents": 1000,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 4104.36,
+      "median": 5094.9,
+      "p90": 5986.07,
+      "p95": 6372.49
+     },
+     "cpu_us": {
+      "p10": 2175.16,
+      "median": 2950.97,
+      "p90": 3607.43,
+      "p95": 3870.29
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 5781.49,
+      "median": 7546.83,
+      "p90": 9710.13,
+      "p95": 10187.45
+     },
+     "cpu_us": {
+      "p10": 4023.59,
+      "median": 5424.39,
+      "p90": 7348.93,
+      "p95": 7888.45
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 8991.67,
+      "median": 12324.91,
+      "p90": 15513.12,
+      "p95": 17087.07
+     },
+     "cpu_us": {
+      "p10": 6907.37,
+      "median": 10117.09,
+      "p90": 12604.33,
+      "p95": 13142.23
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 11311.05,
+      "median": 15960.72,
+      "p90": 20459.26,
+      "p95": 21198.4
+     },
+     "cpu_us": {
+      "p10": 9250.33,
+      "median": 13600.78,
+      "p90": 18265.71,
+      "p95": 18745.64
+     }
+    }
+   }
+  },
+  {
+   "scenario": "insert",
+   "title": "Validate and insert one document",
+   "documents": 1,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 1597.83,
+      "median": 2234.66,
+      "p90": 3192.85,
+      "p95": 3599.77
+     },
+     "cpu_us": {
+      "p10": 679.06,
+      "median": 802.61,
+      "p90": 893.21,
+      "p95": 927.23
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 1692.3,
+      "median": 2331.39,
+      "p90": 3225.1,
+      "p95": 3692.22
+     },
+     "cpu_us": {
+      "p10": 739.24,
+      "median": 857.34,
+      "p90": 978.84,
+      "p95": 1022.07
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 1699.32,
+      "median": 2495.92,
+      "p90": 3486.14,
+      "p95": 3941.13
+     },
+     "cpu_us": {
+      "p10": 810.21,
+      "median": 1015.86,
+      "p90": 1134.82,
+      "p95": 1167.83
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 2189.68,
+      "median": 2882.99,
+      "p90": 3838.4,
+      "p95": 4274.09
+     },
+     "cpu_us": {
+      "p10": 1189.75,
+      "median": 1333.77,
+      "p90": 1487.94,
+      "p95": 1514.75
+     }
+    }
+   }
+  },
+  {
+   "scenario": "update",
+   "title": "Change one field by id, without reading",
+   "documents": 1,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 1787.33,
+      "median": 2439.67,
+      "p90": 3664.0,
+      "p95": 4410.29
+     },
+     "cpu_us": {
+      "p10": 684.24,
+      "median": 831.18,
+      "p90": 978.0,
+      "p95": 999.85
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 1956.99,
+      "median": 2790.39,
+      "p90": 4079.5,
+      "p95": 4758.88
+     },
+     "cpu_us": {
+      "p10": 765.03,
+      "median": 1027.16,
+      "p90": 1226.36,
+      "p95": 1280.26
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 2012.29,
+      "median": 2706.62,
+      "p90": 3904.34,
+      "p95": 4474.08
+     },
+     "cpu_us": {
+      "p10": 871.09,
+      "median": 991.65,
+      "p90": 1078.03,
+      "p95": 1149.87
+     }
+    }
+   }
+  },
+  {
+   "scenario": "modify",
+   "title": "Read one document, change a field and save",
+   "documents": 1,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 2743.13,
+      "median": 3875.15,
+      "p90": 5097.97,
+      "p95": 5397.15
+     },
+     "cpu_us": {
+      "p10": 1237.27,
+      "median": 1562.26,
+      "p90": 1870.45,
+      "p95": 1949.9
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 2838.6,
+      "median": 3817.75,
+      "p90": 4994.51,
+      "p95": 5379.26
+     },
+     "cpu_us": {
+      "p10": 1339.62,
+      "median": 1591.73,
+      "p90": 1753.44,
+      "p95": 1771.97
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 3297.7,
+      "median": 4236.04,
+      "p90": 5409.2,
+      "p95": 5791.76
+     },
+     "cpu_us": {
+      "p10": 1702.09,
+      "median": 1949.28,
+      "p90": 2230.05,
+      "p95": 2245.91
+     }
+    },
+    "beanie_state": {
+     "wall_us": {
+      "p10": 4186.38,
+      "median": 5293.58,
+      "p90": 6786.01,
+      "p95": 7141.08
+     },
+     "cpu_us": {
+      "p10": 2260.25,
+      "median": 2772.73,
+      "p90": 3062.17,
+      "p95": 3115.22
+     }
+    }
+   }
+  },
+  {
+   "scenario": "page",
+   "title": "Read a page of 20, 5000 documents after the first",
+   "documents": 20,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 1023.89,
+      "median": 1514.2,
+      "p90": 1963.77,
+      "p95": 2065.9
+     },
+     "cpu_us": {
+      "p10": 646.64,
+      "median": 763.65,
+      "p90": 1007.17,
+      "p95": 1023.27
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 1229.8,
+      "median": 1700.07,
+      "p90": 2295.38,
+      "p95": 2465.8
+     },
+     "cpu_us": {
+      "p10": 778.04,
+      "median": 889.04,
+      "p90": 1109.38,
+      "p95": 1198.4
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 1548.47,
+      "median": 2066.93,
+      "p90": 2598.73,
+      "p95": 2807.75
+     },
+     "cpu_us": {
+      "p10": 1026.37,
+      "median": 1271.87,
+      "p90": 1357.48,
+      "p95": 1433.8
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 3400.84,
+      "median": 4190.26,
+      "p90": 5960.88,
+      "p95": 6214.4
+     },
+     "cpu_us": {
+      "p10": 1336.79,
+      "median": 1582.04,
+      "p90": 1758.49,
+      "p95": 1798.53
+     }
+    }
+   }
+  },
+  {
+   "scenario": "references",
+   "title": "Read 100 documents and the 50 they refer to",
+   "documents": 100,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 2832.13,
+      "median": 3640.09,
+      "p90": 4781.35,
+      "p95": 5027.06
+     },
+     "cpu_us": {
+      "p10": 1787.77,
+      "median": 2158.48,
+      "p90": 2702.84,
+      "p95": 2904.4
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 3248.9,
+      "median": 4163.04,
+      "p90": 5758.88,
+      "p95": 6125.05
+     },
+     "cpu_us": {
+      "p10": 2206.93,
+      "median": 2772.58,
+      "p90": 3572.25,
+      "p95": 3640.63
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 4504.59,
+      "median": 5876.16,
+      "p90": 8718.89,
+      "p95": 9788.58
+     },
+     "cpu_us": {
+      "p10": 3407.37,
+      "median": 4411.21,
+      "p90": 5988.52,
+      "p95": 7126.76
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 7696.94,
+      "median": 8897.92,
+      "p90": 13722.46,
+      "p95": 15096.56
+     },
+     "cpu_us": {
+      "p10": 4945.37,
+      "median": 6119.91,
+      "p90": 8450.54,
+      "p95": 8674.59
+     }
+    }
+   }
+  },
+  {
+   "scenario": "concurrent",
+   "title": "Read 50 documents by id at the same time",
+   "documents": 50,
+   "variants": {
+    "pymongo": {
+     "wall_us": {
+      "p10": 16235.23,
+      "median": 18457.64,
+      "p90": 25585.81,
+      "p95": 27762.7
+     },
+     "cpu_us": {
+      "p10": 16785.46,
+      "median": 18196.1,
+      "p90": 23770.08,
+      "p95": 25593.9
+     }
+    },
+    "pymongo_pydantic": {
+     "wall_us": {
+      "p10": 17158.49,
+      "median": 20052.3,
+      "p90": 25750.12,
+      "p95": 28531.3
+     },
+     "cpu_us": {
+      "p10": 18006.58,
+      "median": 19405.69,
+      "p90": 25038.31,
+      "p95": 26346.41
+     }
+    },
+    "odeem": {
+     "wall_us": {
+      "p10": 20883.84,
+      "median": 22979.04,
+      "p90": 28612.34,
+      "p95": 32425.8
+     },
+     "cpu_us": {
+      "p10": 21473.91,
+      "median": 23021.91,
+      "p90": 27495.14,
+      "p95": 28612.95
+     }
+    },
+    "beanie": {
+     "wall_us": {
+      "p10": 22146.13,
+      "median": 23672.3,
+      "p90": 27959.76,
+      "p95": 31965.71
+     },
+     "cpu_us": {
+      "p10": 22788.68,
+      "median": 23841.58,
+      "p90": 25546.03,
+      "p95": 30745.35
+     }
+    },
+    "beanie_state": {
+     "wall_us": {
+      "p10": 26447.96,
+      "median": 27861.16,
+      "p90": 31461.34,
+      "p95": 32058.1
+     },
+     "cpu_us": {
+      "p10": 26644.96,
+      "median": 27894.53,
+      "p90": 29967.77,
+      "p95": 30172.65
+     }
+    }
+   }
+  }
+ ],
+ "memory": [
+  {
+   "scenario": "list_small",
+   "title": "Read 1000 small documents",
+   "documents": 1000,
+   "variants": {
+    "pymongo": {
+     "kept_bytes": 1525,
+     "peak_bytes": 1898
+    },
+    "pymongo_pydantic": {
+     "kept_bytes": 2237,
+     "peak_bytes": 3208
+    },
+    "odeem": {
+     "kept_bytes": 3253,
+     "peak_bytes": 3266
+    },
+    "beanie": {
+     "kept_bytes": 2528,
+     "peak_bytes": 3551
+    },
+    "beanie_state": {
+     "kept_bytes": 3077,
+     "peak_bytes": 4102
+    }
+   }
+  },
+  {
+   "scenario": "list_large",
+   "title": "Read 100 documents with 50 embedded models",
+   "documents": 100,
+   "variants": {
+    "pymongo": {
+     "kept_bytes": 20732,
+     "peak_bytes": 23685
+    },
+    "pymongo_pydantic": {
+     "kept_bytes": 29502,
+     "peak_bytes": 46538
+    },
+    "odeem": {
+     "kept_bytes": 46541,
+     "peak_bytes": 46687
+    },
+    "beanie": {
+     "kept_bytes": 29778,
+     "peak_bytes": 46913
+    },
+    "beanie_state": {
+     "kept_bytes": 39633,
+     "peak_bytes": 56784
+    }
+   }
+  }
+ ],
+ "offline": [
+  {
+   "step": "Compile a filter by id",
+   "cpu_us": {
+    "p10": 9.49,
+    "median": 10.01,
+    "p90": 10.58,
+    "p95": 11.56
+   }
+  },
+  {
+   "step": "Compile an update of one field",
+   "cpu_us": {
+    "p10": 15.83,
+    "median": 16.15,
+    "p90": 16.95,
+    "p95": 17.91
+   }
+  },
+  {
+   "step": "Read, small: rename and convert (decode)",
+   "cpu_us": {
+    "p10": 1.81,
+    "median": 1.94,
+    "p90": 2.29,
+    "p95": 2.74
+   }
+  },
+  {
+   "step": "Read, small: validate with Pydantic",
+   "cpu_us": {
+    "p10": 2.6,
+    "median": 2.78,
+    "p90": 3.13,
+    "p95": 3.16
+   }
+  },
+  {
+   "step": "Read, small: keep what was read (remember)",
+   "cpu_us": {
+    "p10": 0.53,
+    "median": 0.57,
+    "p90": 0.72,
+    "p95": 0.79
+   }
+  },
+  {
+   "step": "Read, small: plain Pydantic, for reference",
+   "cpu_us": {
+    "p10": 2.12,
+    "median": 2.22,
+    "p90": 2.46,
+    "p95": 2.5
+   }
+  },
+  {
+   "step": "Write, small: encode",
+   "cpu_us": {
+    "p10": 4.83,
+    "median": 4.92,
+    "p90": 5.16,
+    "p95": 5.38
+   }
+  },
+  {
+   "step": "Write, small: Pydantic model_dump, for reference",
+   "cpu_us": {
+    "p10": 3.13,
+    "median": 3.31,
+    "p90": 3.7,
+    "p95": 5.68
+   }
+  },
+  {
+   "step": "Read, large: rename and convert (decode)",
+   "cpu_us": {
+    "p10": 30.84,
+    "median": 31.13,
+    "p90": 31.56,
+    "p95": 31.7
+   }
+  },
+  {
+   "step": "Read, large: validate with Pydantic",
+   "cpu_us": {
+    "p10": 35.74,
+    "median": 36.16,
+    "p90": 39.95,
+    "p95": 42.45
+   }
+  },
+  {
+   "step": "Read, large: keep what was read (remember)",
+   "cpu_us": {
+    "p10": 0.53,
+    "median": 0.55,
+    "p90": 0.65,
+    "p95": 0.65
+   }
+  },
+  {
+   "step": "Read, large: plain Pydantic, for reference",
+   "cpu_us": {
+    "p10": 26.78,
+    "median": 26.96,
+    "p90": 32.56,
+    "p95": 38.88
+   }
+  },
+  {
+   "step": "Write, large: encode",
+   "cpu_us": {
+    "p10": 37.17,
+    "median": 37.47,
+    "p90": 38.39,
+    "p95": 38.93
+   }
+  },
+  {
+   "step": "Write, large: Pydantic model_dump, for reference",
+   "cpu_us": {
+    "p10": 18.06,
+    "median": 18.32,
+    "p90": 19.23,
+    "p95": 19.99
+   }
+  }
+ ]
+}
