@@ -332,7 +332,9 @@ async def get_note(note_id: str):
 Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
 
 Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), aceptado. Los adaptadores
-están en `odeem-adapters`: [ADR-0014](adr/0014-adaptadores-de-frameworks.md), aceptado.
+están en `odeem-adapters`: [ADR-0014](adr/0014-adaptadores-de-frameworks.md), aceptado. La documentación
+para usuarios son los docstrings y la [guía](guide/README.md), en inglés, cuyos ejemplos ejecuta la suite. No hay
+generador ni sitio web en este repositorio: la página pública irá en otro.
 
 ### 6.3 Ciclo de vida de una entidad
 

@@ -1,0 +1,157 @@
+# Writes
+
+```python
+from datetime import UTC, datetime
+from typing import Annotated
+
+from pymongo import AsyncMongoClient
+
+from odeem import (
+    Attr,
+    Contract,
+    CreatedAt,
+    Generated,
+    Id,
+    Internal,
+    Model,
+    OdeemContext,
+    Revision,
+    UpdatedAt,
+    default,
+    omitted,
+)
+from odeem.errors import ConflictingUpdateError, RevisionConflictError
+
+
+class User(Model, collection="users"):
+    id: Attr[Annotated[Id, Generated()]]
+    name: Attr[str]
+    logins: Attr[int] = default(0)
+    password_hash: Attr[Annotated[str, Internal()]]
+    revision: Attr[Annotated[int, Revision()]] = default(0)
+    created_at: Attr[Annotated[datetime, CreatedAt()]]
+    updated_at: Attr[Annotated[datetime, UpdatedAt()]]
+
+
+class UserCreate(Contract[User]):
+    name: str
+
+
+class UserPatch(Contract[User]):
+    name: str = omitted()
+
+
+client = AsyncMongoClient("mongodb://localhost:27017")
+db = OdeemContext(client["guide"])
+```
+
+## Which one to use
+
+| You have | Use |
+| --- | --- |
+| New data | `User.insert()` |
+| A change that does not depend on reading first | `User.update()` |
+| An entity you read and modified | `user.save()` |
+| A whole document to overwrite | `user.replace()` |
+
+## Insert
+
+From a contract, Odeem fills in the identity, the dates and the revision. Values that the contract does not expose are
+passed by name:
+
+```python
+async with db:
+    ada = await User.insert(UserCreate(name="Ada"), password_hash="<hash>")
+    print(ada.name, ada.logins, ada.revision)  # Ada 0 1
+```
+
+`User.insert(user)` also takes a complete entity, and stores it as it is.
+
+## Update
+
+An update sends operators and does not read the document first:
+
+```python
+this_user = User.update().where(User.id.eq(ada.id))
+
+async with db:
+    result = await this_user.set(User.name, "Ada L.").inc(User.logins, 1).one()
+    print(result.matched, result.modified)  # 1 1
+
+    # Only the fields that were sent.
+    await this_user.apply(UserPatch(name="Ada Lovelace")).one()
+```
+
+- `one()` changes at most one document, and `many()` all that match. Both need `where()`.
+- `unset(field)` removes the key, which is not the same as setting it to `None`.
+- `UpdatedAt()` and `Revision()` fields are updated too.
+
+Two changes to the same field are an error, not a silent choice:
+
+```python
+try:
+    this_user.set(User.name, "a").set(User.name, "b").compile(now=datetime.now(UTC))
+except ConflictingUpdateError as error:
+    print(error)  # User: 'name' and 'name' overlap
+```
+
+`one_and_return()` finds, changes and returns a document in one atomic command, for example to take a job from a queue.
+`sort()` chooses which one when several match, and the result is `None` when none does:
+
+```python
+async with db:
+    after = await this_user.inc(User.logins, 1).one_and_return("after")
+    assert after is not None
+    print(after.name, after.logins)  # Ada Lovelace 2
+```
+
+## Save
+
+`save()` sends only what changed since the entity was read. It returns `False` if there was nothing to send.
+
+```python
+async with db:
+    user = await User.find().where(User.id.eq(ada.id)).one()
+    user.name = "Grace"
+    print(await user.save())  # True
+    print(await user.save())  # False
+```
+
+Without a revision, two processes that change different fields keep both changes, and the last one wins on the same
+field. With a `Revision()` field, an outdated `save()` fails instead:
+
+```python
+async with db:
+    mine = await User.find().where(User.id.eq(ada.id)).one()
+    other = await User.find().where(User.id.eq(ada.id)).one()
+    other.logins = 0
+    await other.save()
+
+    mine.name = "Hopper"
+    try:
+        await mine.save()
+    except RevisionConflictError:
+        print("read it again")  # read it again
+```
+
+- A list or a dict is sent whole. An embedded model is sent field by field.
+- `save()` only works on an entity that came from MongoDB. To create one, use `insert()`.
+- `save()` and `replace()` raise `UnknownFieldsError` rather than erase stored fields that the model does not declare.
+
+## Rules that involve several fields
+
+A partial update cannot check a `@model_validator`, because it does not have the whole document. Odeem rejects the
+update, and there are two ways forward:
+
+- `save()`, which validates the whole entity. The model needs a `Revision()` field, so that another write cannot break
+  the rule in between.
+- `without_model_validators()`, to accept that the rule is not checked in that update.
+
+## Delete
+
+```python
+async with db:
+    print(await User.delete().where(User.id.eq(ada.id)).one())  # 1
+```
+
+It returns how many were deleted. `many()` deletes all that match, and both need `where()`.

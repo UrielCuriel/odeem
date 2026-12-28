@@ -36,6 +36,8 @@ _SCALARS = (*_NUMBERS, NoneType, bool, str, bytes, datetime, ObjectId, uuid.UUID
 
 @dataclass(frozen=True, slots=True)
 class Page[R]:
+    """Page of results, from `Find.page()`."""
+
     items: list[R]
     next: str | None
     """Cursor of the next page, or `None` on the last one.

@@ -60,18 +60,21 @@ class Model(Embedded):
 
     @classmethod
     def find(cls) -> Find[Self, Self]:
+        """Start a query. Nothing runs until a method such as `to_list()` is awaited."""
         from .query import Find
 
         return Find(cls, cls)
 
     @classmethod
     def update(cls) -> Update[Self]:
+        """Start an update of the documents that `where()` selects, without reading them."""
         from .query import Update
 
         return Update(cls)
 
     @classmethod
     def delete(cls) -> Delete[Self]:
+        """Start a delete of the documents that `where()` selects."""
         from .query import Delete
 
         return Delete(cls)

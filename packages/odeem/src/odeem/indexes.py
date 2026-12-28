@@ -89,6 +89,8 @@ type IndexState = Literal["missing", "equivalent", "different", "conflict", "add
 
 @dataclass(frozen=True, slots=True)
 class IndexCheck:
+    """Comparison of one index. `declared` or `stored` is `None` if that side does not have it."""
+
     state: IndexState
     declared: IndexSpec | None
     stored: Mapping[str, Any] | None
@@ -111,6 +113,7 @@ class IndexPlan:
 
     @property
     def missing(self) -> tuple[IndexCheck, ...]:
+        """Declared, and not in the collection."""
         return self._in("missing")
 
     @property
