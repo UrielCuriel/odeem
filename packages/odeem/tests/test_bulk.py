@@ -4,17 +4,33 @@ import asyncio
 from contextvars import copy_context
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
+from uuid import UUID
 
 import pytest
-from models import Note, NoteCreate, Tag
-from odeem import Attr, Contract, Generated, Id, Internal, Model, OdeemContext, Revision, default
+from models import Author, Note, NoteCreate, Tag
+from odeem import (
+    Attr,
+    Contract,
+    Generated,
+    Id,
+    Internal,
+    Model,
+    OdeemContext,
+    Revision,
+    UpdatedAt,
+    default,
+)
 from odeem import transaction as in_transaction
 from odeem.errors import (
     ExpiredContextError,
     InvalidContractError,
+    InvalidQueryError,
     NoActiveContextError,
+    NotFoundError,
     NotLoadedError,
     PartialWriteError,
+    RevisionConflictError,
+    StaleDocumentError,
 )
 from pydantic import ValidationError
 from pymongo.errors import DuplicateKeyError, WriteError
@@ -132,3 +148,121 @@ async def test_insert_many_needs_a_live_scope(db: OdeemContext) -> None:
         inherited = copy_context()
     with pytest.raises(ExpiredContextError):
         await asyncio.create_task(Tag.insert_many([Tag(id="a", label="x")]), context=inherited)
+
+
+# --------------------------------------------------------------------------- save_many()
+
+
+class Job(Model, collection="jobs"):
+    id: Attr[UUID]
+    name: Attr[str]
+    owner: Attr[Author | None] = default(None)
+    revision: Attr[Annotated[int, Revision()]] = default(0)
+    updated_at: Attr[Annotated[datetime, UpdatedAt()]]
+
+
+async def add_jobs(count: int) -> list[Job]:
+    now = datetime.now(UTC)
+    return await Job.insert_many(
+        Job(id=UUID(int=i), name=f"j{i}", owner=Author(name="A", email="a"), updated_at=now)
+        for i in range(count)
+    )
+
+
+async def test_save_many_sends_only_changes(db: OdeemContext) -> None:
+    async with db:
+        jobs = await add_jobs(4)
+        for job in jobs[1:]:
+            job.name += "!"
+        await db.database["jobs"].update_many({}, {"$set": {"owner.n": "B"}})
+        assert await Job.save_many(jobs) == 3
+        assert [j.revision for j in jobs] == [0, 1, 1, 1]
+        stored = await Job.find().sort(Job.id.asc()).to_list()
+        assert [j.name for j in stored] == ["j0", "j1!", "j2!", "j3!"]
+        assert {j.owner.name for j in stored if j.owner} == {"B"}
+        assert await Job.save_many(jobs) == 0 and await Job.save_many([]) == 0
+
+        # El estado queda al día: se puede volver a guardar.
+        jobs[1].name = "again"
+        assert await jobs[1].save() and jobs[1].revision == 2
+
+
+async def test_save_many_tells_what_was_not_saved(db: OdeemContext) -> None:
+    async with db:
+        jobs = await add_jobs(5)
+        raw = db.database["jobs"]
+        await raw.create_index("name", unique=True)
+        await raw.delete_one({"name": "j1"})
+        await raw.update_one({"name": "j2"}, {"$inc": {"revision": 1}})
+        for job in jobs[1:]:
+            job.name += "!"
+        jobs[4].name = "j0"
+        with pytest.raises(PartialWriteError) as caught:
+            await Job.save_many(jobs)
+        error = caught.value
+        assert {i: type(e) for i, e in error.failed.items()} == {
+            1: NotFoundError,
+            2: RevisionConflictError,
+            4: DuplicateKeyError,
+        }
+        assert error.written == [jobs[3]]
+        assert "Job: 1 of 4 documents were written" in str(error)
+        assert [j.revision for j in jobs] == [0, 0, 0, 1, 0]
+        assert await Job.find().count() == 4
+
+        # Lo rechazado sigue pendiente.
+        jobs[4].name = "free"
+        assert await Job.save_many(jobs[4:]) == 1
+
+
+async def test_save_many_does_not_rebuild_a_missing_subdocument(db: OdeemContext) -> None:
+    async with db:
+        (job,) = await add_jobs(1)
+        await db.database["jobs"].update_one({}, {"$set": {"owner": None}})
+        assert job.owner
+        job.owner.name = "B"
+        with pytest.raises(PartialWriteError) as caught:
+            await Job.save_many([job])
+        assert type(caught.value.failed[0]) is StaleDocumentError
+
+
+async def test_save_many_checks_everything_first(db: OdeemContext) -> None:
+    async with db:
+        jobs = await add_jobs(2)
+        jobs[0].name = "changed"
+        jobs[1].name = 5  # type: ignore[assignment]
+        with pytest.raises(ValidationError) as caught:
+            await Job.save_many(jobs)
+        assert caught.value.__notes__ == ["In entity 1 of save_many(). Nothing was written."]
+
+        copy = jobs[0].model_copy(update={"name": "other"})
+        with pytest.raises(InvalidQueryError, match="same identity"):
+            await Job.save_many([jobs[0], copy])
+        with pytest.raises(InvalidQueryError, match="not an entity"):
+            await Job.save_many([Tag(id="a", label="x")])  # type: ignore[list-item]
+        assert await Job.find().where(Job.name.eq("changed")).count() == 0
+
+
+async def test_save_many_in_a_transaction(db: OdeemContext) -> None:
+    async with db:
+        jobs = await add_jobs(3)
+        await db.database["jobs"].create_index("name", unique=True)
+        jobs[0].name, jobs[1].name, jobs[2].name = "x", "j2", "z"
+        # Con cualquier rechazo se deshace todo, también en memoria.
+        with pytest.raises(PartialWriteError) as caught:
+            async with in_transaction():
+                await Job.save_many(jobs)
+        assert list(caught.value.written) == [] and list(caught.value.failed) == [1]
+        assert [j.revision for j in jobs] == [0, 0, 0]
+
+        jobs[1].name = "y"
+        await db.database["jobs"].update_one({"name": "j2"}, {"$inc": {"revision": 1}})
+        with pytest.raises(PartialWriteError):
+            async with in_transaction():
+                await Job.save_many(jobs)
+        assert [j.revision for j in jobs] == [0, 0, 0]
+
+        async with in_transaction():
+            assert await Job.save_many(jobs[:2]) == 2
+        names = {j.name for j in await Job.find().to_list()}
+        assert names == {"x", "y", "j2"}

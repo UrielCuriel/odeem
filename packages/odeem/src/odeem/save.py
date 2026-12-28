@@ -2,27 +2,39 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+import bson
+from bson.raw_bson import RawBSONDocument
+from pydantic import ValidationError
+from pymongo import UpdateOne
+from pymongo.errors import ClientBulkWriteException, WriteError
+from pymongo.results import ClientBulkWriteResult
+
 from .codec import decode, embeds_one, encode, same_bson, unknown_paths, utc_ms
-from .context import OdeemContext, Scope, operation
+from .context import CODEC, OdeemContext, Scope, operation
 from .errors import (
     InvalidQueryError,
     NotFoundError,
     NotLoadedError,
+    OdeemError,
     RevisionConflictError,
     StaleDocumentError,
     UnknownFieldsError,
 )
 from .meta import FieldMeta, metadata
 from .model import Embedded, Model
-from .query import UpdateCommand
+from .query import UpdateCommand, partial_write, write_errors
 from .state import Snapshot, restore, snapshot_of
 
 type Document = dict[str, Any]
+
+
+def _bytes(document: Mapping[str, Any]) -> bytes:
+    return bson.encode(document, codec_options=CODEC)
 
 
 @dataclass(slots=True)
@@ -207,22 +219,147 @@ def _commit(entity: Model, scope: Scope, snapshot: Snapshot, managed: Mapping[st
 
 
 async def save(entity: Model, using: OdeemContext | None) -> bool:
-    model = type(entity)
     async with operation(using) as scope:
         plan = _plan(entity, datetime.now(UTC))
         if plan is None:
             return False
-        command = plan.command
-        collection = scope.collection(command.collection)
-        # Never an upsert: it would bring back a deleted document, and incomplete.
-        result = await collection.update_one(command.filter, command.update, session=scope.session)
-        if not result.matched_count:
-            stored = await collection.find_one(
-                {"_id": command.filter["_id"]}, session=scope.session
-            )
-            raise _mismatch(model, command.filter, stored)
+        await _send_one(scope, type(entity), plan.command)
         _commit(entity, scope, plan.snapshot, plan.managed)
     return True
+
+
+async def _send_one(scope: Scope, model: type[Model], command: UpdateCommand) -> None:
+    collection = scope.collection(command.collection)
+    # Never an upsert: it would bring back a deleted document, and incomplete.
+    result = await collection.update_one(command.filter, command.update, session=scope.session)
+    if not result.matched_count:
+        stored = await collection.find_one({"_id": command.filter["_id"]}, session=scope.session)
+        raise _mismatch(model, command.filter, stored)
+
+
+async def save_many[E: Model](
+    model: type[E], entities: Iterable[E], using: OdeemContext | None
+) -> int:
+    async with operation(using) as scope:
+        now = datetime.now(UTC)
+        plans: dict[int, tuple[E, _Plan]] = {}
+        seen: set[bytes] = set()
+        for index, entity in enumerate(entities):
+            if (
+                not isinstance(entity, model)
+                or entity.__odeem_collection__ != model.__odeem_collection__
+            ):
+                raise InvalidQueryError(f"save_many(): not an entity of {model.__name__}")
+            try:
+                plan = _plan(entity, now)
+            except (ValidationError, OdeemError) as error:
+                error.add_note(f"In entity {index} of save_many(). Nothing was written.")
+                raise
+            if plan is None:
+                continue
+            identity = _bytes(plan.command.filter["_id"])
+            if identity in seen:
+                raise InvalidQueryError(
+                    f"{model.__name__}: entity {index} of save_many() has the same identity as "
+                    "a previous one, and both have changes"
+                )
+            seen.add(identity)
+            plans[index] = entity, plan
+        if not plans:
+            return 0
+        commands = {i: (type(entity), plan.command) for i, (entity, plan) in plans.items()}
+        if await _reports_each_write(scope):
+            written, failed = await _send_together(scope, commands)
+        else:
+            written, failed = await _send_in_turn(scope, commands)
+        for index in written:
+            entity, plan = plans[index]
+            _commit(entity, scope, plan.snapshot, plan.managed)
+    if failed:
+        saved = [plans[index][0] for index in written]
+        raise partial_write(model, len(plans), saved, failed)
+    return len(written)
+
+
+async def _reports_each_write(scope: Scope) -> bool:
+    """Whether one command can tell which of its updates found their document.
+
+    Older servers only give the total: a conflict could not be attributed to an entity.
+    """
+    client = scope.context.database.client
+    if client.options.auto_encryption_opts is not None:
+        return False
+    hello = await client.admin.command("hello")
+    return bool(hello["maxWireVersion"] >= 25)  # MongoDB 8.0
+
+
+async def _send_in_turn(
+    scope: Scope, commands: Mapping[int, tuple[type[Model], UpdateCommand]]
+) -> tuple[list[int], dict[int, Exception]]:
+    written: list[int] = []
+    failed: dict[int, Exception] = {}
+    for index, (model, command) in commands.items():
+        try:
+            await _send_one(scope, model, command)
+        except OdeemError as error:
+            failed[index] = error
+        except WriteError as error:
+            failed[index] = error
+            if scope.session is not None:
+                # MongoDB has aborted the transaction: nothing remains written.
+                return [], failed
+        else:
+            written.append(index)
+    return written, failed
+
+
+async def _send_together(
+    scope: Scope, commands: Mapping[int, tuple[type[Model], UpdateCommand]]
+) -> tuple[list[int], dict[int, Exception]]:
+    database = scope.context.database
+    client = database.client
+    # This command takes its options from the client, not from the database of the context.
+    direct = client.codec_options.uuid_representation == CODEC.uuid_representation
+    operations = [
+        UpdateOne(
+            command.filter if direct else RawBSONDocument(_bytes(command.filter)),
+            command.update if direct else RawBSONDocument(_bytes(command.update)),
+            namespace=f"{database.name}.{command.collection}",
+        )
+        for _, command in commands.values()
+    ]
+    positions = list(commands)
+    failed: dict[int, Exception] = {}
+    try:
+        result: ClientBulkWriteResult | None = await client.bulk_write(
+            operations,
+            session=scope.session,
+            ordered=False,
+            verbose_results=True,
+            write_concern=None if scope.session else database.write_concern,
+        )
+    except ClientBulkWriteException as error:
+        if error.error is not None:
+            raise error.error from None
+        failed = write_errors({positions[e["idx"]]: e for e in error.details["writeErrors"]})
+        if not failed:
+            raise
+        if scope.session is not None:
+            return [], failed
+        result = error.partial_result
+    updates = result.update_results if result else {}
+    written = [positions[i] for i, update in updates.items() if update.matched_count]
+    if missed := [positions[i] for i, update in updates.items() if not update.matched_count]:
+        identities = [commands[index][1].filter["_id"]["$eq"] for index in missed]
+        found = scope.collection(commands[missed[0]][1].collection).find(
+            {"_id": {"$in": identities}}, session=scope.session
+        )
+        stored = {_bytes({"_id": d["_id"]}): d for d in await found.to_list()}
+        for index, identity in zip(missed, identities, strict=True):
+            document = stored.get(_bytes({"_id": identity}))
+            model, command = commands[index]
+            failed[index] = _mismatch(model, command.filter, document)
+    return sorted(written), dict(sorted(failed.items()))
 
 
 def _mismatch(

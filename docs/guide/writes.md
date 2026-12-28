@@ -53,6 +53,7 @@ db = OdeemContext(client["guide"])
 | Many new documents | `User.insert_many()` |
 | A change that does not depend on reading first | `User.update()` |
 | An entity you read and modified | `user.save()` |
+| Many entities you read and modified | `User.save_many()` |
 | A whole document to overwrite | `user.replace()` |
 
 ## Insert
@@ -169,6 +170,26 @@ async with db:
 - A list or a dict is sent whole. An embedded model is sent field by field.
 - `save()` only works on an entity that came from MongoDB. To create one, use `insert()`.
 - `save()` and `replace()` raise `UnknownFieldsError` rather than erase stored fields that the model does not declare.
+
+## Save many
+
+`save_many()` does the same as `save()` on each entity, but sends all the changes together. It returns how many had any:
+
+```python
+async with db:
+    team = await User.find().where(User.name.in_(["Alan", "Edsger"])).to_list()
+    for user in team:
+        user.name = user.name.upper()
+    print(await User.save_many(team))  # 2
+```
+
+It fails like `insert_many()`: every entity is validated first, and `PartialWriteError` tells which ones were not saved.
+Each has the error that `save()` would raise, such as `RevisionConflictError`, and keeps its changes as pending.
+
+If the same change applies to every document, `User.update().where(...).many()` is better: it does not need to read them.
+
+Before MongoDB 8, the server cannot tell which updates of a group did not find their document, so Odeem sends them one
+by one. The result is the same, without the gain in speed.
 
 ## Rules that involve several fields
 

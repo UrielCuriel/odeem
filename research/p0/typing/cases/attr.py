@@ -126,10 +126,12 @@ async def results() -> None:
     await Note.insert_many(NoteCreate(title="x"))  # error: C03 en bloque
 
 
-async def instance_writes(note: Note) -> None:
+async def instance_writes(note: Note, other: Other) -> None:
     assert_type(await note.save(), bool)  # ok: P3 guardar
     await note.save(note)  # error: P3 guardar
     await Note.save()  # error: P3 guardar
+    assert_type(await Note.save_many([note]), int)  # ok: P3 guardar en bloque
+    await Note.save_many([other])  # error: P3 guardar en bloque
 
 
 async def references(link: Link, note: Note, other: Other) -> None:
