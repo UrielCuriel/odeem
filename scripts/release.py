@@ -62,34 +62,40 @@ def parse_pull(data: dict[str, Any], repository: str) -> PullRequest:
     )
 
 
-def landing(pull: PullRequest, merged: Sequence[PullRequest]) -> PullRequest | None:
-    """Return the pull request that took `pull` to main, following a stack.
+def landing(pull: PullRequest, merged: Sequence[PullRequest], main: set[str]) -> PullRequest | None:
+    """Return the pull request whose merge commit took `pull` to main.
 
-    A branch name can be reused, so the parent is the first pull request merged from that branch
-    after `pull` was merged into it.
+    It is `pull` itself when its merge commit is in `main`, whatever its base says: GitHub keeps the
+    original base when it merges a whole stack at once. Otherwise its parent was squashed or
+    rebased. A branch name can be reused, so the parent is the first pull request merged from that
+    branch once `pull` was in it.
     """
-    while pull.base != "main":
+    seen = {pull.number}
+    while pull.merge_sha not in main:
         merged_at = pull.merged_at or ""
         parents = [
             parent
             for parent in merged
             if parent.head == pull.base
-            and parent.number != pull.number
-            and (parent.merged_at or "") > merged_at
+            and parent.number not in seen
+            and (parent.merged_at or "") >= merged_at
         ]
         if not parents:
             return None
         pull = min(parents, key=lambda parent: parent.merged_at or "")
+        seen.add(pull.number)
     return pull
 
 
-def unreleased(pulls: Iterable[PullRequest], commits: set[str]) -> list[PullRequest]:
-    """Return the pull requests whose changes reached main in `commits`, oldest first."""
+def unreleased(
+    pulls: Iterable[PullRequest], main: set[str], released: set[str]
+) -> list[PullRequest]:
+    """Return the pull requests in `main` that are not in `released`, oldest first."""
     merged = [pull for pull in pulls if pull.merged_at]
     found = []
     for pull in merged:
-        landed = landing(pull, merged)
-        if landed and landed.merge_sha in commits and pull.head != BRANCH:
+        landed = landing(pull, merged, main)
+        if landed and landed.merge_sha not in released and pull.head != BRANCH:
             found.append(pull)
     return sorted(found, key=lambda pull: pull.number)
 
@@ -140,6 +146,11 @@ def changelog_items(pull: PullRequest) -> list[str]:
     return [item.strip() for item in items]
 
 
+def _sentence(item: str) -> str:
+    text = item.removeprefix(BREAKING_PREFIX).strip()
+    return text[:1].upper() + text[1:]
+
+
 def entries(pull: PullRequest) -> dict[str, list[str]]:
     """Check one pull request and return its changelog items by heading."""
     label = change_label(pull)
@@ -158,7 +169,7 @@ def entries(pull: PullRequest) -> dict[str, list[str]]:
         )
     other = "Fixed" if label == "change: fix" else "New and changed"
     return {
-        "Breaking changes": [item.removeprefix(BREAKING_PREFIX).strip() for item in breaking],
+        "Breaking changes": [_sentence(item) for item in breaking],
         other: [item for item in items if item not in breaking],
     }
 
@@ -271,8 +282,9 @@ def prepare() -> None:
     repository = os.environ["GITHUB_REPOSITORY"]
     tags = run("git", "tag", "--list", f"{TAG_PREFIX}*", "--merged", "HEAD", "--sort=-creatordate")
     last = tags.split("\n")[0]
-    commits = set(run("git", "rev-list", f"{last}..HEAD" if last else "HEAD").split())
-    pulls = unreleased(fetch_pulls(repository), commits)
+    main = set(run("git", "rev-list", "HEAD").split())
+    released = set(run("git", "rev-list", last).split()) if last else set[str]()
+    pulls = unreleased(fetch_pulls(repository), main, released)
     notes = render(pulls)
     text = CHANGELOG.read_text()
 

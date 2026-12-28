@@ -22,7 +22,7 @@ def pull(number, *labels, body="", base="main", head=None, merged_at=None, sha=N
     )
 
 
-def test_a_stacked_pull_request_lands_with_its_parent():
+def test_a_stacked_pull_request_lands_with_its_squashed_parent():
     pulls = [
         pull(1, head="work", merged_at="2026-01-01", sha="old"),
         pull(5, base="work", merged_at="2026-01-02", sha="inner"),
@@ -33,8 +33,20 @@ def test_a_stacked_pull_request_lands_with_its_parent():
         pull(8, sha="open"),
         pull(9, head=release.BRANCH, merged_at="2026-01-03", sha="new"),
     ]
-    assert [p.number for p in release.unreleased(pulls, {"new"})] == [4, 5, 6]
-    assert [p.number for p in release.unreleased(pulls, {"old"})] == [1]
+    main = {"old", "new"}
+    assert [p.number for p in release.unreleased(pulls, main, {"old"})] == [4, 5, 6]
+    assert [p.number for p in release.unreleased(pulls, main, set())] == [1, 4, 5, 6]
+
+
+def test_a_stack_merged_at_once_keeps_its_original_bases():
+    pulls = [
+        pull(4, head="work", merged_at="2026-01-01", sha="m4"),
+        pull(5, base="work", merged_at="2026-01-01", sha="m5"),
+        pull(6, base="branch-5", merged_at="2026-01-02", sha="m6"),
+    ]
+    main = {"m4", "m5", "m6"}
+    assert [p.number for p in release.unreleased(pulls, main, set())] == [4, 5, 6]
+    assert [p.number for p in release.unreleased(pulls, main, {"m4", "m5"})] == [6]
 
 
 def test_a_fork_branch_is_not_part_of_a_stack():
@@ -56,7 +68,7 @@ def test_entries_are_grouped_and_linked():
         1,
         "change: breaking",
         body="## Why\n\n- no\n\n## Changelog\n<!-- help -->\n- New thing\n  on two lines.\n"
-        "- **Breaking:** Rename it:\n\n  ```python\n  # not a heading\n  ```\n\n## Signature\n- no",
+        "- **Breaking:** rename it:\n\n  ```python\n  # not a heading\n  ```\n\n## Signature\n- no",
     )
     second = pull(2, "bug", "change: fix", body="## Changelog\r\n\r\n- Repaired.\r\n")
     assert release.render([first, second, pull(3, "change: internal")]) == (
