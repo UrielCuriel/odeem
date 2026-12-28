@@ -232,6 +232,8 @@ Leer 5000 documentos pequeños con un submodelo, servidor local, Python 3.14.6, 
 
 No es un benchmark: una sola máquina, un solo tipo de operación y variación alta entre rondas. Sirve para una idea: validar con Pydantic cuesta más que el driver, y la capa de Odeem debería medirse contra la segunda fila. No medí Mongoz ni LightODM.
 
+La medición de Odeem frente a PyMongo, Pydantic y Beanie 2.4.0 está en [P3-RENDIMIENTO.md](P3-RENDIMIENTO.md).
+
 ## 7. Problemas de Beanie y respuesta de Odeem
 
 | Problema de [REFERENCE.md §2](../REFERENCE.md) | Beanie 2.2.1 | Beanie 3.0.0b2 | Odeem propone | Diferencia real |
