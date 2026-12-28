@@ -26,4 +26,5 @@ es la primera versión con binarios para Python 3.14.
 - La CI ejecuta los mínimos con MongoDB 6, y las versiones del lockfile con MongoDB 7 y 8. No se prueban todas
   las combinaciones, ni clústeres fragmentados.
 - Se publica desde GitHub Actions, sin tokens guardados y con aprobación manual ([RELEASING.md](../RELEASING.md)).
+- La versión y el changelog salen de las etiquetas de los pull requests; no se editan a mano.
 - Durante 0.x cualquier versión puede romper la API; el changelog explica cómo migrar.

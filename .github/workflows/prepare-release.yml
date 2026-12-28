@@ -1,0 +1,50 @@
+# Mantiene el pull request de release y, al fusionarlo, crea la etiqueta de git. Pasos en docs/RELEASING.md.
+name: Prepare release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [labeled, unlabeled]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    # Entre los eventos de pull requests, sólo interesa un cambio de etapa en el de release.
+    if: >-
+      (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.head.ref == 'release/next' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.label.name, 'release: '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: write # iniciar release.yml
+      contents: write # la rama release/next y la etiqueta
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Etiquetar el release fusionado
+        run: uv run --no-project --python 3.14 scripts/release.py tag
+      - name: Preparar el siguiente
+        run: uv run --no-project --python 3.14 scripts/release.py prepare
