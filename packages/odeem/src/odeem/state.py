@@ -7,7 +7,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from .codec import encode, uses_defaults
+from .codec import encode
 from .errors import OdeemError
 
 if TYPE_CHECKING:
@@ -27,10 +27,11 @@ class Snapshot:
     """
 
 
-def remember(entity: Model, stored: Mapping[str, Any]) -> None:
+def remember(entity: Model, stored: Mapping[str, Any], *, filled: bool = False) -> None:
+    """Keep what was read. `filled`: the document lacked fields that validation filled in."""
     values: Mapping[str, Any] | None = None
     # A default factory may return something else next time, which would look like a change.
-    if uses_defaults(type(entity), stored):
+    if filled:
         # Reading must keep working with types that cannot be written; `save()` will raise.
         with suppress(OdeemError):
             values = encode(entity)
