@@ -59,19 +59,17 @@ class Link(Model):
 
 
 class NoteFilters(PagedFilters[Note]):
-    title: str = filter_by(Note.title.eq)  # ok: P5 filtros
-    since: int = filter_by(Note.views.gte)  # ok: P5 filtros
-    subtitle: str = filter_by(Note.subtitle.eq)  # ok: P5 filtros
-    tag: str = filter_by(Note.tags.contains)  # ok: P5 filtros
-    author: str = filter_by(Note.author.at(Author.name).eq)  # ok: P5 filtros
-    titles: list[str] = filter_by(Note.title.in_)  # ok: P5 filtros
-    sort: str = sort_by(Note.views.desc(), Note.title.asc())  # ok: P5 filtros
+    title = filter_by(Note.title.eq, Note.title.in_)  # ok: P5 filtros
+    subtitle = filter_by(Note.subtitle.eq)  # ok: P5 filtros
+    tags = filter_by(Note.tags.contains)  # ok: P5 filtros
+    author = filter_by(Note.author.at(Author.name).eq)  # ok: P5 filtros
+    sort = sort_by(Note.views.desc(), Note.title.asc())  # ok: P5 filtros
 
 
 class WrongFilters(Filters[Note]):
-    title: int = filter_by(Note.title.eq)  # error: P5 filtros
-    titles: list[int] = filter_by(Note.title.in_)  # error: P5 filtros
-    sort: str = sort_by(Note.title)  # error: P5 filtros
+    title = filter_by(Note.title)  # error: P5 filtros
+    order = filter_by(Note.title.asc)  # error: P5 filtros
+    sort = sort_by(Note.title)  # error: P5 filtros
 
 
 def instance(note: Note) -> None:
@@ -153,11 +151,11 @@ async def pages() -> None:
 
 
 async def filters(params: NoteFilters) -> None:
-    assert_type(params.title, str)  # ok: P5 filtros
+    assert_type(params.sort, list[str])  # ok: P5 filtros
     assert_type(params.apply(Note.find()), Find[Note, Note])  # ok: P5 filtros
     assert_type(
         await params.page(Note.find().select(NoteCreate)), Page[NoteCreate]
     )  # ok: P5 filtros
     params.apply(Other.find())  # error: P5 filtros
     Other.find().where(*params.predicates())  # error: P5 filtros
-    NoteFilters(title=1)  # error: P5 filtros
+    NoteFilters(sort=1)  # error: P5 filtros

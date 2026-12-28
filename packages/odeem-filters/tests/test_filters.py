@@ -1,7 +1,7 @@
-"""P5: filtros externos declarados (A16 y A17)."""
+"""P5: filtros externos, un documento JSON que envía cualquier cliente (A16 y A17)."""
 
 import asyncio
-from copy import deepcopy
+import json
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Annotated, Any
@@ -11,20 +11,10 @@ from bson import ObjectId
 from fastapi import FastAPI, Query
 from httpx import ASGITransport, AsyncClient
 from models import Author, Note, NoteCreate, Tag
-from odeem import (
-    Attr,
-    Contract,
-    Id,
-    Model,
-    NotPersisted,
-    OdeemContext,
-    Page,
-    Ref,
-    default,
-)
+from odeem import Attr, Contract, Model, OdeemContext, Page, Ref, default
 from odeem.errors import InvalidQueryError
 from odeem_filters import Filters, InvalidFilterError, PagedFilters, filter_by, sort_by
-from pydantic import Field, StringConstraints, ValidationError
+from pydantic import Field, ValidationError
 
 
 class Color(Enum):
@@ -42,23 +32,20 @@ class Item(Model, collection="items"):
 
 
 class ItemFilters(Filters[Item]):
-    code: str = filter_by(Item.code.eq)
-    count: int = filter_by(Item.count.gte)
-    color: Color = filter_by(Item.color.ne)
-    tag: Ref[Tag] = filter_by(Item.tag.eq)
-    any_code: list[str] = filter_by(Item.code.in_, max_values=2)
-    has: str = filter_by(Item.codes.contains)
+    code = filter_by(Item.code.eq, Item.code.in_, max_values=2)
+    count = filter_by(Item.count.gte)
+    color = filter_by(Item.color.ne)
+    tag = filter_by(Item.tag.eq, Item.tag.gt, Item.tag.in_)
+    codes = filter_by(Item.codes.contains)
 
 
 class NoteFilters(PagedFilters[Note]):
     size: Annotated[int, Field(ge=1, le=50)] = 2
-    id: Id = filter_by(Note.id.eq)
-    title: Annotated[str, StringConstraints(max_length=10)] = filter_by(Note.title.eq)
-    since: Annotated[datetime, Field(alias="from")] = filter_by(Note.created_at.gte)
-    until: datetime = filter_by(Note.created_at.lt)
-    author: str = filter_by(Note.author.at(Author.name).eq)
-    tag: list[str] = filter_by(Note.title.in_)
-    sort: str = sort_by(Note.created_at.desc(), Note.title.asc(), Note.title.desc())
+    note_id = filter_by(Note.id.eq, name="id")
+    title = filter_by(Note.title.eq, Note.title.in_)
+    created_at = filter_by(Note.created_at.gte, Note.created_at.lt)
+    author = filter_by(Note.author.at(Author.name).eq)
+    sort = sort_by(Note.created_at.desc(), Note.title.asc(), Note.title.desc())
 
 
 class NoteRow(Contract[Note]):
@@ -66,165 +53,245 @@ class NoteRow(Contract[Note]):
     created_at: datetime
 
 
-def compiled(filters: Filters[Any], model: type[Model] = Note) -> dict[str, Any]:
-    return filters.apply(model.find()).compile().filter
+def where(value: Any, filters: Any = NoteFilters, model: type[Model] = Note) -> dict[str, Any]:
+    """Filtro de MongoDB de un `where` que llega como JSON."""
+    parsed = filters.model_validate_json(json.dumps({"where": value}))
+    return parsed.apply(model.find()).compile().filter
 
 
 # --------------------------------------------------------------------------- conversion
 
 
-def test_values_are_converted_by_the_field_type() -> None:
-    """A16: el mismo texto da un valor distinto según el campo, no según su aspecto."""
-    text = "0" * 24
-    assert compiled(ItemFilters.model_validate({"code": text}), Item) == {"code": {"$eq": text}}
-    assert compiled(NoteFilters.model_validate({"id": text})) == {"_id": {"$eq": ObjectId(text)}}
-    assert compiled(ItemFilters.model_validate({"count": "-5"}), Item) == {"count": {"$gte": -5}}
-    assert compiled(ItemFilters.model_validate({"code": "5"}), Item) == {"code": {"$eq": "5"}}
-    assert compiled(ItemFilters.model_validate({"color": "red"}), Item) == {"color": {"$ne": "red"}}
-    assert compiled(ItemFilters.model_validate({"tag": "x"}), Item) == {"tag": {"$eq": "x"}}
-    assert compiled(NoteFilters.model_validate({"until": "2026-01-01T02:00:00+02:00"})) == {
-        "created_at": {"$lt": datetime(2026, 1, 1, tzinfo=UTC)}
-    }
-
-
-def test_bson_names_and_combination() -> None:
-    filters = NoteFilters.model_validate({"title": "a", "author": "Ada"})
-    assert compiled(filters) == {"$and": [{"t": {"$eq": "a"}}, {"author.n": {"$eq": "Ada"}}]}
-    assert compiled(NoteFilters()) == {}
-
-
-def test_operators_from_the_client_stay_values() -> None:
-    hostile = '{"$ne": null}'
-    assert compiled(NoteFilters(author=hostile)) == {"author.n": {"$eq": hostile}}
-    with pytest.raises(ValidationError):
-        NoteFilters.model_validate({"author": {"$ne": None}})
-
-
 @pytest.mark.parametrize(
-    "data",
+    ("condition", "expected"),
     [
-        {"count": 2**63},
-        {"count": "x"},
-        {"color": "blue"},
-        {"any_code": ["a", "b", "c"]},
-        {"price": 1},
-        {"$where": "1"},
-        {"code": None},
+        ({"code": {"eq": "0" * 24}}, {"code": {"$eq": "0" * 24}}),
+        ({"code": "a"}, {"code": {"$eq": "a"}}),
+        ({"tag": None}, {"tag": {"$eq": None}}),
+        ({"count": {"gte": -5}}, {"count": {"$gte": -5}}),
+        ({"color": {"ne": "red"}}, {"color": {"$ne": "red"}}),
+        ({"tag": {"eq": "x"}}, {"tag": {"$eq": "x"}}),
+        ({"tag": {"eq": None}}, {"tag": {"$eq": None}}),
+        ({"tag": {"in": ["x", None]}}, {"tag": {"$in": ["x", None]}}),
+        ({"codes": {"contains": "a"}}, {"codes": {"$elemMatch": {"$eq": "a"}}}),
     ],
 )
-def test_invalid_input_fails_when_validating(data: dict[str, Any]) -> None:
-    with pytest.raises(ValidationError):
-        ItemFilters.model_validate(data)
+def test_values_are_converted_by_the_field_type(condition: Any, expected: Any) -> None:
+    """A16: cada valor se convierte según el campo, no según su aspecto."""
+    assert where(condition, ItemFilters, Item) == expected
+
+
+def test_bson_names_ids_and_dates() -> None:
+    assert where({"id": {"eq": "0" * 24}}) == {"_id": {"$eq": ObjectId("0" * 24)}}
+    assert where({"title": {"eq": "a"}, "author": {"eq": "Ada"}}) == {
+        "$and": [{"t": {"$eq": "a"}}, {"author.n": {"$eq": "Ada"}}]
+    }
+    assert where({"created_at": {"lt": "2026-01-01T02:00:00+02:00"}}) == {
+        "created_at": {"$lt": datetime(2026, 1, 1, tzinfo=UTC)}
+    }
+    assert where({}) == {}
+
+
+def test_groups() -> None:
+    a, b = {"title": {"eq": "a"}}, {"author": {"eq": "b"}}
+    mongo_a, mongo_b = {"t": {"$eq": "a"}}, {"author.n": {"$eq": "b"}}
+    assert where({"or": [a, b]}) == {"$or": [mongo_a, mongo_b]}
+    assert where({"or": [a]}) == mongo_a
+    assert where({"and": [{"or": [a, b]}, {"or": [b, a]}]}) == {
+        "$and": [{"$or": [mongo_a, mongo_b]}, {"$or": [mongo_b, mongo_a]}]
+    }
+    assert where({"not": a | b}) == {"$nor": [{"$and": [mongo_a, mongo_b]}]}
+    assert where({"or": [a | b, a]}) == {"$or": [{"$and": [mongo_a, mongo_b]}, mongo_a]}
 
 
 @pytest.mark.parametrize(
-    "data",
+    "condition",
     [
-        {"until": "2026-01-01"},
-        {"until": "0001-01-01T00:00:00+14:00"},
-        {"title": "a" * 11},
-        {"tag": ["a"] * 101},
-        {"sort": "body"},
-        {"sort": "-title,body"},
+        {"count": {"gte": 2**63}},
+        {"count": {"gte": "x"}},
+        {"count": {"lte": 1}},
+        {"count": 1},
+        {"code": 1},
+        {"code": ["a"]},
+        {"count": {"gte": None}},
+        {"tag": {"gt": None}},
+        {"color": {"ne": "blue"}},
+        {"code": {"in": ["a", "b", "c"]}},
+        {"code": {"eq": {"$ne": None}}},
+        {"code": {"$ne": "a"}},
+        {"code": {}},
+        {"price": {"eq": 1}},
+        {"$where": "1"},
+        {"or": []},
+        {"or": [{}]},
+        {"not": {}},
+        [],
+        None,
+    ],
+)
+def test_invalid_conditions(condition: Any) -> None:
+    with pytest.raises(ValidationError):
+        where(condition, ItemFilters, Item)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        {"where": {"created_at": {"lt": "2026-01-01"}}},
+        {"where": {"created_at": {"lt": "0001-01-01T00:00:00+14:00"}}},
+        {"where": {"title": {"in": ["a"] * 101}}},
+        {"where": {"internal_tag": {"eq": "a"}}},
+        {"sort": ["body"]},
+        {"sort": "title"},
+        {"sort": []},
+        {"sort": ["title", "-created_at"]},
         {"size": 51},
         {"size": 0},
-        {"select": "internal_tag"},
+        {"select": ["internal_tag"]},
         {"include": "author"},
     ],
 )
-def test_policy_rejects_what_is_not_declared(data: dict[str, Any]) -> None:
+def test_policy_rejects_what_is_not_declared(document: Any) -> None:
     """A17: tampoco hay forma de pedir otra proyección o un include."""
     with pytest.raises(ValidationError):
-        NoteFilters.model_validate(data)
+        NoteFilters.model_validate_json(json.dumps(document))
+
+
+def test_limits_of_conditions_and_depth() -> None:
+    one = {"title": {"eq": "a"}}
+    where({"or": [one] * 20})
+    with pytest.raises(ValidationError, match="more than 20 conditions"):
+        where({"or": [one] * 21})
+    where({"not": {"not": {"not": one}}})
+    with pytest.raises(ValidationError, match="more than 3 nested"):
+        where({"not": {"not": {"not": {"not": one}}}})
+    # Muy por encima del límite tampoco se agota la pila.
+    with pytest.raises(ValidationError):
+        NoteFilters.model_validate_json('{"where":' + '{"not":' * 5000 + "{}" + "}" * 5001)
+
+    class Flat(NoteFilters):
+        max_conditions = 1
+        max_depth = 0
+
+    assert where(one, Flat) == {"t": {"$eq": "a"}}
+    for bad in ({"or": [one]}, {"created_at": {"gte": "2026-01-01T00:00:00Z"}, **one}):
+        with pytest.raises(ValidationError):
+            where(bad, Flat)
 
 
 def test_order() -> None:
+    class Combined(Filters[Note]):
+        sort = sort_by(Note.views.desc(), Note.title.asc(), Note.title.desc(), max_orders=2)
+
     query = Note.find()
     assert NoteFilters().apply(query).compile().sort == (("created_at", -1),)
-    assert NoteFilters(sort="-title").apply(query).compile().sort == (("t", -1),)
-    pinned = NoteFilters(sort="title").apply(query.sort(Note.views.desc()))
+    assert NoteFilters(sort=["-title"]).apply(query).compile().sort == (("t", -1),)
+    pinned = NoteFilters(sort=["title"]).apply(query.sort(Note.views.desc()))
     assert pinned.compile().sort == (("views", -1), ("t", 1))
+    both = Combined(sort=["title", "-views"]).apply(query)
+    assert both.compile().sort == (("t", 1), ("views", -1))
+    with pytest.raises(ValidationError, match="repeated"):
+        Combined(sort=["title", "-title"])
 
 
 def test_filters_only_narrow_the_query() -> None:
     mine = Note.find().where(Note.title.eq("mine"))
-    assert NoteFilters(title="other").apply(mine).compile().filter == {
-        "$and": [{"t": {"$eq": "mine"}}, {"t": {"$eq": "other"}}]
+    others = NoteFilters(where={"or": [{"title": {"eq": "a"}}, {"title": {"eq": "b"}}]})
+    assert others.apply(mine).compile().filter == {
+        "$and": [{"t": {"$eq": "mine"}}, {"$or": [{"t": {"$eq": "a"}}, {"t": {"$eq": "b"}}]}]
     }
-    # El mismo predicado sirve para otras operaciones.
-    delete = Note.delete().where(*NoteFilters(title="a").predicates())
+    # Las mismas condiciones sirven para otras operaciones.
+    delete = Note.delete().where(*NoteFilters(where={"title": {"eq": "a"}}).predicates())
     assert delete.compile().filter == {"t": {"$eq": "a"}}
 
 
 def test_wrong_model_is_rejected() -> None:
     with pytest.raises(InvalidQueryError):
-        ItemFilters(code="a").apply(Note.find())  # type: ignore[arg-type]
+        ItemFilters(where={"code": {"eq": "a"}}).apply(Note.find())  # type: ignore[arg-type]
 
 
-def test_omitted_parameters() -> None:
-    with pytest.raises(AttributeError):
-        _ = NoteFilters().title
-    assert "title" not in NoteFilters().model_dump()
-
-
-def test_defaults_sent_as_input() -> None:
-    """Versiones de FastAPI como la 0.140 pasan una copia del valor de lo que falta."""
-    defaults = {
-        n: deepcopy(f.get_default(call_default_factory=True))
-        for n, f in NoteFilters.model_fields.items()
+def test_json_schema_describes_the_format() -> None:
+    schema = NoteFilters.model_json_schema()
+    assert schema["properties"].keys() == {"where", "sort", "size", "after"}
+    assert schema["properties"]["sort"]["items"]["enum"] == ["-created_at", "title", "-title"]
+    assert schema["properties"]["size"]["maximum"] == 50
+    document = schema["$defs"]["NoteFiltersWhere"]
+    assert document["additionalProperties"] is False
+    assert document["properties"].keys() == {
+        "id", "title", "created_at", "author", "and", "or", "not",
+    }  # fmt: skip
+    assert document["properties"]["not"] == {"$ref": "#/$defs/NoteFiltersWhere"}
+    dates = schema["$defs"]["NoteFiltersCreatedAt"]
+    assert dates["properties"].keys() == {"gte", "lt"} and dates["minProperties"] == 1
+    assert dates["properties"]["gte"] == {"title": "Gte", "type": "string", "format": "date-time"}
+    assert document["properties"]["author"] == {
+        "anyOf": [{"type": "string"}, {"$ref": "#/$defs/NoteFiltersAuthor"}]
     }
-    assert compiled(NoteFilters.model_validate(defaults | {"title": "a"})) == {"t": {"$eq": "a"}}
+    assert document["properties"]["created_at"] == {"$ref": "#/$defs/NoteFiltersCreatedAt"}
+    # Lo interno no aparece ni con el nombre de MongoDB.
+    assert "internal_tag" not in json.dumps(schema) and "author.n" not in json.dumps(schema)
 
 
 # --------------------------------------------------------------------------- declaration
 
 
-def declare(annotation: Any, value: Any, base: Any = Filters[Note], name: str = "p") -> None:
-    type("Bad", (base,), {"__annotations__": {name: annotation}, name: value})
+def declare(value: Any, base: Any = Filters[Note], name: str = "p") -> Any:
+    return type("Bad", (base,), {name: value})
 
 
 @pytest.mark.parametrize(
-    ("annotation", "value", "message"),
+    ("value", "message"),
     [
-        (int, lambda: filter_by(Note.title.eq), "type does not match"),
-        (str, lambda: filter_by(Note.title.in_), "needs a list"),
-        (list[int], lambda: filter_by(Note.title.in_), "type does not match"),
-        (str, lambda: filter_by(Item.code.eq), "does not belong"),
-        (str, lambda: filter_by(Note.internal_tag.eq), "internal"),
-        (str, lambda: filter_by(Note.author.at(Author.email).eq), "internal"),
-        (Author, lambda: filter_by(Note.author.eq), "embedded"),
-        (str, lambda: filter_by(Note.title.eq, max_values=3), "max_values"),
-        (str, lambda: filter_by(lambda v: Note.title.eq(v)), "takes a condition"),
-        (str, lambda: filter_by(Note.title.at), "takes a condition"),
-        (str, lambda: sort_by(Note.internal_tag.asc()), "internal"),
-        (str, lambda: sort_by(), "at least one"),
-        (int, lambda: sort_by(Note.title.asc()), "needs the type str"),
-        (str, lambda: sort_by(Note.title.asc(), Note.title.asc()), "repeated"),
-        (str, lambda: "a", "no effect"),
+        (lambda: filter_by(), "at least one"),
+        (lambda: filter_by(Item.code.eq), "does not belong"),
+        (lambda: filter_by(Note.internal_tag.eq), "internal"),
+        (lambda: filter_by(Note.author.at(Author.email).eq), "internal"),
+        (lambda: filter_by(Note.author.eq), "embedded"),
+        (lambda: filter_by(Note.title.eq, max_values=3), "max_values"),
+        (lambda: filter_by(Note.title.eq, Note.title.eq), "repeated"),
+        (lambda: filter_by(Note.title.eq, Note.body.ne), "same field"),
+        (lambda: filter_by(Note.title.eq, name="or"), "reserved"),
+        (lambda: filter_by(lambda v: Note.title.eq(v)), "takes conditions"),
+        (lambda: filter_by(Note.title.at), "takes conditions"),  # type: ignore[arg-type]
+        (lambda: sort_by(Note.title.asc()), "must be sort"),
     ],
 )
-def test_invalid_declarations(annotation: Any, value: Any, message: str) -> None:
+def test_invalid_filters(value: Any, message: str) -> None:
     with pytest.raises(InvalidFilterError, match=message):
-        declare(annotation, value())
+        declare(value())
 
 
-def test_invalid_paged_declarations() -> None:
+def test_invalid_orders_and_names() -> None:
+    title = Note.title
+    with pytest.raises(InvalidFilterError, match="internal"):
+        declare(sort_by(Note.internal_tag.asc()), name="sort")
+    with pytest.raises(InvalidFilterError, match="at least one"):
+        declare(sort_by(), name="sort")
+    with pytest.raises(InvalidFilterError, match="repeated"):
+        declare(sort_by(title.asc(), title.asc()), name="sort")
     with pytest.raises(InvalidFilterError, match="single scalar type"):
-        declare(str, sort_by(Note.tags.asc()), PagedFilters[Note])
-    with pytest.raises(InvalidFilterError, match="reserved"):
-        declare(str, filter_by(Note.title.eq), PagedFilters[Note], "page")
-    with pytest.raises(InvalidFilterError, match="only one"):
-        declare(str, sort_by(Note.title.asc()), NoteFilters)
+        declare(sort_by(Note.tags.asc()), PagedFilters[Note], "sort")
+    for name in ("copy", "page", "size", "where"):
+        with pytest.raises(InvalidFilterError, match="reserved"):
+            declare(filter_by(title.eq), PagedFilters[Note], name)
+    with pytest.raises(InvalidFilterError, match="needs a model"):
+        declare(filter_by(title.eq), Filters)
+    with pytest.raises(InvalidFilterError, match="no annotation"):
+        type("Bad", (Filters[Note],), {"__annotations__": {"p": str}, "p": filter_by(title.eq)})
 
 
 def test_inheritance_and_application_parameters() -> None:
     class Narrow(NoteFilters):
-        title: str = filter_by(Note.body.eq)
-        locale: Annotated[str, NotPersisted()] = "es"
+        title = filter_by(Note.body.eq)
+        locale: str = "es"
 
-    filters = Narrow(title="a" * 20, author="b", locale="en")
-    assert compiled(filters)["$and"] == [{"author.n": {"$eq": "b"}}, {"body": {"$eq": "a" * 20}}]
-    assert compiled(NoteFilters(title="a")) == {"t": {"$eq": "a"}}
+    filters = Narrow(where={"title": {"eq": "a"}, "author": {"eq": "b"}}, locale="en")
+    assert filters.locale == "en"
+    assert filters.apply(Note.find()).compile().filter == {
+        "$and": [{"body": {"$eq": "a"}}, {"author.n": {"$eq": "b"}}]
+    }
+    assert Narrow().sort == ["-created_at"]
+    assert where({"title": {"eq": "a"}}) == {"t": {"$eq": "a"}}
 
 
 # --------------------------------------------------------------------------- HTTP
@@ -232,50 +299,60 @@ def test_inheritance_and_application_parameters() -> None:
 app = FastAPI()
 
 
-@app.get("/notes", response_model=Page[NoteRow])
-async def notes(filters: Annotated[NoteFilters, Query()]) -> Page[NoteRow]:
+@app.api_route("/notes", methods=["QUERY"], response_model=Page[NoteRow])
+@app.post("/notes/search", response_model=Page[NoteRow])
+async def by_body(filters: NoteFilters) -> Page[NoteRow]:
     return await filters.page(Note.find().select(NoteRow))
 
 
-@app.get("/filter")
-async def only_filter(filters: Annotated[NoteFilters, Query()]) -> str:
-    return str(compiled(filters))
+@app.get("/notes", response_model=Page[NoteRow])
+async def by_url(filters: Annotated[NoteFilters, Query()]) -> Page[NoteRow]:
+    return await filters.page(Note.find().select(NoteRow))
 
 
-async def test_query_string_and_openapi() -> None:
+async def test_invalid_requests() -> None:
+    bad: list[Any] = [
+        {"where": {"internal_tag": {"eq": "a"}}},
+        {"where": {"created_at": {"gte": "2026-01-01"}}},
+        {"sort": ["body"]},
+        {"size": 51},
+    ]
     async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as http:
-        ok = await http.get("/filter?tag=a&tag=b&from=2026-01-01T00:00:00Z")
-        assert ok.status_code == 200
-        assert "{'t': {'$in': ['a', 'b']}}" in ok.json() and "'created_at': {'$gte'" in ok.json()
-        assert (await http.get("/filter")).json() == "{}"
-        for bad in ("until=2026-01-01", "title[$ne]=a", "sort=body", "internal_tag=a", "size=51"):
-            assert (await http.get(f"/filter?{bad}")).status_code == 422, bad
-
-        spec = (await http.get("/openapi.json")).json()
-        parameters = {p["name"]: p for p in spec["paths"]["/notes"]["get"]["parameters"]}
-        assert parameters.keys() == {
-            "size", "after", "id", "title", "from", "until", "author", "tag", "sort",
-        }  # fmt: skip
-        assert not any(p["required"] for p in parameters.values())
-        assert parameters["sort"]["schema"]["enum"] == ["-created_at", "title", "-title"]
-        assert parameters["size"]["schema"]["maximum"] == 50
-        assert parameters["title"]["schema"]["maxLength"] == 10
-        assert parameters["from"]["schema"]["format"] == "date-time"
-        assert "default" not in parameters["title"]["schema"]
+        for document in bad:
+            assert (await http.request("QUERY", "/notes", json=document)).status_code == 422
+            params = {k: json.dumps(v) if k == "where" else v for k, v in document.items()}
+            assert (await http.get("/notes", params=params)).status_code == 422
+        for text in ("{", "a", "[]", '{"title": {"eq": NaN}}'):
+            assert (await http.get("/notes", params={"where": text})).status_code == 422, text
 
 
-async def test_pages_against_mongodb(db: OdeemContext) -> None:
+async def test_the_same_document_by_query_post_and_get(db: OdeemContext) -> None:
     async with db:
         for title in ("a", "b", "c", "d"):
             await Note.insert(NoteCreate(title=title, body=""))
             await asyncio.sleep(0.002)
         async with AsyncClient(transport=ASGITransport(app), base_url="http://test") as http:
-            url = "/notes?tag=a&tag=b&tag=d&sort=-title"
-            first = (await http.get(url)).json()
+
+            async def search(document: dict[str, Any]) -> Any:
+                query = await http.request("QUERY", "/notes", json=document)
+                post = await http.post("/notes/search", json=document)
+                params = {k: json.dumps(v) if k == "where" else v for k, v in document.items()}
+                get = await http.get("/notes", params=params)
+                assert query.status_code == 200, query.text
+                assert query.json() == post.json() == get.json()
+                return query.json()
+
+            document: dict[str, Any] = {
+                "where": {"or": [{"title": {"in": ["a", "b"]}}, {"title": {"eq": "d"}}]},
+                "sort": ["-title"],
+            }
+            first = await search(document)
             assert [n["title"] for n in first["items"]] == ["d", "b"]
             assert first["items"][0].keys() == {"title", "created_at"}
-            second = (await http.get(f"{url}&after={first['next']}")).json()
+            second = await search(document | {"after": first["next"]})
             assert [n["title"] for n in second["items"]] == ["a"] and second["next"] is None
             since = first["items"][0]["created_at"]
-            recent = (await http.get(f"/notes?from={since}")).json()
+            recent = await search({"where": {"created_at": {"gte": since}}})
             assert [n["title"] for n in recent["items"]] == ["d"]
+            others = await search({"where": {"not": {"title": {"in": ["a", "b"]}}}})
+            assert [n["title"] for n in others["items"]] == ["d", "c"]

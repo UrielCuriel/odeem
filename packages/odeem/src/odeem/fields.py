@@ -62,7 +62,7 @@ class UniqueIndex(Marker):
 
 @dataclass(frozen=True, slots=True)
 class NotPersisted(Marker):
-    """Contract or filter field that the source model does not have."""
+    """Contract field that does not exist in the source model."""
 
 
 class _ObjectIdSchema:

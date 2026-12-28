@@ -18,8 +18,8 @@ class Item(Model, collection="items"):
 
 
 class ItemFilters(PagedFilters[Item]):
-    count: int = filter_by(Item.count.gte)
-    sort: str = sort_by(Item.count.desc())
+    count = filter_by(Item.count.gte)
+    sort = sort_by(Item.count.desc())
 
 
 info = metadata("odeem-filters")
@@ -28,11 +28,11 @@ assert info["License-Expression"] == "Apache-2.0" and info["License-File"] == "L
 assert "site-packages" in str(files("odeem_filters")), "se importó el código fuente"
 assert files("odeem_filters").joinpath("py.typed").is_file()
 
-command = ItemFilters.model_validate({"count": "5"}).apply(Item.find()).compile()
+command = ItemFilters.model_validate({"where": {"count": {"gte": 5}}}).apply(Item.find()).compile()
 assert (command.filter, command.sort) == ({"count": {"$gte": 5}}, (("count", -1),))
 try:
-    ItemFilters.model_validate({"id": "a"})
+    ItemFilters.model_validate({"where": {"id": {"eq": "a"}}})
 except ValidationError:
     print("ok", info["Version"])
 else:
-    raise AssertionError("se aceptó un parámetro sin declarar")
+    raise AssertionError("se aceptó un campo sin declarar")
