@@ -251,7 +251,9 @@ def update_changelog(text: str, version: str, date: str, notes: str) -> str:
 def section(text: str, version: str) -> str:
     """Return the changelog section of `version`, without its heading."""
     match = re.search(
-        rf"^## {re.escape(version)} — \d{{4}}-\d\d-\d\d\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
+        rf"^## {re.escape(version)} — \d{{4}}-\d\d-\d\d\n(.*?)(?=^## |\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
     )
     if not match:
         raise ReleaseError(f"The changelog has no section for {version}.")
