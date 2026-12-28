@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -11,6 +11,7 @@ members = [
     "odeem",
     "odeem-adapters",
     "odeem-filters",
+    "odeem-migrations",
     "odeem-workspace",
 ]
 
@@ -395,6 +396,21 @@ requires-dist = [
     { name = "annotated-types", specifier = ">=0.7.0" },
     { name = "odeem", editable = "packages/odeem" },
     { name = "pydantic", specifier = ">=2.12.5,<3" },
+    { name = "pymongo", specifier = ">=4.15.2,<5" },
+]
+
+[[package]]
+name = "odeem-migrations"
+version = "0.1.0a1"
+source = { editable = "packages/odeem-migrations" }
+dependencies = [
+    { name = "odeem" },
+    { name = "pymongo" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "odeem", editable = "packages/odeem" },
     { name = "pymongo", specifier = ">=4.15.2,<5" },
 ]
 
