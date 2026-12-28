@@ -52,6 +52,7 @@ class Scope:
         self._idle = asyncio.Event()
         self._idle.set()
         self._closers: set[Callable[[], Awaitable[None]]] = set()
+        self._undo: list[Callable[[], None]] = []
 
     def check(self) -> None:
         if not self.active:
@@ -79,6 +80,15 @@ class Scope:
     def on_close(self, closer: Callable[[], Awaitable[None]]) -> Callable[[], None]:
         self._closers.add(closer)
         return lambda: self._closers.discard(closer)
+
+    def on_abort(self, undo: Callable[[], None]) -> None:
+        """Register in-memory state to restore if the transaction does not commit."""
+        if self.session is not None:
+            self._undo.append(undo)
+
+    def rollback(self) -> None:
+        while self._undo:
+            self._undo.pop()()
 
     async def close(self, *, drain: bool) -> None:
         """Refuse new operations, close cursors and wait for the running ones."""
@@ -235,11 +245,13 @@ class transaction:  # noqa: N801 - used as `async with transaction():`
         scope = self._scope
         assert scope is not None and scope.session is not None
         session = scope.session
+        committed = False
         try:
             await _exit(scope, kind is None)
             if kind is None:
                 try:
                     await session.commit_transaction()
+                    committed = True
                 except PyMongoError as failure:
                     if failure.has_error_label("UnknownTransactionCommitResult"):
                         raise UnknownCommitResultError(
@@ -247,6 +259,8 @@ class transaction:  # noqa: N801 - used as `async with transaction():`
                         ) from failure
                     raise
         finally:
+            if not committed:
+                scope.rollback()
             try:
                 # Aborts the transaction if it is still open.
                 await session.end_session()

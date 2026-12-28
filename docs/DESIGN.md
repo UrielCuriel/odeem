@@ -502,6 +502,8 @@ class Membership(Model):
     role: Attr[str]
 ```
 
+Implementado en P4: [ADR-0011](adr/0011-referencias-explicitas.md), propuesto.
+
 `Ref[T]` almacena exclusivamente el identificador compatible del modelo referenciado (p. ej., ObjectId o string); no un DBRef por defecto. La carga es explícita, por consulta agrupada con `$in` o mediante `$lookup` compatible con la topología y el contexto. Las referencias no se transforman en objetos de un tipo diferente según opciones de consulta. Una vista expandida declara un contrato de resultado distinto.
 
 No se ofrecen claves foráneas ni cascadas automáticas. Una herramienta de diagnóstico podrá detectar referencias huérfanas; no garantiza ausencia de carreras. El tipado de identificadores por entidad será evaluado en P0 con un posible `Id[T]`; la primera versión puede utilizar un tipo de identidad ligero y validación de contexto si el enfoque avanzado no es fiable.
@@ -532,6 +534,8 @@ El comportamiento por defecto, si se ofrece `save()`, DEBE enviar únicamente ca
 Una creación debe usar inserción explícita con un contrato apto o entidad completa (sección 6.3); una instancia sin fotografía válida no se guarda mediante diff silencioso. El reemplazo completo exige `replace()` o una operación equivalente. El alcance inicial puede liberar primero actualizaciones explícitas, dejando el seguimiento profundo de instancias para un hito posterior.
 
 Cambios disjuntos a escala de ruta BSON no se pisan si el operador no reemplaza su ancestro. Para la escritura sobre la misma ruta, Odeem no promete detección por defecto: una revisión optimista configurable compara la revisión esperada y la incrementa atómicamente. Un fallo por versión devuelve un conflicto explícito; no reintentar automáticamente transformaciones de negocio. Revisión y updates por filtro siguen un contrato coherente.
+
+Implementado en P3: [ADR-0010](adr/0010-guardado-por-instancia-y-revision.md).
 
 ### 10.3 Valores administrados y eventos
 
@@ -565,11 +569,13 @@ El modo crudo no estará accesible directamente desde filtros HTTP ni aceptará 
 
 Cada índice tiene nombre, claves ordenadas y opciones relevantes (unique, partialFilterExpression, sparse, TTL, collation, etc. según soporte). Detectar identidades y conflictos tanto por nombre como por claves/opciones; no eliminar declaraciones distintas por compartir claves. MongoDB puede limitar combinaciones; el inspector las reporta en lugar de inventar compatibilidad.
 
+Implementado en P4: [ADR-0006](adr/0006-indices-declarados-e-inspeccion.md), propuesto. La API es `Note.inspect_indexes()`.
+
 El inspector produce un plan de sólo lectura: ausentes, equivalentes, diferentes, adicionales, conflictos y opciones no comparables. Distinguir índices gestionados de índices externos. No crear, ocultar o eliminar índices automáticamente al importar, activar un contexto o ejecutar la primera consulta. Inspección real y eventual aplicación requieren un ámbito activo.
 
 ```python
 async with db:
-    plan = await Note.indexes.inspect()
+    plan = await Note.inspect_indexes()
     # Primera versión: sólo inspección; un aplicador posterior será explícito.
 ```
 
@@ -699,7 +705,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 
 ### Semántica pendiente antes de estabilizar APIs
 
-- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico; no permitir que replace borre campos no conocidos silenciosamente. Aplazar replace si falta una política segura.
+- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico. `save()` y `replace()` rechazan borrar campos no conocidos ([ADR-0010](adr/0010-guardado-por-instancia-y-revision.md)).
 - Codec: Decimal128, UUID y representación, datetimes naive frente a UTC, precisión y tipos desconocidos.
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.

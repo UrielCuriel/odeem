@@ -11,8 +11,10 @@ from odeem import (
     Generated,
     Id,
     Model,
+    Ref,
     default,
     default_factory,
+    load_refs,
     omitted,
 )
 from odeem.query import Find
@@ -46,6 +48,12 @@ class NotePatch(Contract[Note]):
 
 class OtherCreate(Contract[Other]):
     title: str
+
+
+class Link(Model):
+    id: Attr[str]
+    note: Attr[Ref[Note]]
+    maybe: Attr[Ref[Note] | None] = default(None)
 
 
 def instance(note: Note) -> None:
@@ -97,3 +105,22 @@ async def results() -> None:
     assert_type(Note.find().select(NoteCreate), Find[Note, NoteCreate])  # ok: S07 proyección
     assert_type(await Note.insert(NoteCreate(title="x")), Note)  # ok: C03 creación
     await Note.insert(OtherCreate(title="x"))  # error: C03 creación
+
+
+async def instance_writes(note: Note) -> None:
+    assert_type(await note.save(), bool)  # ok: P3 guardar
+    await note.save(note)  # error: P3 guardar
+    await Note.save()  # error: P3 guardar
+
+
+async def references(link: Link, note: Note, other: Other) -> None:
+    assert_type(link.note, Ref[Note])  # ok: P4 referencias
+    link.note = Ref.to(note)  # ok: P4 referencias
+    Link.note.eq(Ref(Note, note.id))  # ok: P4 referencias
+    Link.note.eq(Ref(Other, "a"))  # error: P4 referencias
+    Link.note.eq(note)  # error: P4 referencias
+    link.note.title  # error: P4 referencias
+    assert_type(
+        await load_refs([link.note, link.maybe]), dict[Ref[Note], Note]
+    )  # ok: P4 referencias
+    link.note = Ref.to(other)  # error: P4 referencias

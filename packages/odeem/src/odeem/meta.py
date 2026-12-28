@@ -32,21 +32,24 @@ from .fields import (
     Generated,
     Internal,
     Marker,
+    Revision,
     UniqueIndex,
     UpdatedAt,
 )
+from .refs import Ref
 
 if TYPE_CHECKING:
-    from .model import Embedded
+    from .model import Embedded, Model
 
 DESCRIPTION_FORMAT = 1
 """Version of the `describe()` format."""
 
-type Managed = Literal["generated", "created_at", "updated_at"]
+type Managed = Literal["generated", "created_at", "updated_at", "revision"]
 _MANAGED: dict[type[Marker], Managed] = {
     Generated: "generated",
     CreatedAt: "created_at",
     UpdatedAt: "updated_at",
+    Revision: "revision",
 }
 
 
@@ -85,9 +88,23 @@ def embedded_in(tp: Any) -> type[Embedded] | None:
     base, _ = unwrap(tp)
     if isinstance(base, type) and issubclass(base, Embedded):
         return base
+    if get_origin(base) is Ref:
+        return None  # Only the identity is stored, not the model.
     found = {m for arg in get_args(base) if arg is not type(None) if (m := embedded_in(arg))}
     if len(found) > 1:
         raise InvalidModelError("Unions of several embedded models are not supported yet")
+    return found.pop() if found else None
+
+
+def referenced_in(tp: Any) -> type[Model] | None:
+    """Model that `Ref[X]`, `Ref[X] | None`, `list[Ref[X]]`, etc. points to."""
+    base, _ = unwrap(tp)
+    if get_origin(base) is Ref:
+        target: type[Model] = get_args(base)[0]
+        return target
+    found = {m for arg in get_args(base) if (m := referenced_in(arg))}
+    if len(found) > 1:
+        raise InvalidModelError("References to several models in a field are not supported")
     return found.pop() if found else None
 
 
@@ -106,6 +123,7 @@ class FieldMeta:
     unique: bool
     has_default: bool
     embedded: type[Embedded] | None
+    references: type[Model] | None
     method_validators: tuple[str, ...]
     """The model's `@field_validator`s that apply to the field."""
 
@@ -156,6 +174,7 @@ class ModelMeta:
                     "required": f.required,
                     "has_default": f.has_default,
                     "embedded": f.embedded.__name__ if f.embedded else None,
+                    "references": f.references.__name__ if f.references else None,
                     "nullable": f.nullable,
                     "internal": f.internal,
                     "managed": f.managed,
@@ -185,6 +204,8 @@ def metadata(model: type[Embedded]) -> ModelMeta:
                 f"use the BSON name {meta.bson_name!r}"
             )
         fields[name] = by_bson[meta.bson_name] = meta
+    if sum(f.managed == "revision" for f in fields.values()) > 1:
+        raise InvalidModelError(f"{model.__name__}: only one field can be the revision")
     return ModelMeta(
         model=model,
         collection=getattr(model, "__odeem_collection__", None),
@@ -211,7 +232,9 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     managed: list[Managed] = [_MANAGED[type(m)] for m in markers if type(m) in _MANAGED]
     if len(managed) > 1:
         raise InvalidModelError(f"{where}: more than one managed rule")
-    if managed and managed[0] != "generated" and base is not datetime:
+    if managed == ["revision"] and base is not int:
+        raise InvalidModelError(f"{where}: a revision must be an int")
+    if managed and managed[0] in ("created_at", "updated_at") and base is not datetime:
         raise InvalidModelError(f"{where}: a managed date must be a datetime")
     if managed and not issubclass(model, Model):
         raise InvalidModelError(f"{where}: managed values are only supported on a Model")
@@ -233,6 +256,7 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
         unique=any(isinstance(m, UniqueIndex) for m in markers),
         has_default=not info.is_required(),
         embedded=embedded_in(base),
+        references=referenced_in(base),
         method_validators=tuple(
             key for key, d in validators.items() if name in d.info.fields or "*" in d.info.fields
         ),
