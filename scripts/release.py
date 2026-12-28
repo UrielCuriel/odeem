@@ -334,7 +334,7 @@ def verify() -> None:
         raise ReleaseError(f"{name} does not match the version of {package}, {declared}.")
     section((PACKAGES / package / "CHANGELOG.md").read_text(), version)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
-        output.write(f"package={package}\nversion={version}\n")
+        output.write(f"package={package}\n")
 
 
 def prepare() -> None:

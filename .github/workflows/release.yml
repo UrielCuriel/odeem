@@ -20,7 +20,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       package: ${{ steps.tag.outputs.package }}
-      version: ${{ steps.tag.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,7 +45,6 @@ jobs:
     timeout-minutes: 5
     env:
       PACKAGE: ${{ needs.verify.outputs.package }}
-      VERSION: ${{ needs.verify.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,9 +57,7 @@ jobs:
           name: dist
           path: dist
       - name: Instalar el wheel con las dependencias de PyPI
-        run: |
-          uv run --isolated --no-project --python 3.14 --with "$(echo "dist/$PACKAGE"/*.whl)" \
-            "packages/$PACKAGE/tests/smoke.py" "$VERSION"
+        run: scripts/smoke.sh "$PACKAGE" "dist/$PACKAGE"/*.whl
 
   testpypi:
     needs: [verify, isolated]

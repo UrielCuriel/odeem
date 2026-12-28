@@ -250,7 +250,7 @@ def test_release_cycle(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_REF_TYPE", "tag")
     monkeypatch.setenv("GITHUB_REF_NAME", "odeem-filters-v0.1.0a1")
     release.verify()
-    assert output.read_text() == "package=odeem-filters\nversion=0.1.0a1\n"
+    assert output.read_text() == "package=odeem-filters\n"
     monkeypatch.setenv("GITHUB_REF_NAME", "odeem-filters-v0.1.0a2")
     with pytest.raises(ReleaseError):
         release.verify()

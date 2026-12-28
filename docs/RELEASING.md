@@ -53,7 +53,7 @@ para retocar un texto del changelog. Un commit subido a `main` sin pull request 
    núcleo y subir su versión mínima. GitHub no inicia solo su CI porque lo abre un workflow: hay que pulsar
    *Approve workflows to run*.
 2. Fusionarlo. Eso crea la etiqueta `paquete-vX` en ese commit e inicia `release.yml`, que repite la CI, construye
-   una sola vez, prueba el wheel con las dependencias que hay en PyPI y publica en TestPyPI.
+   una sola vez, prueba el wheel, también con cada extra, con las dependencias que hay en PyPI y publica en TestPyPI.
    Si la etiqueta se creó pero `release.yml` no arrancó, se inicia a mano eligiendo esa etiqueta.
 3. Probarlo allí, con el nombre y la versión del paquete:
 
