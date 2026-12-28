@@ -21,6 +21,14 @@ from .model import Embedded, Model
 
 
 class _Omitted:
+    """Compared by identity, so copying it returns the same object."""
+
+    def __copy__(self) -> _Omitted:
+        return self
+
+    def __deepcopy__(self, memo: object) -> _Omitted:
+        return self
+
     def __repr__(self) -> str:
         return "<omitido>"
 

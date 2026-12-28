@@ -2,7 +2,7 @@
 
 - Estado: propuesto, pendiente de Uriel
 - Fecha: 2026-12-28
-- Evidencia: `packages/odeem/tests/test_filters.py`, contra MongoDB 8 (A16 y A17)
+- Evidencia: `packages/odeem/tests/test_filters.py`, contra MongoDB 8 y FastAPI 0.115 a 0.168 (A16 y A17)
 
 ## Decisión
 
@@ -50,5 +50,5 @@ escritos a mano, en microsegundos (mínimo de 7 series de 5000):
 
 | Petición | A mano | `PagedFilters` |
 | --- | --- | --- |
-| Cuatro filtros y orden | 22,5 | 20,2 |
-| Sin parámetros | 6,1 | 8,9 |
+| Cuatro filtros y orden | 22,5 | 20,4 |
+| Sin parámetros | 5,9 | 8,8 |

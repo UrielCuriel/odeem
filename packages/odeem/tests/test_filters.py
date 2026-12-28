@@ -1,6 +1,7 @@
 """P5: filtros externos declarados (A16 y A17)."""
 
 import asyncio
+from copy import deepcopy
 from datetime import UTC, datetime
 from enum import Enum
 from typing import Annotated, Any
@@ -167,6 +168,15 @@ def test_omitted_parameters() -> None:
     with pytest.raises(AttributeError):
         _ = NoteFilters().title
     assert "title" not in NoteFilters().model_dump()
+
+
+def test_defaults_sent_as_input() -> None:
+    """Versiones de FastAPI como la 0.140 pasan una copia del valor de lo que falta."""
+    defaults = {
+        n: deepcopy(f.get_default(call_default_factory=True))
+        for n, f in NoteFilters.model_fields.items()
+    }
+    assert compiled(NoteFilters.model_validate(defaults | {"title": "a"})) == {"t": {"$eq": "a"}}
 
 
 # --------------------------------------------------------------------------- declaration

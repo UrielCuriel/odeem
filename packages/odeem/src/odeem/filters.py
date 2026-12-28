@@ -9,10 +9,10 @@ from types import GenericAlias, MethodType
 from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Union, cast, get_args
 
 from annotated_types import MaxLen
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from .codec import storable
-from .contracts import compatible, drop_omitted, omitted
+from .contracts import OMITTED, compatible, drop_omitted, omitted
 from .errors import InvalidFilterError, InvalidQueryError, InvalidValueError
 from .fields import Expr, FieldRef, Marker, NotPersisted, Order
 from .meta import annotate, embedded_in, is_nullable, metadata, operand_type, owner_of, unwrap
@@ -81,6 +81,14 @@ class Filters[M: Model](BaseModel):
         super().__pydantic_init_subclass__(**kwargs)
         if cls.model_config.get("extra") != "forbid":
             raise InvalidFilterError(f"{cls.__name__}: filters always forbid unknown parameters")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_omitted(cls, data: Any) -> Any:
+        # Older versions of FastAPI, such as 0.140, send the default of what is missing.
+        if isinstance(data, dict) and OMITTED in data.values():
+            return {k: v for k, v in data.items() if v is not OMITTED}
+        return data
 
     def model_post_init(self, context: Any, /) -> None:
         drop_omitted(self)
