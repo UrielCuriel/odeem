@@ -107,6 +107,8 @@ if __name__ == "__main__":
 ```
 
 Contracts are Pydantic models, so FastAPI accepts them as request bodies and as `response_model`.
+[odeem-adapters](https://github.com/UrielCuriel/odeem/tree/main/packages/odeem-adapters), a separate package, activates
+the context of each request.
 
 ## Saving an instance
 

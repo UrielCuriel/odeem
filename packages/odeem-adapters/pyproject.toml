@@ -1,0 +1,36 @@
+[project]
+name = "odeem-adapters"
+version = "0.1.0a1"
+description = "Adapters of Odeem for web frameworks, such as FastAPI"
+readme = "README.md"
+requires-python = ">=3.14"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Uriel Curiel" }]
+keywords = ["mongodb", "odm", "fastapi"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Database",
+    "Typing :: Typed",
+]
+dependencies = ["odeem>=0.1.0a1,<0.2"]
+
+[project.optional-dependencies]
+# Before 0.118, FastAPI closed the context before a streaming response was sent.
+fastapi = ["fastapi>=0.118"]
+
+[project.urls]
+Repository = "https://github.com/UrielCuriel/odeem"
+Issues = "https://github.com/UrielCuriel/odeem/issues"
+
+[tool.uv.sources]
+odeem = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
