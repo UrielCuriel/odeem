@@ -6,6 +6,7 @@ from collections.abc import AsyncGenerator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ValidationError
@@ -25,7 +26,16 @@ from .errors import (
     NotFoundError,
 )
 from .fields import Compare, Expr, FieldRef, Logical, Order
-from .meta import embedded_in, metadata, owner_of, query_adapter, resolve, unwrap, write_adapter
+from .meta import (
+    embedded_in,
+    is_nullable,
+    metadata,
+    owner_of,
+    query_adapter,
+    resolve,
+    unwrap,
+    write_adapter,
+)
 from .model import Embedded, Model
 from .pages import (
     Page,
@@ -368,10 +378,44 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
 
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
     missing: list[str] = []
-    loaded = result.model_validate(decode(model, document, missing))
+    data = decode(model, document, missing)
+    if issubclass(result, Contract) and (nulls := _nulls(result)):
+        _restore_nulls(data, nulls)
+    loaded = result.model_validate(data)
     if isinstance(loaded, Model):
         remember(loaded, document, filled=bool(missing))
     return loaded
+
+
+type _Nulls = tuple[tuple[str, bool, _Nulls], ...]
+"""Field, whether a missing value is null, and the same for the contract inside it."""
+
+
+@cache
+def _nulls(contract: type[Contract[Any]]) -> _Nulls:
+    """Fields that MongoDB leaves out when they are null, because a path inside is projected."""
+    found: list[tuple[str, bool, _Nulls]] = []
+    for name, info in contract.model_fields.items():
+        nested = _nested_contract(info.annotation)
+        if nested is None:
+            continue
+        nullable = info.is_required() and is_nullable(unwrap(info.annotation)[0])
+        inner = _nulls(nested)
+        if nullable or inner:
+            found.append((name, nullable, inner))
+    return tuple(found)
+
+
+def _restore_nulls(data: Document, nulls: _Nulls) -> None:
+    for name, nullable, inner in nulls:
+        value = data.get(name)
+        if value is None:
+            if nullable:
+                data[name] = None
+        elif inner:
+            for item in value if isinstance(value, list) else (value,):
+                if isinstance(item, dict):
+                    _restore_nulls(item, inner)
 
 
 # --------------------------------------------------------------------------- writes
