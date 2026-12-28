@@ -1,6 +1,6 @@
 [project]
 name = "odeem"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "The metadata-first MongoDB ODM for modern Python"
 readme = "README.md"
 requires-python = ">=3.14"
