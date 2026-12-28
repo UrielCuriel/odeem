@@ -9,6 +9,8 @@ from datetime import UTC, datetime
 from functools import cache
 from typing import Any, Literal, cast, get_args
 
+import bson
+from bson.raw_bson import RawBSONDocument
 from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteError
@@ -239,7 +241,13 @@ class Find[M: Model, R: BaseModel]:
 
     async def to_list(self, *, using: OdeemContext | None = None) -> list[R]:
         """Run the query and load every result."""
-        return await self._fetch(self.limited, using)
+        if not issubclass(self.result, Model):
+            return await self._fetch(self.limited, using)
+        command = self.compile()
+        async with operation(using) as scope:
+            # Many entities may be alive at once: each keeps its BSON, not the decoded document.
+            documents = await _cursor(scope, command, raw=True).to_list()
+        return cast("list[R]", _load_many(self.result, documents))
 
     async def one_or_none(self, *, using: OdeemContext | None = None) -> R | None:
         """The only result, or `None`. Fails if there is more than one."""
@@ -388,8 +396,9 @@ class Rows[R: BaseModel]:
         return _load(self._model, self._result, document)
 
 
-def _cursor(scope: Scope, command: FindCommand) -> Any:
-    return scope.collection(command.collection).find(
+def _cursor(scope: Scope, command: FindCommand, *, raw: bool = False) -> Any:
+    collection: Any = (scope.raw_collection if raw else scope.collection)(command.collection)
+    return collection.find(
         command.filter,
         command.projection,
         sort=list(command.sort) or None,
@@ -397,6 +406,28 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
         limit=command.limit,
         session=scope.session,
     )
+
+
+_BLOCK = 20
+"""Documents decoded at once: enough to make the call cheap, without decoding a whole list."""
+
+
+def _load_many[M: Model](model: type[M], documents: list[RawBSONDocument]) -> list[M]:
+    """Like `_load()` for entities, from the BSON that each one keeps."""
+    loaded: list[M] = []
+    for start in range(0, len(documents), _BLOCK):
+        # The driver may give views of a whole batch, which would keep it in memory.
+        block = [bytes(d.raw) for d in documents[start : start + _BLOCK]]
+        decoded: list[Document] = bson.decode_all(b"".join(block), CODEC)
+        for document, kept in zip(decoded, block, strict=True):
+            missing: list[str] = []
+            entity = model.model_validate(decode(model, document, missing))
+            if missing:
+                remember(entity, document, filled=True)
+            else:
+                restore(entity, kept)
+            loaded.append(entity)
+    return loaded
 
 
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:

@@ -281,17 +281,17 @@ class Model(Embedded):
         await replace(self, drop_unknown, using)
 
     def __copy__(self) -> Self:
-        from .state import restore, snapshot_of
+        from .state import kept_by, restore
 
         copied = super().__copy__()
-        restore(copied, snapshot_of(self))
+        restore(copied, kept_by(self))
         return copied
 
     def __deepcopy__(self, memo: dict[int, Any] | None = None) -> Self:
-        from .state import restore, snapshot_of
+        from .state import kept_by, restore
 
         copied = super().__deepcopy__(memo)
-        restore(copied, snapshot_of(self))
+        restore(copied, kept_by(self))
         return copied
 
     @classmethod
