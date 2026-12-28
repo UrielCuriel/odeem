@@ -1,6 +1,6 @@
 # ADR-0013 — Filtros externos
 
-- Estado: propuesto. Uriel decidió el paquete separado y que el formato sirva fuera de Python (2026-12-28)
+- Estado: aceptado por Uriel (2026-12-28)
 - Fecha: 2026-12-28
 - Evidencia: `packages/odeem-filters/tests/test_filters.py`, contra MongoDB 8 (A16 y A17)
 
@@ -9,7 +9,7 @@
 La primera propuesta convertía cada condición en un parámetro de la URL (`?since=…`). Cada API inventaba sus nombres, y
 no había `or`. Uriel la rechazó: un filtro externo es para clientes de fuera de Python y debe aprovechar el método
 HTTP `QUERY` ([RFC 10008](https://datatracker.ietf.org/doc/rfc10008/)), que es seguro e idempotente como `GET` y lleva
-cuerpo como `POST`. Como referencia señaló el [`where` de LoopBack](https://loopback.io/doc/en/lb2/Where-filter).
+cuerpo como `POST`.
 
 ## Decisión
 
@@ -62,21 +62,17 @@ class NoteFilters(PagedFilters[Note]):
 
 **Es un paquete aparte, `odeem-filters`**, porque no todo el mundo va a usarlo. No depende de ningún framework.
 
-## Qué se toma de LoopBack
+## Qué queda fuera
 
-| LoopBack | Odeem | Motivo |
-| --- | --- | --- |
-| `where`, campo y operador | Igual | Es el modelo que se busca |
-| `{"open": true}` para la igualdad | Igual | Es el caso más común |
-| `and`, `or` | Igual, más `not` | Sin `not` haría falta un operador negado por cada uno |
-| `where` como texto JSON en la URL | Igual | Su otra sintaxis, `filter[where][a][gt]=1`, pierde los tipos y limita las listas a 20 |
-| `inq`, `neq` | `in`, `ne` | Los mismos nombres que en Python y en MongoDB |
-| `between` | `gte` y `lte` | Es redundante |
-| `like`, `ilike`, `regexp` | No | Un patrón del cliente puede recorrer toda la colección |
-| `near` | No | El núcleo no tiene consultas geográficas |
-| Cualquier campo del modelo | Sólo lo declarado | A17 y campos internos |
+| Operador | Motivo |
+| --- | --- |
+| Texto parcial y expresiones regulares | Un patrón del cliente puede recorrer toda la colección |
+| `between` | Es lo mismo que `gte` y `lte` |
+| `nin` | Es lo mismo que `not` con `in` |
+| Consultas geográficas | El núcleo no las tiene |
+| `where[campo][gt]=1` en la URL | Pierde los tipos de los valores, y sería una segunda sintaxis |
 
-No es compatible con un cliente de LoopBack: sólo comparte la forma.
+La aplicación puede añadir cualquiera de ellos a su propia consulta.
 
 ## Consecuencias
 

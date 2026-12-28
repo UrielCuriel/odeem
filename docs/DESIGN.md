@@ -331,7 +331,7 @@ async def get_note(note_id: str):
 
 Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
 
-Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), propuesto.
+Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), aceptado.
 
 ### 6.3 Ciclo de vida de una entidad
 
@@ -725,7 +725,7 @@ ADRs prioritarios:
 - ADR-0005 — Aislamiento con ContextVar, ciclo de vida de ámbitos, sesiones y semántica de concurrencia.
 - ADR-0006 — Índices y política de cambios destructivos.
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
-- ADR-0013 — Filtros externos (propuesto).
+- ADR-0013 — Filtros externos (aceptado).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas
