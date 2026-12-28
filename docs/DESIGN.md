@@ -567,11 +567,13 @@ El modo crudo no estará accesible directamente desde filtros HTTP ni aceptará 
 
 Cada índice tiene nombre, claves ordenadas y opciones relevantes (unique, partialFilterExpression, sparse, TTL, collation, etc. según soporte). Detectar identidades y conflictos tanto por nombre como por claves/opciones; no eliminar declaraciones distintas por compartir claves. MongoDB puede limitar combinaciones; el inspector las reporta en lugar de inventar compatibilidad.
 
+Implementado en P4: [ADR-0006](adr/0006-indices-declarados-e-inspeccion.md), propuesto. La API es `Note.inspect_indexes()`.
+
 El inspector produce un plan de sólo lectura: ausentes, equivalentes, diferentes, adicionales, conflictos y opciones no comparables. Distinguir índices gestionados de índices externos. No crear, ocultar o eliminar índices automáticamente al importar, activar un contexto o ejecutar la primera consulta. Inspección real y eventual aplicación requieren un ámbito activo.
 
 ```python
 async with db:
-    plan = await Note.indexes.inspect()
+    plan = await Note.inspect_indexes()
     # Primera versión: sólo inspección; un aplicador posterior será explícito.
 ```
 
