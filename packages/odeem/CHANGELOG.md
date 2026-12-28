@@ -3,6 +3,12 @@
 Versions follow [PEP 440](https://peps.python.org/pep-0440/). During 0.x any release can break the API; breaking
 changes are listed here with how to migrate.
 
+## 0.1.0a2 — 2026-12-28
+
+### Fixed
+
+- `select()` no longer fails when a field read through a nested contract is null. ([#15](https://github.com/UrielCuriel/odeem/pull/15))
+
 ## 0.1.0a1 — 2026-12-28
 
 First experimental release.
