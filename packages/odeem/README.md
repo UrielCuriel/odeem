@@ -132,6 +132,8 @@ since you read it, declare `revision: Attr[Annotated[int, Revision()]] = default
   `await load_refs(m.user for m in members)`. There are no foreign keys or cascades.
 - `page = await query.page(20, after)` returns `page.items` and `page.next`, the cursor for the following page. Ties
   are broken by identity, so nothing is repeated or skipped. The cursor contains the values of the sort fields.
+- What an external client may filter and sort by is declared with a separate package,
+  [odeem-filters](https://github.com/UrielCuriel/odeem/tree/main/packages/odeem-filters).
 - Creating indexes and migrations are not implemented.
 
 ## Links

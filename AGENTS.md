@@ -18,6 +18,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem/src/odeem/pages.py` | Total order and cursors for `page()` |
 | `packages/odeem/src/odeem/codec.py` | BSON encoding |
 | `packages/odeem/tests/` | Tests; `smoke.py` checks an installed package |
+| `packages/odeem-filters/` | Separate package: the JSON document a client may filter and sort with |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |
 | `scripts/release.py` | Version and changelog, derived from pull request labels |
 | `docs/` | Design, decisions and research, in Spanish |
@@ -35,7 +36,8 @@ instead of working around it.
 - Error messages name the model and path, never the value.
 - No type checker plugin, code generation or private Pydantic API. The one exception is `__pydantic_decorators__`,
   in `meta.py`.
-- The core does not import FastAPI or any other framework.
+- The core does not import FastAPI or any other framework, nor the other packages. What only some users need goes in
+  a package of its own.
 - Performance is part of every feature. Measure what a change adds to reads and writes, and show it before and after
   in the pull request. Code that runs per document or per value never inspects types: resolve them once per model.
   A cost that cannot be avoided needs a reason; if the feature is optional, only those who use it pay.

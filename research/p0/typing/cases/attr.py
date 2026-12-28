@@ -19,6 +19,7 @@ from odeem import (
     omitted,
 )
 from odeem.query import Find
+from odeem_filters import Filters, PagedFilters, filter_by, sort_by
 
 
 class Author(Embedded):
@@ -55,6 +56,20 @@ class Link(Model):
     id: Attr[str]
     note: Attr[Ref[Note]]
     maybe: Attr[Ref[Note] | None] = default(None)
+
+
+class NoteFilters(PagedFilters[Note]):
+    title = filter_by(Note.title.eq, Note.title.in_)  # ok: P5 filtros
+    subtitle = filter_by(Note.subtitle.eq)  # ok: P5 filtros
+    tags = filter_by(Note.tags.contains)  # ok: P5 filtros
+    author = filter_by(Note.author.at(Author.name).eq)  # ok: P5 filtros
+    sort = sort_by(Note.views.desc(), Note.title.asc())  # ok: P5 filtros
+
+
+class WrongFilters(Filters[Note]):
+    title = filter_by(Note.title)  # error: P5 filtros
+    order = filter_by(Note.title.asc)  # error: P5 filtros
+    sort = sort_by(Note.title)  # error: P5 filtros
 
 
 def instance(note: Note) -> None:
@@ -133,3 +148,14 @@ async def pages() -> None:
     assert_type(page.items, list[NoteCreate])  # ok: P4 paginación
     await Note.find().page(20, page.next)  # ok: P4 paginación
     await Note.find().page(20, 5)  # error: P4 paginación
+
+
+async def filters(params: NoteFilters) -> None:
+    assert_type(params.sort, list[str])  # ok: P5 filtros
+    assert_type(params.apply(Note.find()), Find[Note, Note])  # ok: P5 filtros
+    assert_type(
+        await params.page(Note.find().select(NoteCreate)), Page[NoteCreate]
+    )  # ok: P5 filtros
+    params.apply(Other.find())  # error: P5 filtros
+    Other.find().where(*params.predicates())  # error: P5 filtros
+    NoteFilters(sort=1)  # error: P5 filtros

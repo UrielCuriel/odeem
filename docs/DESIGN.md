@@ -158,7 +158,8 @@ Las versiones de uv, su backend y las herramientas de CI se fijarán al iniciali
 | Distribución propuesta | Módulo de importación | Alcance | Hito |
 | --- | --- | --- | --- |
 | `odeem` | `odeem` | Núcleo, contratos, contexto y MongoDB | P0–P4 |
-| `odeem-fastapi` | `odeem_fastapi` | Integración HTTP y filtros externos | P5, si amerita publicación separada |
+| `odeem-filters` | `odeem_filters` | Filtros externos, sin framework ([ADR-0013](adr/0013-filtros-externos.md)) | P5 |
+| `odeem-fastapi` | `odeem_fastapi` | Integración HTTP | P5 |
 | `odeem-migrations` | `odeem_migrations` | Evolución de esquema y datos | P6, condicionado a ADR |
 | `odeem-codegen` | `odeem_codegen` | Generación estática optativa | P6, condicionado a resultados P0 |
 
@@ -329,6 +330,8 @@ async def get_note(note_id: str):
 ```
 
 Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
+
+Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), aceptado.
 
 ### 6.3 Ciclo de vida de una entidad
 
@@ -722,6 +725,7 @@ ADRs prioritarios:
 - ADR-0005 — Aislamiento con ContextVar, ciclo de vida de ámbitos, sesiones y semántica de concurrencia.
 - ADR-0006 — Índices y política de cambios destructivos.
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
+- ADR-0013 — Filtros externos (aceptado).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas

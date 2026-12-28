@@ -322,9 +322,8 @@ def write_adapter(model: type[Embedded], name: str) -> TypeAdapter[Any]:
     return TypeAdapter(metadata(model)[name].validation_type)
 
 
-@cache
-def query_adapter(model: type[Embedded], name: str, item: bool = False) -> TypeAdapter[Any]:
-    """Operand validator: enforces the type, not constraints (`age > -1` is legitimate)."""
+def operand_type(model: type[Embedded], name: str, item: bool = False) -> Any:
+    """Type of the values compared with the field, or with the items of a list, unconstrained."""
     tp = metadata(model)[name].validation_type
     if item:
         base, _ = unwrap(tp)
@@ -334,7 +333,13 @@ def query_adapter(model: type[Embedded], name: str, item: bool = False) -> TypeA
         if get_origin(base) is not list:
             raise InvalidQueryError(f"{model.__name__}.{name} is not a list")
         tp = get_args(base)[0]
-    return TypeAdapter(_relax(tp))
+    return _relax(tp)
+
+
+@cache
+def query_adapter(model: type[Embedded], name: str, item: bool = False) -> TypeAdapter[Any]:
+    """Operand validator: enforces the type, not constraints (`age > -1` is legitimate)."""
+    return TypeAdapter(operand_type(model, name, item))
 
 
 def owner_of(ref: FieldRef[Any, Any]) -> tuple[type[Embedded], str]:
