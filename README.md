@@ -1,7 +1,10 @@
 # Odeem
 
-The metadata-first MongoDB ODM for modern Python. It is an alpha, not ready for production, and not on
-PyPI yet.
+The metadata-first MongoDB ODM for modern Python. It is an alpha, not ready for production.
+
+```bash
+pip install --pre odeem
+```
 
 - [What it does and how to use it](packages/odeem/README.md)
 - [Guide](docs/guide/README.md), one topic per page

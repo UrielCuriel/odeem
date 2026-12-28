@@ -323,18 +323,43 @@ def tag() -> None:
         print(f"Tagged {name}.")
 
 
+def package_of(tag: str) -> tuple[str, str]:
+    """Split a tag such as `odeem-filters-v0.1.0a1` into package and version."""
+    package, separator, version = tag.rpartition("-v")
+    if not separator or package not in package_names():
+        raise ReleaseError(f"{tag} is not the tag of a package.")
+    return package, version
+
+
 def verify() -> None:
     """Check the tag that is being published and tell the workflow which package it is."""
     name = os.environ["GITHUB_REF_NAME"]
-    package, separator, version = name.rpartition("-v")
-    if os.environ["GITHUB_REF_TYPE"] != "tag" or not separator or package not in package_names():
-        raise ReleaseError(f"{name} is not the tag of a package.")
+    if os.environ["GITHUB_REF_TYPE"] != "tag":
+        raise ReleaseError(f"{name} is not a tag.")
+    package, version = package_of(name)
     declared = declared_version(package, "HEAD")
     if version != declared:
         raise ReleaseError(f"{name} does not match the version of {package}, {declared}.")
     section((PACKAGES / package / "CHANGELOG.md").read_text(), version)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
         output.write(f"package={package}\n")
+
+
+def announce() -> None:
+    """Create the GitHub release of the published tag with its changelog section."""
+    name = os.environ["GITHUB_REF_NAME"]
+    package, version = package_of(name)
+    notes = section(run("git", "show", f"{name}:{PACKAGES / package / 'CHANGELOG.md'}"), version)
+    options = [] if re.fullmatch(r"[\d.]+", version) else ["--prerelease"]
+    if package != CORE:
+        options.append("--latest=false")
+    run(
+        "gh", "release", "create", name, "--verify-tag",
+        "--title", f"{package} {version}",
+        "--notes", f"https://pypi.org/project/{package}/{version}/\n\n{notes}",
+        *options,
+    )  # fmt: skip
+    print(f"Announced {name}.")
 
 
 def prepare() -> None:
@@ -407,7 +432,13 @@ def prepare_package(
 
 
 def main() -> None:
-    commands = {"check": check, "tag": tag, "prepare": prepare, "verify": verify}
+    commands = {
+        "check": check,
+        "tag": tag,
+        "prepare": prepare,
+        "verify": verify,
+        "announce": announce,
+    }
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(f"Usage: release.py {{{','.join(commands)}}}")
     try:

@@ -16,6 +16,8 @@ mantenedor fusione el pull request de release y apruebe el entorno `pypi`.
    paquete: proyecto con el nombre del paquete, propietario `UrielCuriel`, repositorio `odeem`, workflow
    `release.yml` y entorno `pypi` o `testpypi`.
    No reserva el nombre: queda libre hasta la primera publicación.
+   Todos los paquetes comparten repositorio, workflow y entorno, y cada índice sólo admite un *pending publisher* con
+   esa combinación. Se registran de uno en uno: el siguiente, cuando el anterior ya se haya usado para publicar.
 3. Activar *Private vulnerability reporting* (Settings → Advanced Security), que es el canal de `SECURITY.md`.
 4. Activar *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General). Sin ese
    permiso no se puede abrir el pull request de release.
@@ -64,6 +66,7 @@ para retocar un texto del changelog. Un commit subido a `main` sin pull request 
    ```
 
 4. Aprobar el entorno `pypi`. Se publican esos mismos archivos.
-5. Repetir la prueba contra PyPI y crear el release de GitHub con el texto del changelog.
+   Después, el workflow crea el release de GitHub con el texto del changelog.
+5. Repetir la prueba contra PyPI.
 
 Si una versión sale mal, se publica otra y, si hace falta, se retira la anterior (*yank*) en PyPI.
