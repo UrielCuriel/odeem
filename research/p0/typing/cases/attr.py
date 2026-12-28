@@ -8,21 +8,18 @@ from odeem import (
     Contract,
     Embedded,
     FieldRef,
-    Filters,
     Generated,
     Id,
     Model,
     Page,
-    PagedFilters,
     Ref,
     default,
     default_factory,
-    filter_by,
     load_refs,
     omitted,
-    sort_by,
 )
 from odeem.query import Find
+from odeem_filters import Filters, PagedFilters, filter_by, sort_by
 
 
 class Author(Embedded):

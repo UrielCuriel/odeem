@@ -17,10 +17,6 @@ class InvalidContractError(OdeemError):
     """A contract is not compatible with its source model."""
 
 
-class InvalidFilterError(OdeemError):
-    """A filter declaration is not compatible with its source model."""
-
-
 class InvalidQueryError(OdeemError):
     """A query or write is not valid for the model."""
 

@@ -6,25 +6,30 @@ import annotationlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from types import GenericAlias, MethodType
-from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Literal, Union, cast, get_args
+from typing import Annotated, Any, ClassVar, Literal, Union, cast, get_args
 
+import bson
 from annotated_types import MaxLen
+from bson import ObjectId
+from odeem import FieldRef, Model, NotPersisted, OdeemContext, Page, metadata, omitted
+from odeem.codec import encode
+from odeem.context import CODEC
+from odeem.contracts import OMITTED, compatible
+from odeem.errors import InvalidQueryError, InvalidValueError, OdeemError
+from odeem.fields import Expr, Marker, Order
+from odeem.meta import annotate, embedded_in, is_nullable, operand_type, owner_of, unwrap
+from odeem.pages import sort_keys
+from odeem.query import Find
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
-from .codec import storable
-from .contracts import OMITTED, compatible, drop_omitted, omitted
-from .errors import InvalidFilterError, InvalidQueryError, InvalidValueError
-from .fields import Expr, FieldRef, Marker, NotPersisted, Order
-from .meta import annotate, embedded_in, is_nullable, metadata, operand_type, owner_of, unwrap
-from .model import Model
-from .pages import Page, sort_keys
-
-if TYPE_CHECKING:
-    from .context import OdeemContext
-    from .query import Find
+__all__ = ["Filters", "InvalidFilterError", "PagedFilters", "filter_by", "sort_by"]
 
 _CONDITIONS = frozenset({"eq", "ne", "gt", "gte", "lt", "lte", "in_", "contains"})
 _MAX_VALUES = 100
+
+
+class InvalidFilterError(OdeemError):
+    """A filter declaration is not compatible with its source model."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +96,9 @@ class Filters[M: Model](BaseModel):
         return data
 
     def model_post_init(self, context: Any, /) -> None:
-        drop_omitted(self)
+        for name, value in list(self.__dict__.items()):
+            if value is OMITTED:
+                object.__delattr__(self, name)
 
     def predicates(self) -> tuple[Expr[M], ...]:
         """Conditions of the parameters that were sent, for `where()`."""
@@ -238,8 +245,11 @@ def _check_field(where: str, source: type[Model], ref: FieldRef[Any, Any]) -> No
 
 def _storable(value: Any) -> Any:
     """Fail as invalid input, and not when the query runs."""
+    if type(value) in (str, bool, ObjectId):
+        return value
     try:
-        storable(value)
+        # Encoded in full: an integer over 64 bits is only refused here.
+        bson.encode({"v": encode(value)}, codec_options=CODEC)
     except InvalidValueError as error:
         raise ValueError(str(error)) from None
     except ArithmeticError:

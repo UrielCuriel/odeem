@@ -1,8 +1,8 @@
 # ADR-0013 — Filtros externos
 
-- Estado: propuesto, pendiente de Uriel
+- Estado: propuesto, salvo el paquete separado, que decidió Uriel (2026-12-28)
 - Fecha: 2026-12-28
-- Evidencia: `packages/odeem/tests/test_filters.py`, contra MongoDB 8 y FastAPI 0.115 a 0.168 (A16 y A17)
+- Evidencia: `packages/odeem-filters/tests/test_filters.py`, contra MongoDB 8 y FastAPI 0.115 a 0.168 (A16 y A17)
 
 ## Decisión
 
@@ -33,10 +33,13 @@ async def notes(filters: Annotated[NoteFilters, Query()]) -> Page[NoteSummary]:
 - `apply()` añade las condiciones con `$and`: nunca amplían lo que la consulta ya restringe.
 - La proyección y las referencias no son parámetros. Las decide la aplicación con `select()` y `load_refs()`.
 
-`Filters` no depende de FastAPI: es un modelo Pydantic, y también sirve para un cuerpo JSON.
+**Es un paquete aparte, `odeem-filters`** (módulo `odeem_filters`), porque no todo el mundo va a usarlo. No depende de
+FastAPI: `Filters` es un modelo Pydantic, y también sirve para un cuerpo JSON o con otro framework.
 
 ## Consecuencias
 
+- El paquete usa módulos de `odeem` que aún no son API estable, como `odeem.meta`. Por eso exige `odeem<0.2`, y los
+  dos se prueban juntos en el mismo repositorio.
 - Filtro, orden y página van en la misma clase, porque FastAPI (desde 0.160) aplica el rechazo de parámetros
   desconocidos a toda la consulta. Otro parámetro de la URL se declara en ella con `NotPersisted()`.
 - No hay `or` entre parámetros, texto parcial ni expresiones regulares. La aplicación puede añadirlos a la consulta.

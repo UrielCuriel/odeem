@@ -9,6 +9,7 @@ resolution-markers = [
 [manifest]
 members = [
     "odeem",
+    "odeem-filters",
     "odeem-workspace",
 ]
 
@@ -353,6 +354,25 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "annotated-types", specifier = ">=0.7.0" },
+    { name = "pydantic", specifier = ">=2.12.5,<3" },
+    { name = "pymongo", specifier = ">=4.15.2,<5" },
+]
+
+[[package]]
+name = "odeem-filters"
+version = "0.1.0a1"
+source = { editable = "packages/odeem-filters" }
+dependencies = [
+    { name = "annotated-types" },
+    { name = "odeem" },
+    { name = "pydantic" },
+    { name = "pymongo" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "annotated-types", specifier = ">=0.7.0" },
+    { name = "odeem", editable = "packages/odeem" },
     { name = "pydantic", specifier = ">=2.12.5,<3" },
     { name = "pymongo", specifier = ">=4.15.2,<5" },
 ]

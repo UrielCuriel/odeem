@@ -14,19 +14,16 @@ from models import Author, Note, NoteCreate, Tag
 from odeem import (
     Attr,
     Contract,
-    Filters,
     Id,
     Model,
     NotPersisted,
     OdeemContext,
     Page,
-    PagedFilters,
     Ref,
     default,
-    filter_by,
-    sort_by,
 )
-from odeem.errors import InvalidFilterError, InvalidQueryError
+from odeem.errors import InvalidQueryError
+from odeem_filters import Filters, InvalidFilterError, PagedFilters, filter_by, sort_by
 from pydantic import Field, StringConstraints, ValidationError
 
 

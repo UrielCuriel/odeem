@@ -48,12 +48,6 @@ def omitted() -> Any:
     return Field(default_factory=_omit)
 
 
-def drop_omitted(instance: BaseModel) -> None:
-    for name, value in list(instance.__dict__.items()):
-        if value is OMITTED:
-            object.__delattr__(instance, name)
-
-
 class Contract[M: Embedded](BaseModel):
     """Read or write boundary of `M`.
 
@@ -85,7 +79,9 @@ class Contract[M: Embedded](BaseModel):
             raise InvalidContractError(f"{cls.__name__}: a contract always forbids extra fields")
 
     def model_post_init(self, context: Any, /) -> None:
-        drop_omitted(self)
+        for name, value in list(self.__dict__.items()):
+            if value is OMITTED:
+                object.__delattr__(self, name)
 
     def provided(self) -> dict[str, Any]:
         """Values present in the input, without omitted or non-persisted fields."""
