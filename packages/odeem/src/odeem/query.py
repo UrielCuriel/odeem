@@ -38,7 +38,6 @@ from .meta import (
     model_of,
     owner_of,
     query_adapter,
-    require_kind,
     resolve,
     steps,
     unwrap,
@@ -401,8 +400,8 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
 
 
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
-    if model.__odeem_root__ is model and result is model:
-        model = model_of(model, document)
+    if model.__odeem_root__ is not None and result is model and model.__odeem_kind__ is None:
+        model = model_of(model.__odeem_root__, document)
         result = cast("type[R]", model)
     missing: list[str] = []
     data = decode(model, document, missing)
@@ -485,9 +484,6 @@ def _document[E: Model](
     elif internal:
         raise InvalidContractError("Internal values can only accompany a contract")
     elif isinstance(data, model):
-        if model.__odeem_root__ is not None and type(data).__odeem_root__ is not type(data):
-            model = type(data)
-            require_kind(model)
         # The instance may have changed since it was validated; check before writing.
         entity = _load(model, model, encode(data))
     else:

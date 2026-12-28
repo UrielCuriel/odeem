@@ -353,9 +353,13 @@ async def test_insert_through_the_base_model(db: OdeemContext) -> None:
             await Event.insert(EventCreate(user="a"))
         with pytest.raises(InvalidQueryError, match="Pointer has no kind"):
             await Pointer.insert(EventCreate(user="a"), x=1)
-        pointer = Pointer.model_construct(**dict(click))
-        with pytest.raises(InvalidQueryError, match="Pointer has no kind"):
-            await Event.insert(pointer)
+        click.id = ObjectId()
+        assert type(await Pointer.insert(click)) is Click
+        nothing = Event(id=ObjectId(), kind="nope", user="a", created_at=NOW, updated_at=NOW)
+        with pytest.raises(UnknownKindError):
+            await Event.insert(nothing)
+        with pytest.raises(InvalidQueryError, match="Event has no kind"):
+            await nothing.replace()
         wrong = EventRow(kind="view", user="a")
         with pytest.raises(InvalidContractError, match="managed"):
             await Click.insert(wrong, x=1)
