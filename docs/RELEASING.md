@@ -1,4 +1,7 @@
-# Publicar una versión de Odeem
+# Publicar una versión
+
+Cada carpeta de `packages/` es un paquete con su propia versión, changelog y etiqueta de git. Se publican por
+separado, y `odeem` siempre antes que los que dependen de él.
 
 Publicar es definitivo: PyPI no permite reemplazar una versión. Nada se publica sin que el
 mantenedor fusione el pull request de release y apruebe el entorno `pypi`.
@@ -9,8 +12,9 @@ mantenedor fusione el pull request de release y apruebe el entorno `pypi`.
    reviewers* con el mantenedor. **Sin ese paso no hay aprobación manual:** GitHub crea el entorno sin
    protección la primera vez que se usa.
 2. En [PyPI](https://pypi.org/manage/account/publishing/) y en
-   [TestPyPI](https://test.pypi.org/manage/account/publishing/), registrar un *pending publisher*: proyecto
-   `odeem`, propietario `UrielCuriel`, repositorio `odeem`, workflow `release.yml` y entorno `pypi` o `testpypi`.
+   [TestPyPI](https://test.pypi.org/manage/account/publishing/), registrar un *pending publisher* por cada
+   paquete: proyecto con el nombre del paquete, propietario `UrielCuriel`, repositorio `odeem`, workflow
+   `release.yml` y entorno `pypi` o `testpypi`.
    No reserva el nombre: queda libre hasta la primera publicación.
 3. Activar *Private vulnerability reporting* (Settings → Advanced Security), que es el canal de `SECURITY.md`.
 4. Activar *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General). Sin ese
@@ -21,8 +25,9 @@ mantenedor fusione el pull request de release y apruebe el entorno `pypi`.
 
 Cada pull request lleva una etiqueta `change:` y, si el usuario lo va a notar, una sección "Changelog" en su
 descripción ([CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-version)). Al llegar algo a `main`,
-`prepare-release.yml` reúne lo fusionado desde la última etiqueta de git, incluidos los pull requests apilados, y
-abre o actualiza el pull request **Release X** con la versión, `uv.lock` y el changelog.
+`prepare-release.yml` reúne lo fusionado desde la última etiqueta de cada paquete, incluidos los pull
+requests apilados, y abre o actualiza un pull request **Release** por paquete, con la versión, `uv.lock` y el
+changelog. Sólo cuenta lo que la sección "Changelog" asigna a ese paquete.
 
 | Versión actual | Cambios | Siguiente |
 | --- | --- | --- |
@@ -35,18 +40,22 @@ Para cambiar de etapa se añade una etiqueta al pull request de release: `releas
 `release: rc` o `release: stable`. Por ejemplo, `release: beta` lleva de `0.1.0a3` a `0.1.0b1`, y `release: alpha`
 lleva de `0.1.0` a `0.2.0a1`. Las reglas a partir de 1.0 no están decididas, y el script se detiene ahí.
 
-Si todo es `change: internal`, no hay release. Un pull request fusionado sin etiqueta detiene la preparación con
+Los que dependen del núcleo declaran un rango, como `odeem>=0.1.0a1,<0.2`. Si la siguiente versión del núcleo queda
+fuera, la preparación falla al resolver `uv.lock`: primero hay que ampliar el rango en un pull request.
+
+Si un paquete no tiene entradas, no hay release. Un pull request fusionado sin etiqueta detiene la preparación con
 un error que dice cuál es. Se corrige en ese pull request y se vuelve a ejecutar *Prepare release* a mano, igual que
 para retocar un texto del changelog. Un commit subido a `main` sin pull request no aparece en el changelog.
 
 ## Cada versión
 
-1. Revisar el pull request **Release X**. GitHub no inicia solo su CI porque lo abre un workflow: hay que pulsar
+1. Revisar el pull request **Release `paquete` X**. Si el paquete necesita algo nuevo del núcleo, publicar antes el
+   núcleo y subir su versión mínima. GitHub no inicia solo su CI porque lo abre un workflow: hay que pulsar
    *Approve workflows to run*.
-2. Fusionarlo. Eso crea la etiqueta `odeem-vX` en ese commit e inicia `release.yml`, que repite la CI, construye
-   una sola vez y publica en TestPyPI. Si la etiqueta se creó pero `release.yml` no arrancó, se inicia a mano
-   eligiendo esa etiqueta.
-3. Probarlo allí:
+2. Fusionarlo. Eso crea la etiqueta `paquete-vX` en ese commit e inicia `release.yml`, que repite la CI, construye
+   una sola vez, prueba el wheel con las dependencias que hay en PyPI y publica en TestPyPI.
+   Si la etiqueta se creó pero `release.yml` no arrancó, se inicia a mano eligiendo esa etiqueta.
+3. Probarlo allí, con el nombre y la versión del paquete:
 
    ```bash
    uv run --isolated --no-project --with odeem==0.1.0a1 --prerelease allow \

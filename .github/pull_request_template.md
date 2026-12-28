@@ -13,6 +13,7 @@
 <!--
 What users will notice, in English, as a list. It is copied to the changelog, so do not edit that file.
 Start an incompatible change with "**Breaking:**" and say how to migrate. Leave this empty if users notice nothing.
+Items belong to `odeem`. Put those of another package under a heading with its name, such as "### odeem-filters".
 The pull request also needs one label: "change: breaking", "change: feature", "change: fix" or "change: internal".
 If you cannot add labels, a maintainer does it.
 -->

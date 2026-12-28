@@ -1,4 +1,4 @@
-"""Derive the next version and its changelog from the labels of merged pull requests.
+"""Derive the version and changelog of each package from the labels of merged pull requests.
 
 The release workflows run this file; docs/RELEASING.md explains the process. It uses only the
 standard library, `git`, `gh` and `uv`.
@@ -15,10 +15,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-BRANCH = "release/next"
-TAG_PREFIX = "odeem-v"
-CHANGELOG = Path("packages/odeem/CHANGELOG.md")
-PYPROJECT = Path("packages/odeem/pyproject.toml")
+CORE = "odeem"
+PACKAGES = Path("packages")
+BRANCH_PREFIX = "release/"
+NEW_CHANGELOG = """\
+# Changelog
+
+Versions follow [PEP 440](https://peps.python.org/pep-0440/). During 0.x any
+release can break the API; breaking changes are listed here with how to migrate.
+"""
 
 CHANGES = ("change: breaking", "change: feature", "change: fix", "change: internal")
 INTERNAL = "change: internal"
@@ -95,7 +100,7 @@ def unreleased(
     found = []
     for pull in merged:
         landed = landing(pull, merged, main)
-        if landed and landed.merge_sha not in released and pull.head != BRANCH:
+        if landed and landed.merge_sha not in released and not pull.head.startswith(BRANCH_PREFIX):
             found.append(pull)
     return sorted(found, key=lambda pull: pull.number)
 
@@ -114,36 +119,48 @@ def change_label(pull: PullRequest) -> str:
     return found[0]
 
 
-def changelog_items(pull: PullRequest) -> list[str]:
-    """Return the top-level list items of the "Changelog" section of the description."""
+def changelog_items(pull: PullRequest, packages: Sequence[str]) -> dict[str, list[str]]:
+    """Return the list items of the "Changelog" section of the description, by package.
+
+    Items belong to the core until a `### package` heading names another package.
+    """
     body = re.sub(r"<!--.*?-->", "", pull.body.replace("\r\n", "\n"), flags=re.DOTALL)
-    lines: list[str] = []
+    items: dict[str, list[str]] = {}
+    package = CORE
     inside = fenced = False
     for line in body.split("\n"):
+        line = line.rstrip()
         if line.lstrip().startswith("```"):
             fenced = not fenced
         elif not fenced and re.match(r"#{1,6} ", line):
-            if inside and not line.startswith(("# ", "## ")):
-                raise ReleaseError(f"#{pull.number}: the Changelog section cannot have headings.")
-            inside = line.strip().lower() == "## changelog"
+            if not inside or line.startswith(("# ", "## ")):
+                inside = line.lower() == "## changelog"
+                package = CORE
+                continue
+            package = line.removeprefix("### ")
+            if package not in packages:
+                raise ReleaseError(
+                    f"#{pull.number}: the only headings in the Changelog section are "
+                    f"{', '.join(f'`### {name}`' for name in packages)}."
+                )
+            items.setdefault(package, [])
             continue
-        if inside:
-            lines.append(line.rstrip())
-    text = "\n".join(lines).strip()
-    if not text:
-        return []
-    items: list[str] = []
-    for line in text.split("\n"):
+        if not inside:
+            continue
+        current = items.get(package, [])
         if line.startswith(("- ", "* ")):
-            items.append(line[2:])
-        elif items and (not line or line.startswith("  ")):
-            items[-1] += f"\n{line}"
-        else:
+            items.setdefault(package, []).append(line[2:])
+        elif current and (not line or line.startswith("  ")):
+            current[-1] += f"\n{line}"
+        elif line:
             raise ReleaseError(
                 f"#{pull.number}: write the Changelog section as a list with `- `, and indent "
                 "the lines that continue an item."
             )
-    return [item.strip() for item in items]
+    empty = [name for name, found in items.items() if not found]
+    if empty:
+        raise ReleaseError(f"#{pull.number}: the Changelog has nothing under {', '.join(empty)}.")
+    return {name: [item.strip() for item in found] for name, found in items.items()}
 
 
 def _sentence(item: str) -> str:
@@ -151,30 +168,35 @@ def _sentence(item: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def entries(pull: PullRequest) -> dict[str, list[str]]:
-    """Check one pull request and return its changelog items by heading."""
+def entries(pull: PullRequest, packages: Sequence[str]) -> dict[str, dict[str, list[str]]]:
+    """Check one pull request and return its changelog items by package and heading."""
     label = change_label(pull)
-    items = changelog_items(pull)
+    items = changelog_items(pull, packages)
     if label == INTERNAL:
         if items:
             raise ReleaseError(f"#{pull.number} is `{INTERNAL}` but has a Changelog section.")
         return {}
     if not items:
         raise ReleaseError(f"#{pull.number} is `{label}` and needs a Changelog section.")
-    breaking = [item for item in items if item.startswith(BREAKING_PREFIX)]
-    if bool(breaking) != (label == "change: breaking"):
+    is_breaking = any(
+        item.startswith(BREAKING_PREFIX) for found in items.values() for item in found
+    )
+    if is_breaking != (label == "change: breaking"):
         raise ReleaseError(
             f"#{pull.number}: use `change: breaking` if, and only if, a Changelog item starts "
             f"with `{BREAKING_PREFIX}`."
         )
     other = "Fixed" if label == "change: fix" else "New and changed"
     return {
-        "Breaking changes": [_sentence(item) for item in breaking],
-        other: [item for item in items if item not in breaking],
+        package: {
+            "Breaking changes": [_sentence(i) for i in found if i.startswith(BREAKING_PREFIX)],
+            other: [item for item in found if not item.startswith(BREAKING_PREFIX)],
+        }
+        for package, found in items.items()
     }
 
 
-def version_bumps(current: str, labels: Iterable[str], stages: Iterable[str]) -> list[str]:
+def version_bumps(current: str, only_fixes: bool, stages: Iterable[str]) -> list[str]:
     """Return the `uv version --bump` values that lead from `current` to the next version."""
     match = re.fullmatch(r"(\d+)\.\d+\.\d+(?:(a|b|rc)\d+)?", current)
     if not match:
@@ -187,19 +209,23 @@ def version_bumps(current: str, labels: Iterable[str], stages: Iterable[str]) ->
     stage = chosen[0].removeprefix("release: ") if chosen else None
     if match[2]:
         return [stage or {"a": "alpha", "b": "beta", "rc": "rc"}[match[2]]]
-    level = "patch" if set(labels) <= {"change: fix", INTERNAL} else "minor"
+    level = "patch" if only_fixes else "minor"
     return [level] if stage in (None, "stable") else [level, stage]
 
 
-def render(pulls: Iterable[PullRequest]) -> str:
-    """Write the changelog of `pulls`, grouped by heading."""
+def collect(
+    pulls: Iterable[PullRequest], package: str, packages: Sequence[str]
+) -> dict[str, list[str]]:
+    """Return the linked changelog items of `package` by heading, without empty headings."""
     groups: dict[str, list[str]] = {heading: [] for heading in HEADINGS}
     for pull in pulls:
-        for heading, items in entries(pull).items():
+        for heading, items in entries(pull, packages).get(package, {}).items():
             groups[heading] += [f"- {item} ([#{pull.number}]({pull.url}))" for item in items]
-    return "\n\n".join(
-        f"### {heading}\n\n" + "\n".join(items) for heading, items in groups.items() if items
-    )
+    return {heading: items for heading, items in groups.items() if items}
+
+
+def render(groups: dict[str, list[str]]) -> str:
+    return "\n\n".join(f"### {heading}\n\n" + "\n".join(items) for heading, items in groups.items())
 
 
 def update_changelog(text: str, version: str, date: str, notes: str) -> str:
@@ -225,7 +251,7 @@ def update_changelog(text: str, version: str, date: str, notes: str) -> str:
 def section(text: str, version: str) -> str:
     """Return the changelog section of `version`, without its heading."""
     match = re.search(
-        rf"^## {re.escape(version)} — [^\n]+\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
+        rf"^## {re.escape(version)} — \d{{4}}-\d\d-\d\d\n(.*?)(?=^## |\Z)", text, re.MULTILINE | re.DOTALL
     )
     if not match:
         raise ReleaseError(f"The changelog has no section for {version}.")
@@ -246,93 +272,140 @@ def fetch_pulls(repository: str) -> list[PullRequest]:
     return [parse_pull(data, repository) for page in pages for data in page]
 
 
+def package_names() -> list[str]:
+    """Return the packages of the workspace, with the core first."""
+    names = [path.parent.name for path in PACKAGES.glob("*/pyproject.toml")]
+    return sorted(names, key=lambda name: (name != CORE, name))
+
+
+def declared_version(package: str, commit: str) -> str:
+    path = PACKAGES / package / "pyproject.toml"
+    match = re.search(r'^version = "(.+)"$', run("git", "show", f"{commit}:{path}"), re.MULTILINE)
+    if not match:
+        raise ReleaseError(f"{path} has no version.")
+    return match[1]
+
+
 def check() -> None:
     """Validate the labels and the description of the pull request that started the workflow."""
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     pull = parse_pull(event["pull_request"], os.environ["GITHUB_REPOSITORY"])
-    notes = render([pull])
-    print(notes or "Nothing for the changelog.")
+    packages = package_names()
+    change_label(pull)
+    if not entries(pull, packages):
+        print("Nothing for the changelog.")
+    for package in packages:
+        if groups := collect([pull], package, packages):
+            print(f"## {package}\n\n{render(groups)}\n")
 
 
 def tag() -> None:
-    """Tag the last merged release pull request, unless it is tagged, and start publishing."""
+    """Tag the last merged release of each package, unless it is tagged, and start publishing."""
     pulls = fetch_pulls(os.environ["GITHUB_REPOSITORY"])
-    releases = [
-        pull for pull in pulls if pull.head == BRANCH and pull.base == "main" and pull.merged_at
-    ]
-    if not releases:
-        return
-    commit = max(releases, key=lambda pull: pull.merged_at or "").merge_sha or ""
-    project = run("git", "show", f"{commit}:{PYPROJECT}")
-    version = re.search(r'^version = "(.+)"$', project, re.MULTILINE)
-    if not version:
-        raise ReleaseError(f"{PYPROJECT} has no version.")
-    name = f"{TAG_PREFIX}{version[1]}"
-    if run("git", "tag", "--list", name):
-        return
-    run("git", "tag", name, commit)
-    run("git", "push", "origin", name)
-    # A tag pushed with the workflow token does not start other workflows; a dispatch does.
-    run("gh", "workflow", "run", "release.yml", "--ref", name)
-    print(f"Tagged {name}.")
+    for package in package_names():
+        releases = [
+            pull
+            for pull in pulls
+            if pull.head == f"{BRANCH_PREFIX}{package}" and pull.base == "main" and pull.merged_at
+        ]
+        if not releases:
+            continue
+        commit = max(releases, key=lambda pull: pull.merged_at or "").merge_sha or ""
+        name = f"{package}-v{declared_version(package, commit)}"
+        if run("git", "tag", "--list", name):
+            continue
+        run("git", "tag", name, commit)
+        run("git", "push", "origin", name)
+        # A tag pushed with the workflow token does not start other workflows; a dispatch does.
+        run("gh", "workflow", "run", "release.yml", "--ref", name)
+        print(f"Tagged {name}.")
+
+
+def verify() -> None:
+    """Check the tag that is being published and tell the workflow which package it is."""
+    name = os.environ["GITHUB_REF_NAME"]
+    package, separator, version = name.rpartition("-v")
+    if os.environ["GITHUB_REF_TYPE"] != "tag" or not separator or package not in package_names():
+        raise ReleaseError(f"{name} is not the tag of a package.")
+    declared = declared_version(package, "HEAD")
+    if version != declared:
+        raise ReleaseError(f"{name} does not match the version of {package}, {declared}.")
+    section((PACKAGES / package / "CHANGELOG.md").read_text(), version)
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+        output.write(f"package={package}\nversion={version}\n")
 
 
 def prepare() -> None:
-    """Open or update the release pull request with everything merged since the last tag."""
-    repository = os.environ["GITHUB_REPOSITORY"]
-    tags = run("git", "tag", "--list", f"{TAG_PREFIX}*", "--merged", "HEAD", "--sort=-creatordate")
-    last = tags.split("\n")[0]
-    main = set(run("git", "rev-list", "HEAD").split())
-    released = set(run("git", "rev-list", last).split()) if last else set[str]()
-    pulls = unreleased(fetch_pulls(repository), main, released)
-    notes = render(pulls)
-    text = CHANGELOG.read_text()
+    """Open or update one release pull request per package with everything since its last tag."""
+    base = run("git", "rev-parse", "HEAD")
+    main = set(run("git", "rev-list", base).split())
+    pulls = fetch_pulls(os.environ["GITHUB_REPOSITORY"])
+    packages = package_names()
+    for package in packages:
+        run("git", "switch", "--detach", base)
+        prepare_package(package, packages, pulls, main)
 
+
+def prepare_package(
+    package: str, packages: Sequence[str], pulls: Sequence[PullRequest], main: set[str]
+) -> None:
+    tags = run(
+        "git", "tag", "--list", f"{package}-v*", "--merged", "HEAD", "--sort=-creatordate"
+    )  # fmt: skip
+    last = tags.split("\n")[0]
+    released = set(run("git", "rev-list", last).split()) if last else set[str]()
+    groups = collect(unreleased(pulls, main, released), package, packages)
+    changelog = PACKAGES / package / "CHANGELOG.md"
+    text = changelog.read_text() if changelog.exists() else NEW_CHANGELOG
+
+    branch = f"{BRANCH_PREFIX}{package}"
     open_pulls = json.loads(
-        run("gh", "pr", "list", "--head", BRANCH, "--base", "main", "--json", "number,labels")
+        run("gh", "pr", "list", "--head", branch, "--base", "main", "--json", "number,labels")
     )
-    if not notes and not UNRELEASED.search(text):
+    if not groups and not UNRELEASED.search(text):
         if open_pulls:
             run("gh", "pr", "close", str(open_pulls[0]["number"]))
-        print("Nothing to release.")
+        print(f"Nothing to release in {package}.")
         return
 
     stages = [label["name"] for pull in open_pulls for label in pull["labels"]]
-    current = run("uv", "version", "--package", "odeem", "--short")
-    # The version in the repository has not been released while there is no tag at all.
+    # The version in the repository has not been released while the package has no tag at all.
     if last or _pick(stages, STAGES):
-        bumps = version_bumps(current, [change_label(pull) for pull in pulls], stages)
+        current = declared_version(package, "HEAD")
+        bumps = version_bumps(current, set(groups) <= {"Fixed"}, stages)
         options = [option for bump in bumps for option in ("--bump", bump)]
-        run("uv", "version", "--package", "odeem", "--no-sync", *options)
-    version = run("uv", "version", "--package", "odeem", "--short")
+        run("uv", "version", "--package", package, "--no-sync", *options)
+    version = run("uv", "version", "--package", package, "--short")
     today = datetime.datetime.now(datetime.UTC).date().isoformat()
-    updated = update_changelog(text, version, today, notes)
-    CHANGELOG.write_text(updated)
+    updated = update_changelog(text, version, today, render(groups))
+    changelog.write_text(updated)
 
-    title = f"Release {version}"
+    title = f"Release {package} {version}"
     body = (
-        f"Merging this pull request publishes `odeem {version}`: it creates the tag "
-        f"`{TAG_PREFIX}{version}` and starts the release workflow.\n\n"
+        f"Merging this pull request publishes `{package} {version}`: it creates the tag "
+        f"`{package}-v{version}` and starts the release workflow.\n\n"
         "It is rewritten after every merge, so do not edit its branch. To fix an entry, edit the "
         "description of the pull request it links to and run the *Prepare release* workflow. "
         f"To change the stage, add one of: {', '.join(f'`{stage}`' for stage in STAGES)}.\n\n"
         f"---\n\n{section(updated, version)}\n"
     )
-    run("git", "switch", "--force-create", BRANCH)
-    run("git", "commit", "--all", "--message", title)
-    run("git", "push", "--force", "origin", BRANCH)
+    run("git", "switch", "--force-create", branch)
+    run("git", "add", "--update")
+    run("git", "add", str(changelog))
+    run("git", "commit", "--message", title)
+    run("git", "push", "--force", "origin", branch)
     if open_pulls:
         run("gh", "pr", "edit", str(open_pulls[0]["number"]), "--title", title, "--body", body)
     else:
         run(
-            "gh", "pr", "create", "--base", "main", "--head", BRANCH,
+            "gh", "pr", "create", "--base", "main", "--head", branch,
             "--title", title, "--body", body, "--label", INTERNAL,
         )  # fmt: skip
     print(f"{title} is ready for review.")
 
 
 def main() -> None:
-    commands = {"check": check, "tag": tag, "prepare": prepare}
+    commands = {"check": check, "tag": tag, "prepare": prepare, "verify": verify}
     if len(sys.argv) != 2 or sys.argv[1] not in commands:
         sys.exit(f"Usage: release.py {{{','.join(commands)}}}")
     try:

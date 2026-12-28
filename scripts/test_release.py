@@ -1,12 +1,11 @@
 import json
-import os
-import shutil
 import subprocess
-from pathlib import Path
 
 import pytest
 import release
 from release import PullRequest, ReleaseError
+
+PACKAGES = ["odeem", "odeem-filters"]
 
 
 def pull(number, *labels, body="", base="main", head=None, merged_at=None, sha=None):
@@ -31,7 +30,7 @@ def test_a_stacked_pull_request_lands_with_its_squashed_parent():
         # Merged into the branch after the branch had reached main.
         pull(7, base="work", merged_at="2026-01-04", sha="lost"),
         pull(8, sha="open"),
-        pull(9, head=release.BRANCH, merged_at="2026-01-03", sha="new"),
+        pull(9, head="release/odeem", merged_at="2026-01-03", sha="new"),
     ]
     main = {"old", "new"}
     assert [p.number for p in release.unreleased(pulls, main, {"old"})] == [4, 5, 6]
@@ -53,14 +52,14 @@ def test_a_fork_branch_is_not_part_of_a_stack():
     data = {
         "number": 1,
         "base": {"ref": "main"},
-        "head": {"ref": "release/next", "repo": {"full_name": "someone/odeem"}},
+        "head": {"ref": "release/odeem", "repo": {"full_name": "someone/odeem"}},
         "labels": [],
         "body": None,
         "html_url": "",
         "merged_at": None,
         "merge_commit_sha": None,
     }
-    assert release.parse_pull(data, "owner/odeem").head != release.BRANCH
+    assert release.parse_pull(data, "owner/odeem").head != "release/odeem"
 
 
 def test_entries_are_grouped_and_linked():
@@ -71,7 +70,9 @@ def test_entries_are_grouped_and_linked():
         "- **Breaking:** rename it:\n\n  ```python\n  # not a heading\n  ```\n\n## Signature\n- no",
     )
     second = pull(2, "bug", "change: fix", body="## Changelog\r\n\r\n- Repaired.\r\n")
-    assert release.render([first, second, pull(3, "change: internal")]) == (
+    assert release.render(
+        release.collect([first, second, pull(3, "change: internal")], "odeem", PACKAGES)
+    ) == (
         "### Breaking changes\n\n"
         "- Rename it:\n\n  ```python\n  # not a heading\n  ```"
         " ([#1](https://example.test/1))\n\n"
@@ -80,6 +81,17 @@ def test_entries_are_grouped_and_linked():
         "### Fixed\n\n"
         "- Repaired. ([#2](https://example.test/2))"
     )
+
+
+def test_entries_go_to_the_package_that_a_heading_names():
+    body = (
+        "## Changelog\n\n- Core.\n\n### odeem-filters\n\n- **Breaking:** filters.\n\n## AI agents\n"
+    )
+    found = release.entries(pull(1, "change: breaking", body=body), PACKAGES)
+    assert found == {
+        "odeem": {"Breaking changes": [], "New and changed": ["Core."]},
+        "odeem-filters": {"Breaking changes": ["Filters."], "New and changed": []},
+    }
 
 
 @pytest.mark.parametrize(
@@ -92,28 +104,29 @@ def test_entries_are_grouped_and_linked():
         (["change: feature"], "## Changelog\n- **Breaking:** x", "if, and only if"),
         (["change: breaking"], "## Changelog\n- x", "if, and only if"),
         (["change: feature"], "## Changelog\nJust text", "as a list"),
-        (["change: feature"], "## Changelog\n- x\n### More", "headings"),
+        (["change: feature"], "## Changelog\n- x\n### More", "only headings"),
+        (["change: feature"], "## Changelog\n### odeem-filters\n", "nothing under"),
     ],
 )
 def test_an_ambiguous_pull_request_is_rejected(labels, body, message):
     with pytest.raises(ReleaseError, match=message):
-        release.entries(pull(1, *labels, body=body))
+        release.entries(pull(1, *labels, body=body), PACKAGES)
 
 
 @pytest.mark.parametrize(
-    ("current", "labels", "stages", "expected"),
+    ("current", "only_fixes", "stages", "expected"),
     [
-        ("0.1.0a1", ["change: breaking"], [], ["alpha"]),
-        ("0.1.0b2", ["change: fix"], ["change: internal"], ["beta"]),
-        ("0.1.0a3", ["change: fix"], ["release: rc"], ["rc"]),
-        ("0.1.0rc1", ["change: fix"], ["release: stable"], ["stable"]),
-        ("0.1.0", ["change: fix", "change: internal"], [], ["patch"]),
-        ("0.1.0", ["change: fix", "change: feature"], [], ["minor"]),
-        ("0.1.0", ["change: breaking"], ["release: alpha"], ["minor", "alpha"]),
+        ("0.1.0a1", False, [], ["alpha"]),
+        ("0.1.0b2", True, ["change: internal"], ["beta"]),
+        ("0.1.0a3", True, ["release: rc"], ["rc"]),
+        ("0.1.0rc1", True, ["release: stable"], ["stable"]),
+        ("0.1.0", True, [], ["patch"]),
+        ("0.1.0", False, [], ["minor"]),
+        ("0.1.0", False, ["release: alpha"], ["minor", "alpha"]),
     ],
 )
-def test_version_bumps(current, labels, stages, expected):
-    assert release.version_bumps(current, labels, stages) == expected
+def test_version_bumps(current, only_fixes, stages, expected):
+    assert release.version_bumps(current, only_fixes, stages) == expected
 
 
 @pytest.mark.parametrize(
@@ -122,7 +135,7 @@ def test_version_bumps(current, labels, stages, expected):
 )
 def test_undecided_versions_are_rejected(current, stages):
     with pytest.raises(ReleaseError):
-        release.version_bumps(current, ["change: fix"], stages)
+        release.version_bumps(current, True, stages)
 
 
 def test_changelog_absorbs_the_unreleased_section():
@@ -135,6 +148,8 @@ def test_changelog_absorbs_the_unreleased_section():
         "# Changelog\n\nIntro.\n\n## 0.1.0a1 — 2026-01-01\n\nBy hand.\n\n### Fixed\n\n- x\n\n"
         "## 0.0.1 — 2025-01-01\n\nOld.\n"
     )
+    with pytest.raises(ReleaseError):
+        release.section(text, "0.1.0a1")
     assert release.section(updated, "0.1.0a1") == "By hand.\n\n### Fixed\n\n- x"
     again = release.update_changelog(updated, "0.1.0a2", "2026-02-01", "- y")
     assert again.index("0.1.0a2") < again.index("0.1.0a1")
@@ -144,7 +159,6 @@ def test_changelog_absorbs_the_unreleased_section():
 
 def test_release_cycle(tmp_path, monkeypatch):
     """Prepare, merge, tag and prepare again on a real repository; only `gh` is simulated."""
-    root = Path(release.__file__).parent.parent
     origin, clone = tmp_path / "origin.git", tmp_path / "clone"
 
     def git(*args):
@@ -154,14 +168,20 @@ def test_release_cycle(tmp_path, monkeypatch):
 
     subprocess.run(["git", "init", "-q", "--bare", origin], check=True)
     subprocess.run(["git", "init", "-q", "-b", "main", clone], check=True)
-    package = clone / "packages/odeem"
-    package.mkdir(parents=True)
-    for name in ("pyproject.toml", "uv.lock"):
-        shutil.copy(root / name, clone / name)
-    pyproject = (root / release.PYPROJECT).read_text()
-    pyproject = release.re.sub(r'(?m)^version = ".+"$', 'version = "0.1.0a1"', pyproject)
-    (package / "pyproject.toml").write_text(pyproject)
-    (package / "CHANGELOG.md").write_text("# Changelog\n\n## 0.1.0a1 — Unreleased\n\nFirst.\n")
+    (clone / "pyproject.toml").write_text(
+        '[project]\nname = "workspace"\nversion = "0"\nrequires-python = ">=3.14"\n'
+        "[tool.uv]\npackage = false\n[tool.uv.workspace]\nmembers = ['packages/*']\n"
+    )
+    for name, dependencies in (("odeem", "[]"), ("odeem-filters", "['odeem>=0.1.0a1']")):
+        package = clone / "packages" / name
+        package.mkdir(parents=True)
+        (package / "pyproject.toml").write_text(
+            f'[project]\nname = "{name}"\nversion = "0.1.0a1"\nrequires-python = ">=3.14"\n'
+            f"dependencies = {dependencies}\n[tool.uv.sources]\nodeem = {{ workspace = true }}\n"
+        )
+    core = clone / "packages/odeem/CHANGELOG.md"
+    core.write_text("# Changelog\n\n## 0.1.0a1 — Unreleased\n\nFirst.\n")
+    subprocess.run(["uv", "lock", "-q", "--offline"], cwd=clone, check=True)
     git("config", "user.name", "test")
     git("config", "user.email", "test@example.test")
     git("remote", "add", "origin", str(origin))
@@ -169,44 +189,68 @@ def test_release_cycle(tmp_path, monkeypatch):
     git("commit", "-qm", "start")
     git("push", "-q", "origin", "main")
 
-    pulls, open_pulls, calls = [], [], []
+    pulls, open_pulls, calls = [], {}, []
     monkeypatch.chdir(clone)
-    monkeypatch.setitem(os.environ, "GITHUB_REPOSITORY", "owner/odeem")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/odeem")
     monkeypatch.setattr(release, "fetch_pulls", lambda repository: pulls)
     real_run = release.run
 
     def run(*command):
         if command[0] != "gh":
             return real_run(*command)
+        if command[1:3] == ("pr", "list"):
+            return json.dumps(open_pulls.get(command[command.index("--head") + 1], []))
         calls.append(command[1:])
-        return json.dumps(open_pulls) if command[1:3] == ("pr", "list") else ""
+        return ""
 
     monkeypatch.setattr(release, "run", run)
 
+    def titles():
+        found = [call[call.index("--title") + 1] for call in calls if "--title" in call]
+        calls.clear()
+        return found
+
+    def merge(number, branch):
+        git("switch", "-q", "main")
+        git("merge", "-q", "--no-ff", "-m", f"merge {number}", branch)
+        pulls.append(pull(number, head=branch, merged_at=str(number), sha=git("rev-parse", "HEAD")))
+
     release.prepare()
-    assert calls[-1][:2] == ("pr", "create")
-    assert "Release 0.1.0a1" in calls[-1]
-    assert "First." in (package / "CHANGELOG.md").read_text()
+    assert titles() == ["Release odeem 0.1.0a1"]
+    assert "First." in git("show", "release/odeem:packages/odeem/CHANGELOG.md")
+
+    merge(1, "release/odeem")
+    release.tag()
+    assert calls == [("workflow", "run", "release.yml", "--ref", "odeem-v0.1.0a1")]
+    assert "odeem-v0.1.0a1" in git("ls-remote", "--tags", "origin")
+    calls.clear()
+    release.tag()
+    release.prepare()
+    assert calls == []
 
     git("switch", "-q", "main")
-    git("merge", "-q", "--no-ff", "-m", "merge", release.BRANCH)
-    pulls.append(pull(1, head=release.BRANCH, merged_at="1", sha=git("rev-parse", "HEAD")))
-    release.tag()
-    assert calls[-1] == ("workflow", "run", "release.yml", "--ref", "odeem-v0.1.0a1")
-    assert "odeem-v0.1.0a1" in git("ls-remote", "--tags", "origin")
-    before = len(calls)
-    release.tag()
-    assert len(calls) == before
-
-    release.prepare()
-    assert calls[-1][:2] == ("pr", "list")
-
     git("commit", "-q", "--allow-empty", "-m", "feature")
-    body = "## Changelog\n- Shiny."
+    body = "## Changelog\n- Shiny.\n### odeem-filters\n- Filters."
     pulls.append(pull(2, "change: feature", body=body, merged_at="2", sha=git("rev-parse", "HEAD")))
-    open_pulls.append({"number": 3, "labels": [{"name": "release: beta"}]})
+    open_pulls["release/odeem"] = [{"number": 3, "labels": [{"name": "release: beta"}]}]
     release.prepare()
-    assert calls[-1][:3] == ("pr", "edit", "3")
-    assert "Release 0.1.0b1" in calls[-1]
-    assert 'version = "0.1.0b1"' in git("show", "origin/release/next:uv.lock")
-    assert git("show", "origin/release/next:packages/odeem/CHANGELOG.md").index("Shiny") < 200
+    assert calls[0][:3] == ("pr", "edit", "3")
+    assert titles() == ["Release odeem 0.1.0b1", "Release odeem-filters 0.1.0a1"]
+    assert 'version = "0.1.0b1"' in git("show", "origin/release/odeem:uv.lock")
+    assert "Filters." not in git("show", "origin/release/odeem:packages/odeem/CHANGELOG.md")
+    filters = git("show", "origin/release/odeem-filters:packages/odeem-filters/CHANGELOG.md")
+    assert "Filters." in filters and "Shiny" not in filters
+
+    merge(4, "release/odeem-filters")
+    release.tag()
+    assert calls == [("workflow", "run", "release.yml", "--ref", "odeem-filters-v0.1.0a1")]
+
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_REF_TYPE", "tag")
+    monkeypatch.setenv("GITHUB_REF_NAME", "odeem-filters-v0.1.0a1")
+    release.verify()
+    assert output.read_text() == "package=odeem-filters\nversion=0.1.0a1\n"
+    monkeypatch.setenv("GITHUB_REF_NAME", "odeem-filters-v0.1.0a2")
+    with pytest.raises(ReleaseError):
+        release.verify()

@@ -23,7 +23,7 @@ jobs:
       - run: uv run ruff check .
       - run: uv run pyright
       - run: uv run mypy
-      - run: uv run ty check packages/odeem/src
+      - run: uv run ty check packages/*/src
       - name: Matriz de tipado
         run: uv run python research/p0/typing/run.py --strict
 
@@ -73,18 +73,29 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
-      - run: uv build --package odeem --no-sources --out-dir dist
-      - name: Probar wheel y sdist en entornos limpios
+      - name: Construir y probar cada wheel y sdist en un entorno limpio
         run: |
-          version=$(uv version --package odeem --short)
-          for file in dist/*.whl dist/*.tar.gz; do
-            uv run --isolated --no-project --python 3.14 --with "$file" \
-              packages/odeem/tests/smoke.py "$version"
+          for project in packages/*/; do
+            package=$(basename "$project")
+            uv build --package "$package" --no-sources --out-dir "dist/$package"
+          done
+          # Si un paquete declara que necesita el núcleo, recibe el que se acaba de construir.
+          echo "odeem @ file://$(realpath dist/odeem/*.whl)" > /tmp/core.txt
+          for file in dist/*/*.whl dist/*/*.tar.gz; do
+            package=$(basename "$(dirname "$file")")
+            version=$(uv version --package "$package" --short)
+            uv venv --quiet --clear --python 3.14 /tmp/clean
+            if [ "$package" = odeem ]; then
+              uv pip install --python /tmp/clean "$file"
+            else
+              uv pip install --python /tmp/clean --override /tmp/core.txt "$file"
+            fi
+            /tmp/clean/bin/python "packages/$package/tests/smoke.py" "$version"
           done
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dist
           path: |
-            dist/*.whl
-            dist/*.tar.gz
+            dist/*/*.whl
+            dist/*/*.tar.gz
           if-no-files-found: error

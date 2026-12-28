@@ -34,7 +34,7 @@ uv run ruff format packages scripts research/p0
 uv run ruff check .
 uv run pyright
 uv run mypy
-uv run ty check packages/odeem/src
+uv run ty check packages/*/src
 uv run python research/p0/typing/run.py --strict  # typing guarantees
 ```
 
@@ -43,7 +43,7 @@ public guarantee needs a test.
 
 ## Changelog and version
 
-Do not edit the version or the [changelog](packages/odeem/CHANGELOG.md): both are derived from pull requests when a
+Do not edit the version or the `CHANGELOG.md` of a package: both are derived from pull requests when a
 release is prepared. Each pull request has exactly one of these labels, and a check fails without it. If you cannot
 add labels, a maintainer does it.
 
@@ -53,6 +53,18 @@ add labels, a maintainer does it.
 | `change: feature` | Users can do something new | Required |
 | `change: fix` | Something works as it should have | Required |
 | `change: internal` | Users notice nothing | Empty |
+
+Items belong to the core, `odeem`. Put those of another package under a heading with its name:
+
+```markdown
+## Changelog
+
+- What changes in `odeem`.
+
+### odeem-filters
+
+- What changes in `odeem-filters`.
+```
 
 A pull request may be stacked on another one. Its entry appears in the release that takes the whole stack to `main`.
 Maintainers can find the release steps in [docs/RELEASING.md](docs/RELEASING.md) (Spanish).
