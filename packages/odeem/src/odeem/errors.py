@@ -1,5 +1,8 @@
 """Odeem errors. Messages name the model and path, never the values."""
 
+from collections.abc import Mapping, Sequence
+from typing import Any
+
 
 class OdeemError(Exception):
     """Base class of every error raised by the library."""
@@ -55,6 +58,17 @@ class RevisionConflictError(StaleDocumentError):
 
 class UnknownFieldsError(OdeemError):
     """The write would erase stored fields that the model does not declare."""
+
+
+class PartialWriteError(OdeemError):
+    """Some documents of a bulk write were rejected. The others were written."""
+
+    def __init__(self, message: str, *, written: Sequence[Any], failed: Mapping[int, Exception]):
+        super().__init__(message)
+        self.written = written
+        """Entities that were written. Empty in a transaction, which MongoDB aborts."""
+        self.failed = failed
+        """Error of each rejected document, by its position in what was passed."""
 
 
 class MultipleResultsError(OdeemError):

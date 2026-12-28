@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Mapping
+from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -11,6 +11,7 @@ from typing import Any, Literal, cast, get_args
 
 from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
+from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteError
 
 from .codec import decode, encode, utc_ms
 from .context import CODEC, OdeemContext, Scope, _active, operation
@@ -24,6 +25,8 @@ from .errors import (
     InvalidValueError,
     MultipleResultsError,
     NotFoundError,
+    OdeemError,
+    PartialWriteError,
 )
 from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import (
@@ -429,11 +432,12 @@ def _restore_nulls(data: Document, nulls: _Nulls) -> None:
 # --------------------------------------------------------------------------- writes
 
 
-async def insert[E: Model](
-    model: type[E], data: E | Contract[E], internal: Mapping[str, Any], using: OdeemContext | None
-) -> E:
+def _document[E: Model](
+    model: type[E], data: E | Contract[E], internal: Mapping[str, Any], now: datetime
+) -> Document:
+    """Validated document to insert."""
     if isinstance(data, Contract):
-        entity = materialize(model, data, now=utc_ms(datetime.now(UTC)), internal=internal)
+        entity = materialize(model, data, now=now, internal=internal)
     elif internal:
         raise InvalidContractError("Internal values can only accompany a contract")
     elif isinstance(data, model):
@@ -441,7 +445,14 @@ async def insert[E: Model](
         entity = _load(model, model, encode(data))
     else:
         raise InvalidContractError(f"Not an entity or a contract of {model.__name__}")
-    document = encode(entity)
+    document: Document = encode(entity)
+    return document
+
+
+async def insert[E: Model](
+    model: type[E], data: E | Contract[E], internal: Mapping[str, Any], using: OdeemContext | None
+) -> E:
+    document = _document(model, data, internal, utc_ms(datetime.now(UTC)))
     async with operation(using) as scope:
         await scope.collection(model.__odeem_collection__).insert_one(
             document, session=scope.session
@@ -450,6 +461,70 @@ async def insert[E: Model](
         saved = _load(model, model, document)
         scope.on_abort(lambda: restore(saved, None))
     return saved
+
+
+async def insert_many[E: Model](
+    model: type[E],
+    data: Iterable[E | Contract[E]],
+    internal: Mapping[str, Any],
+    using: OdeemContext | None,
+) -> list[E]:
+    now = utc_ms(datetime.now(UTC))
+    documents: list[Document] = []
+    for index, item in enumerate(data):
+        try:
+            documents.append(_document(model, item, internal, now))
+        except (ValidationError, OdeemError) as error:
+            error.add_note(f"In document {index} of insert_many(). Nothing was written.")
+            raise
+    failed: dict[int, Exception] = {}
+    async with operation(using) as scope:
+        if documents:
+            try:
+                # Unordered: every document is tried, so the error can tell about all of them.
+                await scope.collection(model.__odeem_collection__).insert_many(
+                    documents, ordered=False, session=scope.session
+                )
+            except BulkWriteError as error:
+                failed = write_errors(error)
+                if not failed:
+                    raise
+        # MongoDB aborts a transaction on the first error: nothing remains written.
+        aborted = failed and scope.session is not None
+        kept = [] if aborted else [d for i, d in enumerate(documents) if i not in failed]
+        saved = [_load(model, model, d) for d in kept]
+        scope.on_abort(lambda: _forget(saved))
+    if failed:
+        raise partial_write(model, len(documents), saved, failed)
+    return saved
+
+
+def _forget(entities: Iterable[Model]) -> None:
+    for entity in entities:
+        restore(entity, None)
+
+
+def write_errors(error: BulkWriteError) -> dict[int, Exception]:
+    """Errors by position, each as the write of a single document would have raised it."""
+    found: dict[int, Exception] = {}
+    for item in error.details["writeErrors"]:
+        # `op` is the whole document: it does not belong in an error.
+        details = {k: v for k, v in item.items() if k != "op"}
+        kind = DuplicateKeyError if item["code"] == 11000 else WriteError
+        found[item["index"]] = kind(item["errmsg"], item["code"], details)
+    return dict(sorted(found.items()))
+
+
+def partial_write(
+    model: type[Model], total: int, written: Sequence[Model], failed: Mapping[int, Exception]
+) -> PartialWriteError:
+    kinds = ", ".join(sorted({type(e).__name__ for e in failed.values()}))
+    return PartialWriteError(
+        f"{model.__name__}: {len(written)} of {total} documents were written ({kinds}); "
+        "`failed` has the error of each one that was rejected",
+        written=written,
+        failed=failed,
+    )
 
 
 @dataclass(frozen=True, slots=True)
