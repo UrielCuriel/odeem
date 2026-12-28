@@ -28,7 +28,7 @@ from .errors import (
 from .meta import FieldMeta, kind_condition, metadata, require_kind
 from .model import Embedded, Model
 from .query import UpdateCommand, partial_write, write_errors
-from .state import Snapshot, restore, snapshot_of
+from .state import Snapshot, kept_by, restore, snapshot_of
 
 type Document = dict[str, Any]
 
@@ -227,7 +227,7 @@ def save_command(entity: Model, *, now: datetime) -> UpdateCommand | None:
 
 def _commit(entity: Model, scope: Scope, snapshot: Snapshot, managed: Mapping[str, Any]) -> None:
     """Record a successful write, undone if the surrounding transaction does not commit."""
-    previous = snapshot_of(entity)
+    previous = kept_by(entity)
     values = {name: vars(entity)[name] for name in managed}
 
     def undo() -> None:

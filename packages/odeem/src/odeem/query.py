@@ -415,11 +415,15 @@ _BLOCK = 20
 def _load_many[M: Model](model: type[M], documents: list[RawBSONDocument]) -> list[M]:
     """Like `_load()` for entities, from the BSON that each one keeps."""
     loaded: list[M] = []
+    # A base model reads each document as its own class: only then is there one to look up.
+    root = model.__odeem_root__ if model.__odeem_kind__ is None else None
     for start in range(0, len(documents), _BLOCK):
         # The driver may give views of a whole batch, which would keep it in memory.
         block = [bytes(d.raw) for d in documents[start : start + _BLOCK]]
         decoded: list[Document] = bson.decode_all(b"".join(block), CODEC)
         for document, kept in zip(decoded, block, strict=True):
+            if root is not None:
+                model = cast("type[M]", model_of(root, document))
             missing: list[str] = []
             entity = model.model_validate(decode(model, document, missing))
             if missing:
