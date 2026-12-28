@@ -159,7 +159,7 @@ Las versiones de uv, su backend y las herramientas de CI se fijarán al iniciali
 | --- | --- | --- | --- |
 | `odeem` | `odeem` | Núcleo, contratos, contexto y MongoDB | P0–P4 |
 | `odeem-filters` | `odeem_filters` | Filtros externos, sin framework ([ADR-0013](adr/0013-filtros-externos.md)) | P5 |
-| `odeem-fastapi` | `odeem_fastapi` | Integración HTTP | P5 |
+| `odeem-adapters` | `odeem_adapters` | Un módulo y un extra por framework, como `[fastapi]` ([ADR-0014](adr/0014-adaptadores-de-frameworks.md)) | P5 |
 | `odeem-migrations` | `odeem_migrations` | Evolución de esquema y datos | P6, condicionado a ADR |
 | `odeem-codegen` | `odeem_codegen` | Generación estática optativa | P6, condicionado a resultados P0 |
 
@@ -168,15 +168,15 @@ Las extensiones dependen del núcleo, no al revés; se prohíben ciclos. Una ext
 Las dependencias internas se resolverán en desarrollo usando `tool.uv.sources`. La dependencia de distribución DEBE aparecer también en `project.dependencies` con su rango de compatibilidad; los consumidores fuera de uv instalarán desde un índice estándar.
 
 ```toml
-# packages/odeem-fastapi/pyproject.toml — ejemplo futuro
+# packages/odeem-adapters/pyproject.toml
 [project]
-name = "odeem-fastapi"
+name = "odeem-adapters"
 version = "0.1.0a1"
 requires-python = ">=3.14"
-dependencies = [
-    "odeem>=0.1.0a1,<0.2",
-    "fastapi",
-]
+dependencies = ["odeem>=0.1.0a1,<0.2"]
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.118"]
 
 [tool.uv.sources]
 odeem = { workspace = true }
@@ -331,7 +331,8 @@ async def get_note(note_id: str):
 
 Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
 
-Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), aceptado.
+Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), aceptado. Los adaptadores
+están en `odeem-adapters`: [ADR-0014](adr/0014-adaptadores-de-frameworks.md), aceptado.
 
 ### 6.3 Ciclo de vida de una entidad
 
@@ -726,6 +727,7 @@ ADRs prioritarios:
 - ADR-0006 — Índices y política de cambios destructivos.
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
 - ADR-0013 — Filtros externos (aceptado).
+- ADR-0014 — Adaptadores para frameworks (aceptado).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas

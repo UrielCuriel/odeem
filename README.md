@@ -5,6 +5,7 @@ PyPI yet.
 
 - [What it does and how to use it](packages/odeem/README.md)
 - [odeem-filters](packages/odeem-filters/README.md): filters, orders and pages for external clients
+- [odeem-adapters](packages/odeem-adapters/README.md): adapters for web frameworks, such as `odeem-adapters[fastapi]`
 - [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
 - Design documents, in Spanish: [reference](docs/REFERENCE.md), [design](docs/DESIGN.md),
   [decisions](docs/adr) and [comparison with other ODMs](docs/research/R0-COMPARATIVA.md)
