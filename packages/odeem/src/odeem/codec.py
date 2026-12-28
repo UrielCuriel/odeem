@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
 from functools import cache
-from typing import Any, get_args, get_origin
+from typing import Any, Literal, get_args, get_origin
 from uuid import UUID
 
 import bson
@@ -22,6 +22,12 @@ from .refs import Ref
 
 type Decoder = Callable[[Any, list[str]], Any]
 """Takes a stored value and the list where fields without one are recorded."""
+
+type _Field = tuple[str, str, Decoder, frozenset[type]]
+"""Name, BSON name, decoder, and the stored types that do not need it."""
+
+type _Members = dict[tuple[type, Any], Enum]
+"""Enum members by the type and value they are stored with: `1 == True` in Python."""
 
 # Stored and read as they are. Checked by exact type, before anything slower: most values are here.
 _SCALARS = frozenset({type(None), bool, int, float, str, bytes, ObjectId, UUID, Int64, Decimal128})
@@ -58,7 +64,7 @@ def encode(value: Any) -> Any:
     if isinstance(value, Embedded):
         return {
             bson_name: item if type(item := getattr(value, name)) in _SCALARS else encode(item)
-            for name, bson_name, _ in _decoders(type(value))
+            for name, bson_name, _, _ in _decoders(type(value))
         }
     if isinstance(value, Ref):
         return encode(value.id)
@@ -97,12 +103,12 @@ def decode(
     missing = [] if missing is None else missing
     decoders = _decoders(model)
     result = {
-        name: value if type(value := document[bson_name]) in _UNCHANGED else decoder(value, missing)
-        for name, bson_name, decoder in decoders
+        name: value if type(value := document[bson_name]) in unchanged else decoder(value, missing)
+        for name, bson_name, decoder, unchanged in decoders
         if bson_name in document
     }
     if len(result) < len(decoders):
-        missing += [name for name, _, _ in decoders if name not in result]
+        missing += [name for name, _, _, _ in decoders if name not in result]
     return result
 
 
@@ -118,10 +124,43 @@ def _container(tp: Any) -> Any:
 
 
 @cache
-def _decoders(model: type[Embedded]) -> tuple[tuple[str, str, Decoder], ...]:
-    """Name, BSON name and decoder of each field. Types are inspected here, not on every read."""
+def _decoders(model: type[Embedded]) -> tuple[_Field, ...]:
+    """How to decode each field. Types are inspected here, not on every read."""
     fields = metadata(model).fields.values()
-    return tuple((f.name, f.bson_name, _decoder(f.annotation)) for f in fields)
+    return tuple(
+        (
+            f.name,
+            f.bson_name,
+            _decoder(f.annotation),
+            frozenset() if _enum_members(f.annotation) else _UNCHANGED,
+        )
+        for f in fields
+    )
+
+
+def _enum_members(tp: Any) -> _Members:
+    """Members inside `Literal[Color.RED]`, by stored value.
+
+    Pydantic turns a value into its member for `Color`, but not for a `Literal` of it.
+    """
+    base, _ = unwrap(tp)
+    options = [unwrap(o)[0] for o in get_args(base)] if is_union(base) else [base]
+    values = [v for o in options if get_origin(o) is Literal for v in get_args(o)]
+    plain = {(type(v), v) for v in values if not isinstance(v, Enum)}
+    return {
+        key: v
+        for v in values
+        if isinstance(v, Enum)
+        and type(v.value) in _UNCHANGED
+        # What the type also accepts as it is stays that way.
+        and type(v.value) not in options
+        and (key := (type(v.value), v.value)) not in plain
+    }
+
+
+def _member(members: _Members, value: Any) -> Any:
+    kind = int if type(value) is Int64 else type(value)
+    return members.get((kind, value), value)
 
 
 def _decode_plain(value: Any, missing: list[str]) -> Any:
@@ -134,6 +173,15 @@ def _decode_plain(value: Any, missing: list[str]) -> Any:
 
 
 def _decoder(tp: Any) -> Decoder:
+    decoder = _decoder_of_contents(tp)
+    if not (members := _enum_members(tp)):
+        return decoder
+    return lambda value, missing: (
+        _member(members, value) if type(value) in _UNCHANGED else decoder(value, missing)
+    )
+
+
+def _decoder_of_contents(tp: Any) -> Decoder:
     base = _container(tp)
     origin, args = get_origin(base), get_args(base)
     if origin is Ref:
@@ -162,7 +210,7 @@ def _decoder(tp: Any) -> Decoder:
 
 
 def _decode_identity(model: type[Embedded], value: Any, missing: list[str]) -> Any:
-    return next(d for name, _, d in _decoders(model) if name == "id")(value, missing)
+    return next(d for name, _, d, _ in _decoders(model) if name == "id")(value, missing)
 
 
 def _documents(
