@@ -22,6 +22,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem-adapters/` | Separate package: one module and one extra per framework, such as `fastapi` |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |
 | `scripts/release.py` | Version and changelog, derived from pull request labels |
+| `docs/guide/` | User guide, in English; `test_guide.py` runs its examples |
 | `docs/` | Design, decisions and research, in Spanish |
 
 Read `docs/adr/` before changing an area it covers. If the task contradicts an accepted decision, stop and say so
@@ -52,6 +53,8 @@ instead of working around it.
 - Do not edit the version or `CHANGELOG.md`. Fill in the "Changelog" section of the pull request and add its
   `change:` label, as CONTRIBUTING.md explains.
 - Write code, docstrings and error messages in English.
+- Documentation is docstrings and Markdown. Every public name has a docstring, and a change that users notice updates
+  `docs/guide/`. The public website lives in another repository.
 - Keep the diff to the task. Propose unrelated improvements in an issue.
 - Do not add a runtime dependency without an accepted issue.
 

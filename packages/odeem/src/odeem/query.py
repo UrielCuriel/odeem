@@ -163,6 +163,8 @@ def _nested_contract(tp: Any) -> type[Contract[Any]] | None:
 
 @dataclass(frozen=True, slots=True)
 class Find[M: Model, R: BaseModel]:
+    """Immutable query: each method returns a new one. See `Model.find()`."""
+
     model: type[M]
     result: type[R]
     predicates: tuple[Expr[M], ...] = ()
@@ -171,19 +173,23 @@ class Find[M: Model, R: BaseModel]:
     limited: int = 0
 
     def where(self, *exprs: Expr[M]) -> Find[M, R]:
+        """Add conditions. All of them must match."""
         return replace(self, predicates=_add_predicates(self.model, self.predicates, exprs))
 
     def sort(self, *order: Order[M]) -> Find[M, R]:
+        """Add sort keys after the ones it already has."""
         for item in order:
             _own(self.model, item.model, "The sort order")
         return replace(self, order=(*self.order, *order))
 
     def skip(self, count: int) -> Find[M, R]:
+        """Skip the first `count` results. MongoDB still reads them: prefer `page()`."""
         if count < 0:
             raise InvalidQueryError("skip() does not accept negative values")
         return replace(self, skipped=count)
 
     def limit(self, count: int) -> Find[M, R]:
+        """Return at most `count` results."""
         if count < 1:
             raise InvalidQueryError("limit() must be at least 1")
         return replace(self, limited=count)
@@ -217,6 +223,7 @@ class Find[M: Model, R: BaseModel]:
         return [_load(self.model, self.result, d) for d in documents]
 
     async def to_list(self, *, using: OdeemContext | None = None) -> list[R]:
+        """Run the query and load every result."""
         return await self._fetch(self.limited, using)
 
     async def one_or_none(self, *, using: OdeemContext | None = None) -> R | None:
@@ -228,6 +235,7 @@ class Find[M: Model, R: BaseModel]:
         return rows[0] if rows else None
 
     async def one(self, *, using: OdeemContext | None = None) -> R:
+        """The only result. Raises `NotFoundError` if there is none, and fails if there are more."""
         row = await self.one_or_none(using=using)
         if row is None:
             raise NotFoundError(f"{self.model.__name__}: no results")
@@ -453,6 +461,8 @@ class Assignment:
 
 @dataclass(frozen=True, slots=True)
 class Update[M: Model]:
+    """Immutable update: each method returns a new one. See `Model.update()`."""
+
     model: type[M]
     predicates: tuple[Expr[M], ...] = ()
     assignments: tuple[Assignment, ...] = ()
@@ -460,6 +470,7 @@ class Update[M: Model]:
     unchecked: bool = False
 
     def where(self, *exprs: Expr[M]) -> Update[M]:
+        """Add conditions. All of them must match, and at least one is required."""
         return replace(self, predicates=_add_predicates(self.model, self.predicates, exprs))
 
     def sort(self, *order: Order[M]) -> Update[M]:
@@ -477,9 +488,11 @@ class Update[M: Model]:
         return replace(self, assignments=(*self.assignments, item))
 
     def set[T](self, field: FieldRef[M, T], value: T) -> Update[M]:
+        """Assign a value, which is validated with the constraints of the field."""
         return self._assign(Assignment("$set", field, value))
 
     def inc[N: (int, float)](self, field: FieldRef[M, N], value: N) -> Update[M]:
+        """Add `value` to a number in MongoDB. The constraints of the field are not checked."""
         return self._assign(Assignment("$inc", field, value))
 
     def unset(self, field: FieldRef[M, Any]) -> Update[M]:
@@ -563,6 +576,7 @@ class Update[M: Model]:
         return UpdateResult(result.matched_count, result.modified_count)
 
     async def many(self, *, using: OdeemContext | None = None) -> UpdateResult:
+        """Update every document that matches."""
         command = self._command()
         if self.order:
             raise InvalidQueryError("sort() only applies to one_and_return()")
@@ -598,13 +612,17 @@ class DeleteCommand:
 
 @dataclass(frozen=True, slots=True)
 class Delete[M: Model]:
+    """Immutable delete: each method returns a new one. See `Model.delete()`."""
+
     model: type[M]
     predicates: tuple[Expr[M], ...] = ()
 
     def where(self, *exprs: Expr[M]) -> Delete[M]:
+        """Add conditions. All of them must match, and at least one is required."""
         return replace(self, predicates=_add_predicates(self.model, self.predicates, exprs))
 
     def compile(self) -> DeleteCommand:
+        """Command that will be sent. Pure: needs no context or connection."""
         if not self.predicates:
             raise InvalidQueryError("A delete needs where()")
         return DeleteCommand(self.model.__odeem_collection__, _filter(self.model, self.predicates))
@@ -619,6 +637,7 @@ class Delete[M: Model]:
         return result.deleted_count
 
     async def many(self, *, using: OdeemContext | None = None) -> int:
+        """Delete every document that matches, and return how many were deleted."""
         command = self.compile()
         async with operation(using) as scope:
             result = await scope.collection(command.collection).delete_many(

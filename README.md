@@ -4,6 +4,7 @@ The metadata-first MongoDB ODM for modern Python. It is an alpha, not ready for 
 PyPI yet.
 
 - [What it does and how to use it](packages/odeem/README.md)
+- [Guide](docs/guide/README.md), one topic per page
 - [odeem-filters](packages/odeem-filters/README.md): filters, orders and pages for external clients
 - [odeem-adapters](packages/odeem-adapters/README.md): adapters for web frameworks, such as `odeem-adapters[fastapi]`
 - [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)

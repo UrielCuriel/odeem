@@ -110,6 +110,8 @@ def referenced_in(tp: Any) -> type[Model] | None:
 
 @dataclass(frozen=True, slots=True)
 class FieldMeta:
+    """Descriptor of a model field. See `metadata()`."""
+
     name: str
     bson_name: str
     annotation: Any
@@ -129,19 +131,24 @@ class FieldMeta:
 
     @property
     def markers(self) -> tuple[Marker, ...]:
+        """Odeem's markers, such as `Internal()`."""
         return tuple(m for m in self.metadata if isinstance(m, Marker))
 
     @property
     def constraints(self) -> tuple[Any, ...]:
+        """What `Annotated` declares besides Odeem's markers."""
         return tuple(m for m in self.metadata if not isinstance(m, Marker))
 
     @property
     def validation_type(self) -> Any:
+        """Type with its constraints, as Pydantic validates it."""
         return annotate(self.annotation, self.constraints)
 
 
 @dataclass(frozen=True, slots=True)
 class ModelMeta:
+    """Descriptor of a model. See `metadata()`."""
+
     model: type[Embedded]
     collection: str | None
     fields: Mapping[str, FieldMeta]

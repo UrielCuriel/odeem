@@ -134,6 +134,8 @@ class Logical[M](Expr[M]):
 
 @dataclass(frozen=True, slots=True)
 class Order[M]:
+    """Sort order by a field, from `FieldRef.asc()` or `FieldRef.desc()`."""
+
     model: type[M]
     field: FieldRef[M, Any]
     direction: int
@@ -154,24 +156,31 @@ class FieldRef[M, T]:
         return Compare(self.model, op, self, value)
 
     def eq(self, value: T) -> Expr[M]:
+        """Equal to `value`. With `None`, it also matches documents without the field."""
         return self._compare("$eq", value)
 
     def ne(self, value: T) -> Expr[M]:
+        """Not equal to `value`. Unless it is `None`, documents without the field also match."""
         return self._compare("$ne", value)
 
     def gt(self, value: T) -> Expr[M]:
+        """Greater than `value`."""
         return self._compare("$gt", value)
 
     def gte(self, value: T) -> Expr[M]:
+        """Greater than or equal to `value`."""
         return self._compare("$gte", value)
 
     def lt(self, value: T) -> Expr[M]:
+        """Less than `value`."""
         return self._compare("$lt", value)
 
     def lte(self, value: T) -> Expr[M]:
+        """Less than or equal to `value`."""
         return self._compare("$lte", value)
 
     def in_(self, values: Iterable[T]) -> Expr[M]:
+        """Equal to any of `values`."""
         return self._compare("$in", tuple(values))
 
     def contains[E](self: FieldRef[M, list[E]], value: E) -> Expr[M]:
@@ -179,9 +188,11 @@ class FieldRef[M, T]:
         return Compare(self.model, "contains", self, value)
 
     def asc(self) -> Order[M]:
+        """Ascending order by this field."""
         return Order(self.model, self, 1)
 
     def desc(self) -> Order[M]:
+        """Descending order by this field."""
         return Order(self.model, self, -1)
 
     @overload
@@ -243,4 +254,5 @@ def default[T](value: T) -> Attr[T]:
 
 
 def default_factory[T](factory: type[T]) -> Attr[T]:
+    """Default of an `Attr` built for each instance: `default_factory(list[str])`."""
     return cast("Attr[T]", Field(default_factory=factory))

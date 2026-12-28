@@ -169,6 +169,8 @@ def _exposes_internal(tp: Any) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class ContractFieldMeta:
+    """Descriptor of a contract field. See `contract_metadata()`."""
+
     name: str
     alias: str | None
     """Name at the boundary (e.g. HTTP), independent from the BSON name."""
@@ -180,6 +182,8 @@ class ContractFieldMeta:
 
 @dataclass(frozen=True, slots=True)
 class ContractMeta:
+    """Descriptor of a contract. See `contract_metadata()`."""
+
     contract: type[Contract[Any]]
     source: type[Embedded]
     internal: bool
