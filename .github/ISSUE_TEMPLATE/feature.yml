@@ -1,0 +1,38 @@
+name: Feature or design proposal
+description: A need that Odeem does not cover.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        English or Spanish, both are fine. Odeem keeps a small scope on purpose: check what is
+        [out of scope](https://github.com/UrielCuriel/odeem/blob/main/docs/REFERENCE.md) first (Spanish).
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what do you do today instead?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed API
+      description: How you would like to write it. A sketch is enough.
+      render: python
+  - type: textarea
+    id: guarantees
+    attributes:
+      label: Limits and alternatives
+      description: >-
+        What should fail, and when? Does it change static typing, the command sent to MongoDB or behaviour under
+        concurrency? Could it live outside the core?
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Was this proposal prepared with an AI agent?
+      options:
+        - "No"
+        - "Yes, and I reviewed it"
+    validations:
+      required: true

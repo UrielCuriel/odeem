@@ -1,4 +1,4 @@
-"""Consultas y escrituras: builders inmutables, compilación pura y ejecución."""
+"""Queries and writes: immutable builders, pure compilation and execution."""
 
 from __future__ import annotations
 
@@ -54,28 +54,28 @@ class UpdateResult:
     modified: int
 
 
-# --------------------------------------------------------------------------- compilación
+# --------------------------------------------------------------------------- compilation
 
 
 def _check(adapter: Any, value: Any, ref: FieldRef[Any, Any]) -> Any:
     try:
         return adapter.validate_python(value, strict=True)
     except ValidationError as error:
-        # Se citan los códigos de error, no el valor: puede ser sensible.
+        # Report error codes, not the value: it may be sensitive.
         kinds = ", ".join(sorted({e["type"] for e in error.errors(include_input=False)}))
-        raise InvalidValueError(f"{ref}: valor incompatible ({kinds})") from None
+        raise InvalidValueError(f"{ref}: incompatible value ({kinds})") from None
 
 
 def _own(model: type[Embedded], ref_model: type[Any], what: object) -> None:
     if not issubclass(model, ref_model):
-        raise InvalidQueryError(f"{what} no pertenece a {model.__name__}")
+        raise InvalidQueryError(f"{what} does not belong to {model.__name__}")
 
 
 def compile_expr(expr: Expr[Any]) -> Document:
     if isinstance(expr, Logical):
         return {expr.op: [compile_expr(e) for e in expr.items]}
     if not isinstance(expr, Compare):
-        raise InvalidQueryError("Se esperaba una expresión de Odeem")
+        raise InvalidQueryError("Expected an Odeem expression")
     _, path = resolve(expr.field)
     owner, name = owner_of(expr.field)
     if expr.op == "contains":
@@ -84,7 +84,7 @@ def compile_expr(expr: Expr[Any]) -> Document:
     adapter = query_adapter(owner, name)
     if expr.op == "$in":
         return {path: {"$in": [encode(_check(adapter, v, expr.field)) for v in expr.value]}}
-    # `$eq` siempre explícito: un valor nunca se interpreta como operador.
+    # Always an explicit `$eq`: a value is never read as an operator.
     return {path: {expr.op: encode(_check(adapter, expr.value, expr.field))}}
 
 
@@ -99,8 +99,8 @@ def _add_predicates(
 ) -> tuple[Expr[Any], ...]:
     for expr in new:
         if not isinstance(expr, Expr):
-            raise InvalidQueryError("where() sólo acepta expresiones de campos de Odeem")
-        _own(model, expr.model, "La expresión")
+            raise InvalidQueryError("where() only accepts Odeem field expressions")
+        _own(model, expr.model, "The expression")
         _same_model(expr, model)
     return (*old, *new)
 
@@ -108,7 +108,7 @@ def _add_predicates(
 def _same_model(expr: Expr[Any], model: type[Embedded]) -> None:
     if isinstance(expr, Logical):
         for item in expr.items:
-            _own(model, item.model, "La expresión")
+            _own(model, item.model, "The expression")
             _same_model(item, model)
 
 
@@ -137,7 +137,7 @@ def _nested_contract(tp: Any) -> type[Contract[Any]] | None:
     return next((c for a in get_args(base) if (c := _nested_contract(a))), None)
 
 
-# --------------------------------------------------------------------------- lectura
+# --------------------------------------------------------------------------- reads
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,30 +154,30 @@ class Find[M: Model, R: BaseModel]:
 
     def sort(self, *order: Order[M]) -> Find[M, R]:
         for item in order:
-            _own(self.model, item.model, "El orden")
+            _own(self.model, item.model, "The sort order")
         return replace(self, order=(*self.order, *order))
 
     def skip(self, count: int) -> Find[M, R]:
         if count < 0:
-            raise InvalidQueryError("skip() no admite negativos")
+            raise InvalidQueryError("skip() does not accept negative values")
         return replace(self, skipped=count)
 
     def limit(self, count: int) -> Find[M, R]:
         if count < 1:
-            raise InvalidQueryError("limit() debe ser al menos 1")
+            raise InvalidQueryError("limit() must be at least 1")
         return replace(self, limited=count)
 
     def select[C: Contract[Any]](self, contract: type[C]) -> Find[M, C]:
-        """Proyecta al contrato: MongoDB sólo envía esos campos."""
+        """Project to the contract: MongoDB only sends those fields."""
         source = contract.__odeem_source__
         if source is None or not issubclass(self.model, source):
             raise InvalidContractError(
-                f"{contract.__name__} no es un contrato de {self.model.__name__}"
+                f"{contract.__name__} is not a contract of {self.model.__name__}"
             )
         return Find(self.model, contract, self.predicates, self.order, self.skipped, self.limited)
 
     def compile(self) -> FindCommand:
-        """Comando que se enviará. Puro: no necesita contexto ni conexión."""
+        """Command that will be sent. Pure: needs no context or connection."""
         return FindCommand(
             collection=self.model.__odeem_collection__,
             filter=_filter(self.model, self.predicates),
@@ -199,21 +199,21 @@ class Find[M: Model, R: BaseModel]:
         return await self._fetch(self.limited, using)
 
     async def one_or_none(self, *, using: OdeemContext | None = None) -> R | None:
-        """El único resultado o `None`. Falla si hay más de uno."""
+        """The only result, or `None`. Fails if there is more than one."""
         limit = min(self.limited, 2) if self.limited else 2
         rows = await self._fetch(limit, using)
         if len(rows) > 1:
-            raise MultipleResultsError(f"{self.model.__name__}: hay más de un resultado")
+            raise MultipleResultsError(f"{self.model.__name__}: more than one result")
         return rows[0] if rows else None
 
     async def one(self, *, using: OdeemContext | None = None) -> R:
         row = await self.one_or_none(using=using)
         if row is None:
-            raise NotFoundError(f"{self.model.__name__}: sin resultados")
+            raise NotFoundError(f"{self.model.__name__}: no results")
         return row
 
     async def count(self, *, using: OdeemContext | None = None) -> int:
-        """Total que cumple el filtro. Ignora `skip` y `limit`: es el total de la paginación."""
+        """Total matching the filter. Ignores `skip` and `limit`: it is the pagination total."""
         command = self.compile()
         async with operation(using) as scope:
             return await scope.collection(command.collection).count_documents(
@@ -221,7 +221,7 @@ class Find[M: Model, R: BaseModel]:
             )
 
     async def explain(self, *, using: OdeemContext | None = None) -> Document:
-        """Plan real que elige el servidor. Para ver sólo el comando, usa `compile()`."""
+        """Plan the server actually chooses. Use `compile()` to see only the command."""
         command = self.compile()
         find: Document = {"find": command.collection, "filter": command.filter}
         if command.projection:
@@ -240,7 +240,7 @@ class Find[M: Model, R: BaseModel]:
 
     @asynccontextmanager
     async def stream(self, *, using: OdeemContext | None = None) -> AsyncGenerator[Rows[R]]:
-        """Cursor ligado al ámbito en que se abre; se cierra con el bloque o con el ámbito."""
+        """Cursor bound to the scope that opens it; closes with the block or the scope."""
         command = self.compile()
         managed = using is not None and _active.get() is None
         if managed:
@@ -279,10 +279,10 @@ class Rows[R: BaseModel]:
     async def __anext__(self) -> R:
         self._scope.check()
         if self.closed:
-            # El driver aún podría entregar documentos que ya tenía en memoria.
-            raise ExpiredContextError("El cursor ya se cerró")
+            # The driver could still yield documents it had already buffered.
+            raise ExpiredContextError("The cursor is already closed")
         if not self._managed and _active.get() is not self._scope:
-            raise ContextMismatchError("El cursor pertenece a otro ámbito")
+            raise ContextMismatchError("The cursor belongs to another scope")
         async with self._scope.track():
             document = await anext(self._cursor)
         return _load(self._model, self._result, document)
@@ -303,7 +303,7 @@ def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[s
     return result.model_validate(decode(model, document))
 
 
-# --------------------------------------------------------------------------- escritura
+# --------------------------------------------------------------------------- writes
 
 
 async def insert[E: Model](
@@ -312,18 +312,18 @@ async def insert[E: Model](
     if isinstance(data, Contract):
         entity = materialize(model, data, now=utc_ms(datetime.now(UTC)), internal=internal)
     elif internal:
-        raise InvalidContractError("Los valores internos sólo acompañan a un contrato")
+        raise InvalidContractError("Internal values can only accompany a contract")
     elif isinstance(data, model):
-        # La instancia pudo cambiar después de validarse; se comprueba antes de escribir.
+        # The instance may have changed since it was validated; check before writing.
         entity = _load(model, model, encode(data))
     else:
-        raise InvalidContractError(f"No es una entidad ni un contrato de {model.__name__}")
+        raise InvalidContractError(f"Not an entity or a contract of {model.__name__}")
     document = encode(entity)
     async with operation(using) as scope:
         await scope.collection(model.__odeem_collection__).insert_one(
             document, session=scope.session
         )
-    # Se devuelve lo que se guardó, p. ej. con las fechas ya en milisegundos.
+    # Return what was stored, e.g. with datetimes already in milliseconds.
     return _load(model, model, document)
 
 
@@ -346,13 +346,13 @@ class Update[M: Model]:
         return replace(self, predicates=_add_predicates(self.model, self.predicates, exprs))
 
     def sort(self, *order: Order[M]) -> Update[M]:
-        """Qué documento elegir en `one_and_return()` si coinciden varios."""
+        """Which document `one_and_return()` picks when several match."""
         for item in order:
-            _own(self.model, item.model, "El orden")
+            _own(self.model, item.model, "The sort order")
         return replace(self, order=(*self.order, *order))
 
     def without_model_validators(self) -> Update[M]:
-        """Acepta que esta escritura no ejecute los `@model_validator` del modelo."""
+        """Accept that this write does not run the model's `@model_validator`s."""
         return replace(self, unchecked=True)
 
     def _assign(self, item: Assignment) -> Update[M]:
@@ -366,23 +366,23 @@ class Update[M: Model]:
         return self._assign(Assignment("$inc", field, value))
 
     def unset(self, field: FieldRef[M, Any]) -> Update[M]:
-        """Elimina la clave. No es lo mismo que asignar `None`."""
+        """Remove the key. Not the same as assigning `None`."""
         return self._assign(Assignment("$unset", field))
 
     def apply(self, patch: Contract[M]) -> Update[M]:
-        """Asigna sólo los campos presentes en el contrato."""
+        """Set only the fields present in the contract."""
         source = type(patch).__odeem_source__
         if source is None or not issubclass(self.model, source):
-            raise InvalidContractError(f"El contrato no es de {self.model.__name__}")
+            raise InvalidContractError(f"Not a contract of {self.model.__name__}")
         result = self
         for name, value in patch.provided().items():
             result = result.set(FieldRef(self.model, (name,)), plain_value(self.model, name, value))
         return result
 
     def compile(self, *, now: datetime) -> UpdateCommand:
-        """Comando que se enviará. `now` es explícito para que sea reproducible."""
+        """Command that will be sent. `now` is explicit to make it reproducible."""
         if not self.assignments:
-            raise InvalidQueryError("La actualización no tiene cambios")
+            raise InvalidQueryError("The update has no changes")
         update: dict[str, Document] = {}
         paths: list[str] = []
         for item in self.assignments:
@@ -391,11 +391,11 @@ class Update[M: Model]:
             paths.append(path)
             value: Any = ""
             if item.op != "$unset":
-                # Un incremento no es el valor final: sólo se comprueba su tipo.
+                # An increment is not the final value: only its type is checked.
                 adapter = query_adapter if item.op == "$inc" else write_adapter
                 value = encode(_check(adapter(*owner_of(item.field)), item.value, item.field))
             elif leaf.required:
-                raise InvalidQueryError(f"{item.field} es obligatorio y no se puede eliminar")
+                raise InvalidQueryError(f"{item.field} is required and cannot be removed")
             update.setdefault(item.op, {})[path] = value
         for field in metadata(self.model).fields.values():
             if field.managed == "updated_at":
@@ -410,33 +410,33 @@ class Update[M: Model]:
         for name, model in _steps(item.field):
             field = metadata(model)[name]
             if field.managed or (model is self.model and field.bson_name == "_id"):
-                raise InvalidQueryError(f"{item.field} lo administra Odeem")
+                raise InvalidQueryError(f"{item.field} is managed by Odeem")
             if field.method_validators:
                 raise InvalidQueryError(
-                    f"{item.field}: una actualización parcial no ejecuta @field_validator; "
-                    "declara el validador en Annotated"
+                    f"{item.field}: a partial update does not run @field_validator; "
+                    "declare the validator in Annotated"
                 )
             if (rules := metadata(model).model_validators) and not self.unchecked:
                 raise InvalidQueryError(
-                    f"{item.field}: una actualización parcial no puede comprobar {rules} de "
-                    f"{model.__name__}; si es deliberado, usa without_model_validators()"
+                    f"{item.field}: a partial update cannot check {rules} of "
+                    f"{model.__name__}; if this is deliberate, use without_model_validators()"
                 )
         for other in paths:
             if path == other or path.startswith(f"{other}.") or other.startswith(f"{path}."):
                 raise ConflictingUpdateError(
-                    f"{self.model.__name__}: {other!r} y {path!r} se pisan"
+                    f"{self.model.__name__}: {other!r} and {path!r} overlap"
                 )
 
     def _command(self) -> UpdateCommand:
         if not self.predicates:
-            raise InvalidQueryError("Una actualización necesita where()")
+            raise InvalidQueryError("An update needs where()")
         return self.compile(now=datetime.now(UTC))
 
     async def one(self, *, using: OdeemContext | None = None) -> UpdateResult:
-        """Actualiza a lo sumo un documento."""
+        """Update at most one document."""
         command = self._command()
         if self.order:
-            raise InvalidQueryError("sort() sólo aplica a one_and_return()")
+            raise InvalidQueryError("sort() only applies to one_and_return()")
         async with operation(using) as scope:
             result = await scope.collection(command.collection).update_one(
                 command.filter, command.update, session=scope.session
@@ -446,7 +446,7 @@ class Update[M: Model]:
     async def many(self, *, using: OdeemContext | None = None) -> UpdateResult:
         command = self._command()
         if self.order:
-            raise InvalidQueryError("sort() sólo aplica a one_and_return()")
+            raise InvalidQueryError("sort() only applies to one_and_return()")
         async with operation(using) as scope:
             result = await scope.collection(command.collection).update_many(
                 command.filter, command.update, session=scope.session
@@ -456,7 +456,7 @@ class Update[M: Model]:
     async def one_and_return(
         self, returning: Literal["before", "after"], *, using: OdeemContext | None = None
     ) -> M | None:
-        """Busca y modifica en un único comando atómico (`find_one_and_update`)."""
+        """Find and modify in a single atomic command (`find_one_and_update`)."""
         command = self._command()
         async with operation(using) as scope:
             document = await scope.collection(command.collection).find_one_and_update(
@@ -487,11 +487,11 @@ class Delete[M: Model]:
 
     def compile(self) -> DeleteCommand:
         if not self.predicates:
-            raise InvalidQueryError("Un borrado necesita where()")
+            raise InvalidQueryError("A delete needs where()")
         return DeleteCommand(self.model.__odeem_collection__, _filter(self.model, self.predicates))
 
     async def one(self, *, using: OdeemContext | None = None) -> int:
-        """Borra a lo sumo un documento y devuelve cuántos borró."""
+        """Delete at most one document and return how many were deleted."""
         command = self.compile()
         async with operation(using) as scope:
             result = await scope.collection(command.collection).delete_one(
@@ -519,6 +519,6 @@ def _steps(ref: FieldRef[Any, Any]) -> list[tuple[str, type[Embedded]]]:
 
 
 def plain_value(model: type[Embedded], name: str, value: Any) -> Any:
-    """Valida en modo laxo un contrato anidado para obtener el subdocumento del modelo."""
+    """Validate a nested contract in lax mode to obtain the embedded model."""
     data = plain(value)
     return write_adapter(model, name).validate_python(data) if data is not value else value

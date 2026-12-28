@@ -1,69 +1,69 @@
-"""Errores de Odeem. Los mensajes citan modelo y ruta, nunca valores."""
+"""Odeem errors. Messages name the model and path, never the values."""
 
 
 class OdeemError(Exception):
-    """Base de todos los errores de la biblioteca."""
+    """Base class of every error raised by the library."""
 
 
 class InvalidModelError(OdeemError):
-    """La declaración de un modelo es ambigua o contradictoria."""
+    """A model declaration is ambiguous or contradictory."""
 
 
 class InvalidContractError(OdeemError):
-    """Un contrato no es compatible con su modelo de origen."""
+    """A contract is not compatible with its source model."""
 
 
 class InvalidQueryError(OdeemError):
-    """Una consulta o escritura no es válida para el modelo."""
+    """A query or write is not valid for the model."""
 
 
 class InvalidValueError(InvalidQueryError):
-    """El valor no corresponde al tipo del campo."""
+    """The value does not match the type of the field."""
 
 
 class ConflictingUpdateError(InvalidQueryError):
-    """Dos operadores escriben la misma ruta o rutas padre/hijo."""
+    """Two operators write the same path, or a parent and its child."""
 
 
 class UnsupportedBsonTypeError(OdeemError):
-    """El codec no tiene una representación BSON definida para el valor."""
+    """The codec has no defined BSON representation for the value."""
 
 
 class NotFoundError(OdeemError):
-    """Se exigía un documento y no hubo ninguno."""
+    """One document was required and none was found."""
 
 
 class MultipleResultsError(OdeemError):
-    """Se exigía a lo sumo un documento y hubo más."""
+    """At most one document was expected and more were found."""
 
 
 class ContextError(OdeemError):
-    """Base de los errores del ámbito de ejecución."""
+    """Base class of execution scope errors."""
 
 
 class NoActiveContextError(ContextError):
-    """No hay ámbito activo ni `using=` explícito."""
+    """There is no active scope and no explicit `using=`."""
 
 
 class ExpiredContextError(ContextError):
-    """El ámbito heredado o el cursor pertenece a un bloque ya cerrado."""
+    """The inherited scope or the cursor belongs to a closed block."""
 
 
 class ContextMismatchError(ContextError):
-    """La operación apunta a un ámbito distinto del que le corresponde."""
+    """The operation targets a scope other than its own."""
 
 
 class ScopeExitError(ContextError):
-    """El bloque se cerró desde una tarea o contexto distinto del que lo abrió."""
+    """The block was closed from a task or context other than the one that opened it."""
 
 
 class TransactionError(ContextError):
-    """Uso no permitido de una transacción activa."""
+    """Disallowed use of an active transaction."""
 
 
 class UnsupportedTransactionError(TransactionError):
-    """La topología de MongoDB no admite transacciones."""
+    """The MongoDB topology does not support transactions."""
 
 
 class UnknownCommitResultError(TransactionError):
-    """El servidor no confirmó si el commit se aplicó."""
+    """The server did not confirm whether the commit was applied."""

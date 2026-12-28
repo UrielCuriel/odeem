@@ -1,4 +1,121 @@
-# odeem
+# Odeem
 
-ODM metadata-first para MongoDB, en desarrollo (P1 y P2). No está publicado, su API puede cambiar y no
-debe usarse en producción. El diseño está en `docs/DESIGN.md` del repositorio.
+> One model. Many forms.
+
+The metadata-first MongoDB ODM for modern Python. Declare an entity once with Pydantic, and reuse its types,
+constraints and names in queries, updates and API contracts.
+
+**This is an alpha.** The API can change in any release, and it is not ready for production.
+
+- **Typed fields.** `Note.title.eq(5)` and a field from another model are errors in Pyright, mypy and ty, with
+  no plugin and no generated code.
+- **Contracts.** Input, patch and output models that inherit constraints from the entity and never expose an
+  internal field by accident.
+- **Explicit context.** Models are never bound to a database. The target is resolved when an operation runs,
+  and running without one is an error.
+- **Inspectable.** Metadata and commands can be read and tested without a connection.
+
+## Install
+
+Odeem needs Python 3.14 or later. It is tested with MongoDB 6, 7 and 8; transactions need a replica set.
+
+```bash
+pip install --pre odeem
+```
+
+## Example
+
+```python
+import asyncio
+from datetime import datetime
+from typing import Annotated
+
+from pydantic import Field
+from pymongo import AsyncMongoClient
+
+from odeem import (
+    Attr,
+    Contract,
+    CreatedAt,
+    Generated,
+    Id,
+    Internal,
+    Model,
+    OdeemContext,
+    UpdatedAt,
+    default,
+    omitted,
+    transaction,
+)
+
+
+class User(Model, collection="users"):
+    id: Attr[Annotated[Id, Generated()]]
+    name: Attr[Annotated[str, Field(max_length=60)]]
+    logins: Attr[int] = default(0)
+    password_hash: Attr[Annotated[str, Internal()]]
+    created_at: Attr[Annotated[datetime, CreatedAt()]]
+    updated_at: Attr[Annotated[datetime, UpdatedAt()]]
+
+
+class UserCreate(Contract[User]):
+    name: str
+
+
+class UserPatch(Contract[User]):
+    name: str = omitted()
+
+
+class UserPublic(Contract[User]):
+    id: Id
+    name: str
+
+
+# Built and inspected without a connection.
+by_name = User.find().where(User.name.eq("Ada"))
+print(by_name.compile().filter)  # {'name': {'$eq': 'Ada'}}
+
+
+async def main(uri: str) -> None:
+    client = AsyncMongoClient(uri)
+    db = OdeemContext(client["example"])
+
+    async with db:
+        user = await User.insert(UserCreate(name="Ada"), password_hash="<hash>")
+
+        # MongoDB only sends the fields of the contract.
+        public = await User.find().where(User.id.eq(user.id)).select(UserPublic).one()
+        print(public.model_dump_json())
+
+        this_user = User.update().where(User.id.eq(user.id))
+        async with transaction():
+            await this_user.apply(UserPatch(name="Ada L.")).one()
+
+        # A single atomic command.
+        updated = await this_user.inc(User.logins, 1).one_and_return("after")
+        print(updated)
+
+    await client.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main("mongodb://localhost:27017/?replicaSet=rs0"))
+```
+
+Contracts are Pydantic models, so FastAPI accepts them as request bodies and as `response_model`.
+
+## Good to know
+
+- Inside async generators, including FastAPI dependencies with `yield`, activate the context with
+  `async with db.scope():`.
+- Declaring `UniqueIndex()` records metadata. It does not create the index.
+- A model with a `@model_validator` rejects partial updates unless you call `without_model_validators()`,
+  because the rule cannot be checked without the whole document.
+- Unknown keys in stored documents are ignored when reading and kept when updating.
+- `save()`, change tracking, index management, references and migrations are not implemented.
+
+## Links
+
+[Changelog](https://github.com/UrielCuriel/odeem/blob/main/packages/odeem/CHANGELOG.md) ·
+[Design documents (Spanish)](https://github.com/UrielCuriel/odeem/tree/main/docs) ·
+[Apache-2.0](https://github.com/UrielCuriel/odeem/blob/main/LICENSE)

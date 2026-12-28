@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not behave as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: English or Spanish, both are fine. Remove credentials and real data before posting.
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal example
+      description: The smallest model and operation that show the problem.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+      description: Include the full traceback. For a typing problem, include the checker's message.
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Odeem, Python, Pydantic, PyMongo and MongoDB (and its topology). Add the type checker if relevant.
+      placeholder: |
+        odeem 0.1.0a1, Python 3.14.6, Pydantic 2.14.4, PyMongo 4.20.3
+        MongoDB 8.3, replica set
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Was this report prepared with an AI agent?
+      options:
+        - "No"
+        - "Yes, and I ran the example myself"
+        - "Yes, and nobody has run the example"
+    validations:
+      required: true

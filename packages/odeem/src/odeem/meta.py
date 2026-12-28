@@ -1,4 +1,4 @@
-"""Metadatos públicos: se resuelven a partir de la clase, sin conexión ni registro."""
+"""Public metadata, resolved from the class with no connection or registry."""
 
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from .model import Embedded
 
 DESCRIPTION_FORMAT = 1
-"""Versión del formato de `describe()`."""
+"""Version of the `describe()` format."""
 
 type Managed = Literal["generated", "created_at", "updated_at"]
 _MANAGED: dict[type[Marker], Managed] = {
@@ -51,7 +51,7 @@ _MANAGED: dict[type[Marker], Managed] = {
 
 
 def unwrap(tp: Any) -> tuple[Any, tuple[Any, ...]]:
-    """Quita `Attr`, `Annotated` y alias `type`; devuelve el tipo base y sus metadatos."""
+    """Strip `Attr`, `Annotated` and `type` aliases; return the base type and metadata."""
     metadata: tuple[Any, ...] = ()
     while True:
         origin = get_origin(tp)
@@ -79,7 +79,7 @@ def is_nullable(tp: Any) -> bool:
 
 
 def embedded_in(tp: Any) -> type[Embedded] | None:
-    """Subdocumento contenido en `X`, `X | None`, `list[X]`, `dict[str, X]`, etc."""
+    """Embedded model inside `X`, `X | None`, `list[X]`, `dict[str, X]`, etc."""
     from .model import Embedded
 
     base, _ = unwrap(tp)
@@ -87,7 +87,7 @@ def embedded_in(tp: Any) -> type[Embedded] | None:
         return base
     found = {m for arg in get_args(base) if arg is not type(None) if (m := embedded_in(arg))}
     if len(found) > 1:
-        raise InvalidModelError("Las uniones de varios subdocumentos aún no se soportan")
+        raise InvalidModelError("Unions of several embedded models are not supported yet")
     return found.pop() if found else None
 
 
@@ -96,9 +96,9 @@ class FieldMeta:
     name: str
     bson_name: str
     annotation: Any
-    """Tipo base, sin `Attr` ni metadatos exteriores."""
+    """Base type, without `Attr` or outer metadata."""
     metadata: tuple[Any, ...]
-    """Todo lo declarado en `Annotated`: restricciones, validadores y marcadores."""
+    """Everything declared in `Annotated`: constraints, validators and markers."""
     required: bool
     nullable: bool
     internal: bool
@@ -107,7 +107,7 @@ class FieldMeta:
     has_default: bool
     embedded: type[Embedded] | None
     method_validators: tuple[str, ...]
-    """`@field_validator` del modelo que afectan al campo."""
+    """The model's `@field_validator`s that apply to the field."""
 
     @property
     def markers(self) -> tuple[Marker, ...]:
@@ -134,14 +134,14 @@ class ModelMeta:
         try:
             return self.fields[name]
         except KeyError:
-            raise InvalidQueryError(f"{self.model.__name__} no tiene el campo {name!r}") from None
+            raise InvalidQueryError(f"{self.model.__name__} has no field {name!r}") from None
 
     def resolve(self, path: str) -> tuple[FieldMeta, str]:
-        """Metadatos y ruta BSON de una ruta en texto, como `"author.name"`."""
+        """Metadata and BSON path of a text path such as `"author.name"`."""
         return resolve(FieldRef(self.model, tuple(path.split("."))))
 
     def describe(self) -> dict[str, Any]:
-        """Vista serializable a JSON. No incluye valores por defecto ni código."""
+        """JSON-serializable view, without default values or code."""
         return {
             "format": DESCRIPTION_FORMAT,
             "model": self.model.__name__,
@@ -168,12 +168,12 @@ class ModelMeta:
 
 @cache
 def metadata(model: type[Embedded]) -> ModelMeta:
-    """Descriptor inmutable del modelo. Puro: no hace IO ni depende de un contexto."""
+    """Immutable descriptor of the model. Pure: no IO and no context."""
     if not model.__pydantic_complete__ and not model.model_rebuild(raise_errors=False):
         raise InvalidModelError(
-            f"{model.__name__} usa tipos que aún no existen; defínelos y llama a model_rebuild()"
+            f"{model.__name__} uses undefined types; define them and call model_rebuild()"
         )
-    # `__pydantic_decorators__` está documentado en BaseModel, aunque su tipo es interno.
+    # `__pydantic_decorators__` is documented on BaseModel, although its type is internal.
     decorators = model.__pydantic_decorators__
     fields: dict[str, FieldMeta] = {}
     by_bson: dict[str, FieldMeta] = {}
@@ -181,8 +181,8 @@ def metadata(model: type[Embedded]) -> ModelMeta:
         meta = _field(model, name, info, decorators.field_validators)
         if other := by_bson.get(meta.bson_name):
             raise InvalidModelError(
-                f"{model.__name__}: {other.name!r} y {name!r} "
-                f"usan el nombre BSON {meta.bson_name!r}"
+                f"{model.__name__}: {other.name!r} and {name!r} "
+                f"use the BSON name {meta.bson_name!r}"
             )
         fields[name] = by_bson[meta.bson_name] = meta
     return ModelMeta(
@@ -202,25 +202,25 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     meta = (*inner, *info.metadata)
     markers = [m for m in meta if isinstance(m, Marker)]
     if any(_nested_marker(arg) for arg in get_args(base)):
-        raise InvalidModelError(f"{where}: los marcadores van en el campo, no dentro de su tipo")
+        raise InvalidModelError(f"{where}: markers belong to the field, not inside its type")
     if any(isinstance(m, FieldInfo) and _field_only(m) for m in inner):
         raise InvalidModelError(
-            f"{where}: Field() dentro de Attr sólo admite restricciones y descripción; usa "
-            "default() para el valor por defecto y BsonName() para el nombre en MongoDB"
+            f"{where}: Field() inside Attr only accepts constraints and a description; use "
+            "default() for the default value and BsonName() for the MongoDB name"
         )
     managed: list[Managed] = [_MANAGED[type(m)] for m in markers if type(m) in _MANAGED]
     if len(managed) > 1:
-        raise InvalidModelError(f"{where}: más de una regla administrada")
+        raise InvalidModelError(f"{where}: more than one managed rule")
     if managed and managed[0] != "generated" and base is not datetime:
-        raise InvalidModelError(f"{where}: una fecha administrada debe ser datetime")
+        raise InvalidModelError(f"{where}: a managed date must be a datetime")
     if managed and not issubclass(model, Model):
-        raise InvalidModelError(f"{where}: los valores administrados sólo se admiten en un Model")
+        raise InvalidModelError(f"{where}: managed values are only supported on a Model")
     names = [m.name for m in markers if isinstance(m, BsonName)]
     if names and (not names[0] or names[0].startswith("$") or "." in names[0]):
-        raise InvalidModelError(f"{where}: nombre BSON inválido")
+        raise InvalidModelError(f"{where}: invalid BSON name")
     identity = issubclass(model, Model) and name == "id"
     if identity and names:
-        raise InvalidModelError(f"{where}: la identidad siempre se guarda como _id")
+        raise InvalidModelError(f"{where}: the identity is always stored as _id")
     return FieldMeta(
         name=name,
         bson_name="_id" if identity else names[0] if names else name,
@@ -240,7 +240,7 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
 
 
 def _field_only(info: FieldInfo) -> bool:
-    """Atributos que Pydantic ignoraría en silencio al ir dentro de `Attr`."""
+    """Options Pydantic would ignore when they are placed inside `Attr`."""
     return not info.is_required() or any(
         (info.alias, info.validation_alias, info.serialization_alias, info.exclude)
     )
@@ -253,17 +253,17 @@ def _nested_marker(tp: Any) -> bool:
     )
 
 
-# --------------------------------------------------------------------------- rutas y tipos
+# --------------------------------------------------------------------------- paths and types
 
 
 def resolve(ref: FieldRef[Any, Any]) -> tuple[FieldMeta, str]:
-    """Metadatos de la hoja y ruta BSON completa."""
+    """Metadata of the leaf and its full BSON path."""
     model: type[Embedded] | None = ref.model
     parts: list[str] = []
     leaf: FieldMeta | None = None
     for name in ref.path:
         if model is None:
-            raise InvalidQueryError(f"{ref}: {name!r} no está dentro de un subdocumento")
+            raise InvalidQueryError(f"{ref}: {name!r} is not inside an embedded model")
         leaf = metadata(model)[name]
         parts.append(leaf.bson_name)
         model = leaf.embedded
@@ -274,14 +274,14 @@ def resolve(ref: FieldRef[Any, Any]) -> tuple[FieldMeta, str]:
 def check_nested(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> None:
     leaf, _ = resolve(outer)
     if leaf.embedded is None or not issubclass(leaf.embedded, inner.model):
-        raise InvalidQueryError(f"{outer} no contiene {inner.model.__name__}")
+        raise InvalidQueryError(f"{outer} does not contain {inner.model.__name__}")
 
 
 def _relax(tp: Any) -> Any:
-    """Quita las restricciones de valor y conserva lo que define el tipo."""
+    """Drop value constraints and keep what defines the type."""
     base, meta = unwrap(tp)
     if is_union(base):
-        base = Union[tuple(_relax(a) for a in get_args(base))]  # noqa: UP007 - unión dinámica
+        base = Union[tuple(_relax(a) for a in get_args(base))]  # noqa: UP007 - dynamic union
     keep = tuple(
         m
         for m in meta
@@ -294,13 +294,13 @@ def _relax(tp: Any) -> Any:
 
 @cache
 def write_adapter(model: type[Embedded], name: str) -> TypeAdapter[Any]:
-    """Validador completo del campo, con sus restricciones."""
+    """Full validator of the field, constraints included."""
     return TypeAdapter(metadata(model)[name].validation_type)
 
 
 @cache
 def query_adapter(model: type[Embedded], name: str, item: bool = False) -> TypeAdapter[Any]:
-    """Validador de operandos: exige el tipo, no las restricciones (`edad > -1` es legítimo)."""
+    """Operand validator: enforces the type, not constraints (`age > -1` is legitimate)."""
     tp = metadata(model)[name].validation_type
     if item:
         base, _ = unwrap(tp)
@@ -308,13 +308,13 @@ def query_adapter(model: type[Embedded], name: str, item: bool = False) -> TypeA
         if is_union(base) and len(args) == 1:
             base, _ = unwrap(args[0])
         if get_origin(base) is not list:
-            raise InvalidQueryError(f"{model.__name__}.{name} no es una lista")
+            raise InvalidQueryError(f"{model.__name__}.{name} is not a list")
         tp = get_args(base)[0]
     return TypeAdapter(_relax(tp))
 
 
 def owner_of(ref: FieldRef[Any, Any]) -> tuple[type[Embedded], str]:
-    """Modelo que declara la hoja de la ruta y nombre del campo."""
+    """Model that declares the leaf of the path, and the field name."""
     model: type[Embedded] = ref.model
     for name in ref.path[:-1]:
         model = typing.cast("Any", metadata(model)[name].embedded)

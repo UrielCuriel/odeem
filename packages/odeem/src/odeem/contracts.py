@@ -1,4 +1,4 @@
-"""Contratos: selección positiva de campos, verificada contra el modelo de origen."""
+"""Contracts: explicit field selection, checked against the source model."""
 
 from __future__ import annotations
 
@@ -33,18 +33,18 @@ def _omit() -> Any:
 
 
 def omitted() -> Any:
-    """Marca un campo como opcional por omisión, sin volverlo nullable.
+    """Mark a field as omittable without making it nullable.
 
-    Leer un campo omitido lanza `AttributeError`; `provided()` sólo da los presentes.
+    Reading an omitted field raises `AttributeError`; `provided()` lists the present ones.
     """
     return Field(default_factory=_omit)
 
 
 class Contract[M: Embedded](BaseModel):
-    """Frontera de lectura o escritura de `M`.
+    """Read or write boundary of `M`.
 
-    La subclase repite nombre y tipo, que es lo que leen los analizadores, y hereda del
-    modelo las restricciones y validadores declarados en `Annotated`.
+    Subclasses repeat names and types, which is what type checkers read, and inherit the
+    constraints and validators the model declares in `Annotated`.
     """
 
     model_config = ConfigDict(
@@ -68,7 +68,7 @@ class Contract[M: Embedded](BaseModel):
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
         super().__pydantic_init_subclass__(**kwargs)
         if cls.model_config.get("extra") != "forbid":
-            raise InvalidContractError(f"{cls.__name__}: un contrato siempre rechaza extras")
+            raise InvalidContractError(f"{cls.__name__}: a contract always forbids extra fields")
 
     def model_post_init(self, context: Any, /) -> None:
         for name, value in list(self.__dict__.items()):
@@ -76,7 +76,7 @@ class Contract[M: Embedded](BaseModel):
                 object.__delattr__(self, name)
 
     def provided(self) -> dict[str, Any]:
-        """Valores presentes en la entrada, sin los omitidos ni los no persistentes."""
+        """Values present in the input, without omitted or non-persisted fields."""
         return {
             name: getattr(self, name)
             for name, info in type(self).model_fields.items()
@@ -88,7 +88,7 @@ def _bind(cls: type[Contract[Any]], source: type[Embedded]) -> None:
     try:
         declared = annotationlib.get_annotations(cls, eval_str=True)
     except NameError as error:
-        raise InvalidContractError(f"{cls.__name__}: tipo sin resolver ({error})") from error
+        raise InvalidContractError(f"{cls.__name__}: unresolved type ({error})") from error
     if not declared:
         return
     bound: dict[str, Any] = {}
@@ -97,7 +97,7 @@ def _bind(cls: type[Contract[Any]], source: type[Embedded]) -> None:
             bound[name] = tp
         elif any(isinstance(m, NotPersisted) for m in unwrap(tp)[1]):
             if name in source.model_fields:
-                raise InvalidContractError(f"{cls.__name__}.{name} sí existe en {source.__name__}")
+                raise InvalidContractError(f"{cls.__name__}.{name} does exist in {source.__name__}")
             bound[name] = tp
         else:
             bound[name] = _inherit(cls, source, name, tp)
@@ -108,22 +108,22 @@ def _inherit(cls: type[Contract[Any]], source: type[Embedded], name: str, tp: An
     where = f"{cls.__name__}.{name}"
     field = metadata(source).fields.get(name)
     if field is None:
-        raise InvalidContractError(f"{where}: {source.__name__} no tiene ese campo")
+        raise InvalidContractError(f"{where}: {source.__name__} has no such field")
     if field.internal and not cls.__odeem_internal__:
-        raise InvalidContractError(f"{where} es interno; usa internal=True si es deliberado")
+        raise InvalidContractError(f"{where} is internal; pass internal=True if this is deliberate")
     if field.method_validators:
         raise InvalidContractError(
-            f"{where}: el modelo lo valida con @field_validator {field.method_validators}, que no "
-            "se puede heredar; declara el validador en Annotated"
+            f"{where}: the model validates it with @field_validator {field.method_validators}, "
+            "which cannot be inherited; declare the validator in Annotated"
         )
     base, own = unwrap(tp)
     if not _compatible(base, field.annotation):
-        raise InvalidContractError(f"{where}: el tipo no coincide con el de {source.__name__}")
+        raise InvalidContractError(f"{where}: the type does not match the one in {source.__name__}")
     if not cls.__odeem_internal__ and _exposes_internal(base):
         raise InvalidContractError(
-            f"{where}: el subdocumento tiene campos internos; usa un Contract anidado"
+            f"{where}: the embedded model has internal fields; use a nested Contract"
         )
-    # Las restricciones propias del contrato se suman a las heredadas.
+    # Constraints declared by the contract are added to the inherited ones.
     extra = tuple(m for m in own if not isinstance(m, Marker) and m not in field.constraints)
     target = base if _contract_in(base) else field.annotation
     return annotate(target, (*field.constraints, *extra))
@@ -164,18 +164,18 @@ def _exposes_internal(tp: Any) -> bool:
     )
 
 
-# --------------------------------------------------------------------------- metadatos
+# --------------------------------------------------------------------------- metadata
 
 
 @dataclass(frozen=True, slots=True)
 class ContractFieldMeta:
     name: str
     alias: str | None
-    """Nombre en la frontera (p. ej. HTTP). Es independiente del nombre BSON."""
+    """Name at the boundary (e.g. HTTP), independent from the BSON name."""
     required: bool
     omittable: bool
     source: FieldMeta | None
-    """Campo del modelo; `None` si el contrato lo declara con `NotPersisted`."""
+    """Model field; `None` when the contract declares it with `NotPersisted`."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,10 +185,10 @@ class ContractMeta:
     internal: bool
     fields: Mapping[str, ContractFieldMeta]
     unchecked_validators: tuple[str, ...]
-    """`@model_validator` del modelo: el contrato no los ejecuta, la entidad completa sí."""
+    """The model's `@model_validator`s: run on the full entity, not on the contract."""
 
     def describe(self) -> dict[str, Any]:
-        """Vista serializable a JSON, sin valores por defecto ni código."""
+        """JSON-serializable view, without default values or code."""
         return {
             "format": DESCRIPTION_FORMAT,
             "contract": self.contract.__name__,
@@ -210,10 +210,12 @@ class ContractMeta:
 
 @cache
 def contract_metadata(contract: type[Contract[Any]]) -> ContractMeta:
-    """Descriptor inmutable de un contrato, sin IO."""
+    """Immutable descriptor of a contract. Performs no IO."""
     source = contract.__odeem_source__
     if source is None:
-        raise InvalidContractError(f"{contract.__name__} no indica su modelo: usa Contract[Modelo]")
+        raise InvalidContractError(
+            f"{contract.__name__} does not name its model: use Contract[Model]"
+        )
     meta = metadata(source)
     return ContractMeta(
         contract=contract,
@@ -235,7 +237,7 @@ def contract_metadata(contract: type[Contract[Any]]) -> ContractMeta:
     )
 
 
-# --------------------------------------------------------------------------- derivación
+# --------------------------------------------------------------------------- derivation
 
 type _Shape = tuple[frozenset[str], bool, bool]
 _derived: dict[tuple[type[Embedded], str], tuple[_Shape, type[Contract[Any]]]] = {}
@@ -244,12 +246,12 @@ _derived: dict[tuple[type[Embedded], str], tuple[_Shape, type[Contract[Any]]]] =
 def derive(
     source: type[Embedded], name: str, include: tuple[str, ...], partial: bool, internal: bool
 ) -> type[Contract[Any]]:
-    """Contrato dinámico. Una misma petición devuelve la misma clase."""
+    """Dynamic contract. The same request returns the same class."""
     shape: _Shape = (frozenset(include), partial, internal)
     if known := _derived.get((source, name)):
         if known[0] != shape:
             raise InvalidContractError(
-                f"{name}: {source.__name__} ya tiene un contrato con ese nombre y otra forma"
+                f"{name}: {source.__name__} already has a different contract with that name"
             )
         return known[1]
     contract = _derive(source, name, include, partial, internal)
@@ -264,7 +266,7 @@ def _derive(
     fields: dict[str, Any] = {}
     for key in include:
         if key not in meta.fields:
-            raise InvalidContractError(f"{name}.{key}: {source.__name__} no tiene ese campo")
+            raise InvalidContractError(f"{name}.{key}: {source.__name__} has no such field")
         info: FieldInfo = source.model_fields[key]
         value: Any = ...
         if partial:
@@ -283,11 +285,11 @@ def _derive(
     )
 
 
-# ------------------------------------------------------------------- creación de entidades
+# ------------------------------------------------------------------- entity creation
 
 
 def plain(value: Any) -> Any:
-    """Convierte contratos anidados en datos que el modelo pueda validar."""
+    """Turn nested contracts into data the model can validate."""
     if isinstance(value, Contract):
         return {k: plain(v) for k, v in value.provided().items()}
     if isinstance(value, list):
@@ -300,21 +302,21 @@ def plain(value: Any) -> Any:
 def materialize[E: Model](
     model: type[E], data: Contract[E], *, now: datetime, internal: Mapping[str, Any] | None = None
 ) -> E:
-    """Construye la entidad completa a partir de un contrato, sin acceder a MongoDB."""
+    """Build the full entity from a contract without touching MongoDB."""
     meta = metadata(model)
     source = type(data).__odeem_source__
     if source is None or not issubclass(model, source):
-        raise InvalidContractError(f"{type(data).__name__} no es un contrato de {model.__name__}")
+        raise InvalidContractError(f"{type(data).__name__} is not a contract of {model.__name__}")
     values = plain(data)
     internal = internal or {}
     for name in (*values, *internal):
         field = meta.fields.get(name)
         if field is None:
-            raise InvalidContractError(f"{model.__name__} no tiene el campo {name!r}")
+            raise InvalidContractError(f"{model.__name__} has no field {name!r}")
         if field.managed:
-            raise InvalidContractError(f"{model.__name__}.{name} lo administra Odeem")
+            raise InvalidContractError(f"{model.__name__}.{name} is managed by Odeem")
     if both := values.keys() & internal.keys():
-        raise InvalidContractError(f"Valores duplicados: {sorted(both)}")
+        raise InvalidContractError(f"Duplicate values: {sorted(both)}")
     values |= internal
     for field in meta.fields.values():
         if field.managed:
@@ -326,5 +328,7 @@ def _managed_value(model: type[Model], field: FieldMeta, now: datetime) -> Any:
     if field.managed != "generated":
         return now
     if field.annotation is not ObjectId:
-        raise InvalidContractError(f"{model.__name__}.{field.name}: Generated sólo admite ObjectId")
+        raise InvalidContractError(
+            f"{model.__name__}.{field.name}: Generated only supports ObjectId"
+        )
     return ObjectId()

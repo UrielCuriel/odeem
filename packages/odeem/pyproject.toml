@@ -1,10 +1,31 @@
 [project]
 name = "odeem"
-version = "0.0.0"
-description = "Metadata-first ODM for modern Python (in development)"
+version = "0.1.0a1"
+description = "The metadata-first MongoDB ODM for modern Python"
 readme = "README.md"
 requires-python = ">=3.14"
-dependencies = ["annotated-types>=0.7", "pydantic>=2.12", "pymongo>=4.13"]
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Uriel Curiel" }]
+keywords = ["mongodb", "odm", "pydantic", "asyncio", "pymongo"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Framework :: Pydantic :: 2",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Database",
+    "Typing :: Typed",
+]
+# The lower bounds are the oldest versions the test suite passes on. CI runs them.
+dependencies = ["annotated-types>=0.7.0", "pydantic>=2.12.5,<3", "pymongo>=4.15.2,<5"]
+
+[project.urls]
+Repository = "https://github.com/UrielCuriel/odeem"
+Changelog = "https://github.com/UrielCuriel/odeem/blob/main/packages/odeem/CHANGELOG.md"
+Issues = "https://github.com/UrielCuriel/odeem/issues"
 
 [build-system]
 requires = ["uv_build>=0.11,<0.12"]

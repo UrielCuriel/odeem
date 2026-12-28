@@ -705,7 +705,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 - Read/write concern, read preference y timeout por contexto/operación.
 - Paginación estable: orden total y desempate por identidad, cursor frente a offset, consistencia con escrituras concurrentes.
 - Herencia y uniones discriminadas: fuera del primer release hasta validar mapeo y metadata.
-- Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, pendiente de confirmar. Drafts actuales en español; API en inglés.
+- Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, aplicada en 0.1.0a1 a README, mensajes de error y docstrings. Los documentos de diseño siguen en español.
 
 ADRs prioritarios:
 
