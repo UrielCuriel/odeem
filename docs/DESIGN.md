@@ -502,6 +502,8 @@ class Membership(Model):
     role: Attr[str]
 ```
 
+Implementado en P4: [ADR-0011](adr/0011-referencias-explicitas.md), propuesto.
+
 `Ref[T]` almacena exclusivamente el identificador compatible del modelo referenciado (p. ej., ObjectId o string); no un DBRef por defecto. La carga es explícita, por consulta agrupada con `$in` o mediante `$lookup` compatible con la topología y el contexto. Las referencias no se transforman en objetos de un tipo diferente según opciones de consulta. Una vista expandida declara un contrato de resultado distinto.
 
 No se ofrecen claves foráneas ni cascadas automáticas. Una herramienta de diagnóstico podrá detectar referencias huérfanas; no garantiza ausencia de carreras. El tipado de identificadores por entidad será evaluado en P0 con un posible `Id[T]`; la primera versión puede utilizar un tipo de identidad ligero y validación de contexto si el enfoque avanzado no es fiable.
@@ -567,11 +569,13 @@ El modo crudo no estará accesible directamente desde filtros HTTP ni aceptará 
 
 Cada índice tiene nombre, claves ordenadas y opciones relevantes (unique, partialFilterExpression, sparse, TTL, collation, etc. según soporte). Detectar identidades y conflictos tanto por nombre como por claves/opciones; no eliminar declaraciones distintas por compartir claves. MongoDB puede limitar combinaciones; el inspector las reporta en lugar de inventar compatibilidad.
 
+Implementado en P4: [ADR-0006](adr/0006-indices-declarados-e-inspeccion.md), propuesto. La API es `Note.inspect_indexes()`.
+
 El inspector produce un plan de sólo lectura: ausentes, equivalentes, diferentes, adicionales, conflictos y opciones no comparables. Distinguir índices gestionados de índices externos. No crear, ocultar o eliminar índices automáticamente al importar, activar un contexto o ejecutar la primera consulta. Inspección real y eventual aplicación requieren un ámbito activo.
 
 ```python
 async with db:
-    plan = await Note.indexes.inspect()
+    plan = await Note.inspect_indexes()
     # Primera versión: sólo inspección; un aplicador posterior será explícito.
 ```
 
