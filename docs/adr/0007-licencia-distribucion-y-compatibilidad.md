@@ -1,13 +1,14 @@
 # ADR-0007 — Licencia, distribución y compatibilidad
 
-- Estado: propuesto
+- Estado: aceptado
 - Fecha: 2026-12-24
 
 ## Decisión
 
 - Licencia Apache-2.0, como prevé DESIGN.md §3.
-- Una sola distribución, `odeem`. El primer release es `0.1.0a1`.
-- El README del paquete, los docstrings y los mensajes de error están en inglés. Los documentos de diseño
+- Tres distribuciones con versión propia, porque no todos necesitan todo: `odeem`, `odeem-filters` y
+  `odeem-adapters`, con un extra por framework. El primer release de cada una es `0.1.0a1`.
+- El README de cada paquete, los docstrings y los mensajes de error están en inglés. Los documentos de diseño
   siguen en español.
 - Los mínimos declarados son versiones con las que pasa la suite:
 

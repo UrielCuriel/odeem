@@ -66,6 +66,7 @@ para retocar un texto del changelog. Un commit subido a `main` sin pull request 
    ```
 
 4. Aprobar el entorno `pypi`. Se publican esos mismos archivos.
-5. Repetir la prueba contra PyPI y crear el release de GitHub con el texto del changelog.
+   Después, el workflow crea el release de GitHub con el texto del changelog.
+5. Repetir la prueba contra PyPI.
 
 Si una versión sale mal, se publica otra y, si hace falta, se retira la anterior (*yank*) en PyPI.

@@ -251,6 +251,16 @@ def test_release_cycle(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_REF_NAME", "odeem-filters-v0.1.0a1")
     release.verify()
     assert output.read_text() == "package=odeem-filters\n"
+
+    calls.clear()
+    release.announce()
+    [command] = calls
+    assert command[:3] == ("release", "create", "odeem-filters-v0.1.0a1")
+    assert command[-2:] == ("--prerelease", "--latest=false")
+    notes = command[command.index("--notes") + 1]
+    assert notes.startswith("https://pypi.org/project/odeem-filters/0.1.0a1/\n\n###")
+    assert "Filters." in notes
+
     monkeypatch.setenv("GITHUB_REF_NAME", "odeem-filters-v0.1.0a2")
     with pytest.raises(ReleaseError):
         release.verify()
