@@ -502,7 +502,7 @@ class Membership(Model):
     role: Attr[str]
 ```
 
-Implementado en P4: [ADR-0011](adr/0011-referencias-explicitas.md), propuesto.
+Implementado en P4: [ADR-0011](adr/0011-referencias-explicitas.md), aceptado.
 
 `Ref[T]` almacena exclusivamente el identificador compatible del modelo referenciado (p. ej., ObjectId o string); no un DBRef por defecto. La carga es explícita, por consulta agrupada con `$in` o mediante `$lookup` compatible con la topología y el contexto. Las referencias no se transforman en objetos de un tipo diferente según opciones de consulta. Una vista expandida declara un contrato de resultado distinto.
 
@@ -569,7 +569,7 @@ El modo crudo no estará accesible directamente desde filtros HTTP ni aceptará 
 
 Cada índice tiene nombre, claves ordenadas y opciones relevantes (unique, partialFilterExpression, sparse, TTL, collation, etc. según soporte). Detectar identidades y conflictos tanto por nombre como por claves/opciones; no eliminar declaraciones distintas por compartir claves. MongoDB puede limitar combinaciones; el inspector las reporta en lugar de inventar compatibilidad.
 
-Implementado en P4: [ADR-0006](adr/0006-indices-declarados-e-inspeccion.md), propuesto. La API es `Note.inspect_indexes()`.
+Implementado en P4: [ADR-0006](adr/0006-indices-declarados-e-inspeccion.md), aceptado. La API es `Note.inspect_indexes()`.
 
 El inspector produce un plan de sólo lectura: ausentes, equivalentes, diferentes, adicionales, conflictos y opciones no comparables. Distinguir índices gestionados de índices externos. No crear, ocultar o eliminar índices automáticamente al importar, activar un contexto o ejecutar la primera consulta. Inspección real y eventual aplicación requieren un ámbito activo.
 
@@ -709,7 +709,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 - Codec: Decimal128, UUID y representación, datetimes naive frente a UTC, precisión y tipos desconocidos.
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.
-- Paginación estable: implementada en P4 con cursor y desempate por identidad ([ADR-0012](adr/0012-paginacion-por-cursor.md), propuesto).
+- Paginación estable: implementada en P4 con cursor y desempate por identidad ([ADR-0012](adr/0012-paginacion-por-cursor.md), aceptado).
 - Herencia y uniones discriminadas: fuera del primer release hasta validar mapeo y metadata.
 - Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, aplicada en 0.1.0a1 a README, mensajes de error y docstrings. Los documentos de diseño siguen en español.
 

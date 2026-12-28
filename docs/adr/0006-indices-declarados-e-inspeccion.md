@@ -1,6 +1,6 @@
 # ADR-0006 — Índices declarados e inspección
 
-- Estado: propuesto, pendiente de Uriel
+- Estado: aceptado por Uriel (2026-12-28)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_indexes.py`, contra MongoDB 6 y 8 (A10 y A27)
 

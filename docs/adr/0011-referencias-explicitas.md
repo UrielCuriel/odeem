@@ -1,6 +1,6 @@
 # ADR-0011 — Referencias explícitas
 
-- Estado: propuesto, pendiente de Uriel
+- Estado: aceptado por Uriel (2026-12-28)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_refs.py`, contra MongoDB 6 y 8 (A15)
 
