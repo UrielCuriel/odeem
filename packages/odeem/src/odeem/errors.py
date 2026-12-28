@@ -56,6 +56,10 @@ class RevisionConflictError(StaleDocumentError):
     """The document has a different revision than the one that was read."""
 
 
+class UnknownKindError(OdeemError):
+    """A stored document is of a kind that no model declares, or whose module is not imported."""
+
+
 class UnknownFieldsError(OdeemError):
     """The write would erase stored fields that the model does not declare."""
 

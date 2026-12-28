@@ -718,7 +718,7 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.
 - Paginación estable: implementada en P4 con cursor y desempate por identidad ([ADR-0012](adr/0012-paginacion-por-cursor.md), aceptado).
-- Herencia: fuera del primer release hasta validar mapeo y metadata.
+- Herencia de modelos en una colección: [ADR-0017](adr/0017-herencia-en-una-coleccion.md), propuesto.
 - Uniones discriminadas de submodelos: [ADR-0016](adr/0016-uniones-discriminadas.md), aceptado.
 - Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, aplicada en 0.1.0a1 a README, mensajes de error y docstrings. Los documentos de diseño siguen en español.
 
@@ -735,6 +735,7 @@ ADRs prioritarios:
 - ADR-0014 — Adaptadores para frameworks (aceptado).
 - ADR-0015 — Escrituras en bloque (aceptado).
 - ADR-0016 — Uniones discriminadas de submodelos (aceptado).
+- ADR-0017 — Herencia en una misma colección (propuesto).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas

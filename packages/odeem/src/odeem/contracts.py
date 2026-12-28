@@ -26,6 +26,7 @@ from .meta import (
     is_union,
     metadata,
     options,
+    require_kind,
     unwrap,
 )
 from .model import Embedded, Model
@@ -349,6 +350,7 @@ def materialize[E: Model](
     model: type[E], data: Contract[E], *, now: datetime, internal: Mapping[str, Any] | None = None
 ) -> E:
     """Build the full entity from a contract without touching MongoDB."""
+    require_kind(model)
     meta = metadata(model)
     source = type(data).__odeem_source__
     if source is None or not issubclass(model, source):
@@ -359,6 +361,8 @@ def materialize[E: Model](
         field = meta.fields.get(name)
         if field is None:
             raise InvalidContractError(f"{model.__name__} has no field {name!r}")
+        if field.managed == "kind" and values.get(name) == model.__odeem_kind__:
+            continue  # A client may send it to say which contract it is using.
         if field.managed:
             raise InvalidContractError(f"{model.__name__}.{name} is managed by Odeem")
     if both := values.keys() & internal.keys():
@@ -377,6 +381,8 @@ def _managed(model: type[Model]) -> tuple[FieldMeta, ...]:
 def _managed_value(model: type[Model], field: FieldMeta, now: datetime) -> Any:
     if field.managed == "revision":
         return 1
+    if field.managed == "kind":
+        return model.__odeem_kind__
     if field.managed != "generated":
         return now
     if field.annotation is not ObjectId:

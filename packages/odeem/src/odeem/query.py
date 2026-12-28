@@ -33,9 +33,12 @@ from .meta import (
     Step,
     Variants,
     is_nullable,
+    kind_condition,
     metadata,
+    model_of,
     owner_of,
     query_adapter,
+    require_kind,
     resolve,
     steps,
     unwrap,
@@ -115,9 +118,11 @@ def compile_expr(expr: Expr[Any]) -> Document:
 
 
 def _filter(
-    model: type[Embedded], predicates: tuple[Expr[Any], ...], conditions: Sequence[Document] = ()
+    model: type[Model], predicates: tuple[Expr[Any], ...], conditions: Sequence[Document] = ()
 ) -> Document:
     """All of `predicates`, and the `conditions` that Odeem adds."""
+    if model.__odeem_root__ is not None and (own := kind_condition(model)):
+        conditions = [own, *conditions]
     if len(predicates) + len(conditions) > 1:
         return {"$and": [*[compile_expr(p) for p in predicates], *conditions]}
     if predicates:
@@ -396,6 +401,9 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
 
 
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
+    if model.__odeem_root__ is model and result is model:
+        model = model_of(model, document)
+        result = cast("type[R]", model)
     missing: list[str] = []
     data = decode(model, document, missing)
     if issubclass(result, Contract) and (repairs := _repairs(result)):
@@ -477,6 +485,9 @@ def _document[E: Model](
     elif internal:
         raise InvalidContractError("Internal values can only accompany a contract")
     elif isinstance(data, model):
+        if model.__odeem_root__ is not None and type(data).__odeem_root__ is not type(data):
+            model = type(data)
+            require_kind(model)
         # The instance may have changed since it was validated; check before writing.
         entity = _load(model, model, encode(data))
     else:
@@ -682,7 +693,11 @@ class Update[M: Model]:
                     f"{item.field}: a partial update does not run @field_validator; "
                     "declare the validator in Annotated"
                 )
-            for model in step.owners:
+            owners = step.owners
+            if position == 0 and self.model.__odeem_root__ is self.model:
+                # An update of the base model also reaches the documents of its subclasses.
+                owners = (*owners, *self.model.__odeem_kinds__.values())
+            for model in owners:
                 if (rules := metadata(model).model_validators) and not self.unchecked:
                     raise InvalidQueryError(
                         f"{item.field}: a partial update cannot check {rules} of "

@@ -17,6 +17,7 @@ from odeem import (
     Generated,
     Id,
     Internal,
+    Kind,
     Model,
     UniqueIndex,
     UpdatedAt,
@@ -73,6 +74,7 @@ Use `default(value)`, or `default_factory(factory)` for a mutable value. Put con
 | `CreatedAt()` | Set when inserting from a contract |
 | `UpdatedAt()` | Set when inserting from a contract, and on every update |
 | `Revision()` | Counter that every update increments; `save()` checks it ([Writes](writes.md)) |
+| `Kind()` | Tells apart the models that share a collection ([below](#several-models-in-a-collection)) |
 | `BsonName("t")` | Name of the field in MongoDB |
 | `Internal()` | The field cannot appear in a contract or an external filter by accident |
 | `UniqueIndex()` | Declares a unique index, without creating it |
@@ -118,6 +120,52 @@ print(Payment.find().where(card.eq("4242")).compile().filter)  # {'method.last4'
 
 An update that writes to a field of `Card` only reaches the payments made by card: Odeem adds that condition to the
 filter.
+
+## Several models in a collection
+
+A subclass of a model inherits its fields. By default it has a collection of its own:
+
+```python
+class Archived(Article, collection="archived_articles"):
+    reason: Attr[str]
+
+
+print(Archived.find().compile().collection)  # archived_articles
+```
+
+To keep several models in the same collection, mark a field of the base model with `Kind()`, and give each subclass its
+value:
+
+```python
+class Event(Model, collection="events"):
+    id: Attr[Annotated[Id, Generated()]]
+    kind: Attr[Annotated[str, Kind()]]
+    user: Attr[str]
+
+
+class Click(Event, kind="click"):
+    x: Attr[int]
+
+
+class Visit(Event, kind="visit"):
+    url: Attr[str]
+
+
+print(Click.find().compile().filter)  # {'kind': {'$eq': 'click'}}
+print(Event.find().where(Event.kind.in_(["click", "visit"])).compile().collection)  # events
+```
+
+- `Click` only finds, updates and deletes clicks. `Event` reaches all of them, and returns each document as a `Click` or
+  a `Visit`: use `isinstance()` to tell them apart.
+- `Event` has no documents of its own. Insert a `Click`, from a contract of `Click` or of `Event`.
+- The value is stored, so it is written by hand: renaming the class does not affect your data. It cannot be changed.
+- Import the modules of all the models before reading `Event`. A document of an unknown kind raises
+  `UnknownKindError`; it is never skipped.
+- A subclass can add fields, and change the default of an inherited one, but nothing else about it.
+- A class between the two, without `kind=`, only shares fields. A model with a kind cannot be extended.
+
+An index that only one kind declares covers just its documents. Declare one that starts with `Event.kind` if you often
+read a single kind.
 
 ## Metadata
 
