@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 from bson import Decimal128, ObjectId
 from models import Author, Note, NoteCreate, NotePatch, NoteSummary, Tag
-from odeem import Attr, BsonName, Embedded, Model, OdeemContext
+from odeem import Attr, BsonName, Contract, Embedded, Model, OdeemContext
 from odeem.errors import MultipleResultsError, NotFoundError
 from pydantic import ValidationError
 
@@ -55,6 +55,48 @@ async def test_note_lifecycle(db: OdeemContext) -> None:
             "title": "Adiós",
             "author": {"name": "Ada"},
         }
+
+
+class City(Embedded):
+    name: Attr[str]
+
+
+class Address(Embedded):
+    street: Attr[str]
+    city: Attr[City | None]
+
+
+class Person(Model, collection="people"):
+    id: Attr[str]
+    home: Attr[Address | None]
+    others: Attr[list[Address] | None]
+
+
+class CityName(Contract[City]):
+    name: str
+
+
+class AddressCity(Contract[Address]):
+    city: CityName | None
+
+
+class PersonCities(Contract[Person]):
+    home: AddressCity | None
+    others: list[AddressCity] | None
+
+
+async def test_projecting_inside_a_null_embedded_model(db: OdeemContext) -> None:
+    """MongoDB omite `home` si es null y se proyecta `home.city.name`."""
+    empty = Address(street="s", city=None)
+    full = Address(street="s", city=City(name="x"))
+    async with db:
+        await Person.insert(Person(id="a", home=None, others=None))
+        await Person.insert(Person(id="b", home=empty, others=[empty, full]))
+        rows = await Person.find().sort(Person.id.asc()).select(PersonCities).to_list()
+        assert [r.model_dump() for r in rows] == [
+            {"home": None, "others": None},
+            {"home": {"city": None}, "others": [{"city": None}, {"city": {"name": "x"}}]},
+        ]
 
 
 async def test_unknown_stored_fields_survive_updates(db: OdeemContext) -> None:
