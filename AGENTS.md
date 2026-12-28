@@ -12,6 +12,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem/src/odeem/contracts.py` | `Contract`, creation and dynamic contracts |
 | `packages/odeem/src/odeem/context.py` | `OdeemContext`, scopes and transactions |
 | `packages/odeem/src/odeem/query.py` | Builders, compilation and execution |
+| `packages/odeem/src/odeem/save.py` | `save()`, `replace()` and the diff; `state.py` keeps what was read |
 | `packages/odeem/src/odeem/codec.py` | BSON encoding |
 | `packages/odeem/tests/` | Tests; `smoke.py` checks an installed package |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |

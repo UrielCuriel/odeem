@@ -27,3 +27,5 @@ async def test_readme_example(
     assert lines[0] == "{'name': {'$eq': 'Ada'}}"
     assert '"name":"Ada"' in lines[1] and "hash" not in lines[1]
     assert "name='Ada L.' logins=1" in lines[2]
+    stored = await db.database["users"].find_one({})
+    assert stored is not None and (stored["name"], stored["logins"]) == ("Grace", 1)

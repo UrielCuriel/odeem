@@ -20,6 +20,7 @@ from .fields import (
     Id,
     Internal,
     NotPersisted,
+    Revision,
     UniqueIndex,
     UpdatedAt,
     default,
@@ -27,6 +28,7 @@ from .fields import (
 )
 from .meta import FieldMeta, ModelMeta, metadata
 from .model import Embedded, Model
+from .save import save_command
 
 __version__ = _version("odeem")
 
@@ -34,6 +36,7 @@ __all__ = [
     "__version__",
     "Attr", "BsonName", "Contract", "ContractFieldMeta", "ContractMeta", "CreatedAt",
     "Embedded", "FieldMeta", "FieldRef", "Generated", "Id", "Internal", "Model", "ModelMeta",
-    "NotPersisted", "OdeemContext", "UniqueIndex", "UpdatedAt", "contract_metadata", "default",
-    "default_factory", "materialize", "metadata", "omitted", "transaction",
+    "NotPersisted", "OdeemContext", "Revision", "UniqueIndex", "UpdatedAt", "contract_metadata",
+    "default", "default_factory", "materialize", "metadata", "omitted", "save_command",
+    "transaction",
 ]  # fmt: skip

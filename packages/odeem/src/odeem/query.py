@@ -27,6 +27,7 @@ from .errors import (
 from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import embedded_in, metadata, owner_of, query_adapter, resolve, unwrap, write_adapter
 from .model import Embedded, Model
+from .state import remember, restore
 
 type Document = dict[str, Any]
 
@@ -300,7 +301,10 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
 
 
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
-    return result.model_validate(decode(model, document))
+    loaded = result.model_validate(decode(model, document))
+    if isinstance(loaded, Model):
+        remember(loaded, document)
+    return loaded
 
 
 # --------------------------------------------------------------------------- writes
@@ -323,8 +327,10 @@ async def insert[E: Model](
         await scope.collection(model.__odeem_collection__).insert_one(
             document, session=scope.session
         )
-    # Return what was stored, e.g. with datetimes already in milliseconds.
-    return _load(model, model, document)
+        # Return what was stored, e.g. with datetimes already in milliseconds.
+        saved = _load(model, model, document)
+        scope.on_abort(lambda: restore(saved, None))
+    return saved
 
 
 @dataclass(frozen=True, slots=True)
@@ -400,6 +406,8 @@ class Update[M: Model]:
         for field in metadata(self.model).fields.values():
             if field.managed == "updated_at":
                 update.setdefault("$set", {})[field.bson_name] = utc_ms(now)
+            elif field.managed == "revision":
+                update.setdefault("$inc", {})[field.bson_name] = 1
         return UpdateCommand(
             collection=self.model.__odeem_collection__,
             filter=_filter(self.model, self.predicates),

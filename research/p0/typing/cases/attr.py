@@ -97,3 +97,9 @@ async def results() -> None:
     assert_type(Note.find().select(NoteCreate), Find[Note, NoteCreate])  # ok: S07 proyección
     assert_type(await Note.insert(NoteCreate(title="x")), Note)  # ok: C03 creación
     await Note.insert(OtherCreate(title="x"))  # error: C03 creación
+
+
+async def instance_writes(note: Note) -> None:
+    assert_type(await note.save(), bool)  # ok: P3 guardar
+    await note.save(note)  # error: P3 guardar
+    await Note.save()  # error: P3 guardar

@@ -39,6 +39,11 @@ class UpdatedAt(Marker):
 
 
 @dataclass(frozen=True, slots=True)
+class Revision(Marker):
+    """Managed counter: every write increments it, and `save()` fails if it is outdated."""
+
+
+@dataclass(frozen=True, slots=True)
 class Internal(Marker):
     """The field cannot appear in external contracts."""
 

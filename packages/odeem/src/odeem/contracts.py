@@ -325,6 +325,8 @@ def materialize[E: Model](
 
 
 def _managed_value(model: type[Model], field: FieldMeta, now: datetime) -> Any:
+    if field.managed == "revision":
+        return 1
     if field.managed != "generated":
         return now
     if field.annotation is not ObjectId:
