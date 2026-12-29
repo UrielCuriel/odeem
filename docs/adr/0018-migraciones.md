@@ -1,8 +1,7 @@
 # ADR-0018 — Migraciones de datos
 
-- Estado: propuesto, pendiente de Uriel. Uriel rechazó la primera versión (2026-12-28), por simplista y difícil de
-  aplicar de forma independiente
-- Fecha: 2026-12-29
+- Estado: aceptado por Uriel (2026-12-28)
+- Fecha: 2026-12-28
 - Evidencia: `packages/odeem-migrations/tests/`, contra MongoDB 6 y 8, en replica set y en servidor suelto; coste con
   `benchmarks/migrations.py`
 
@@ -94,7 +93,7 @@ Siguen declarados en el modelo. `indexes --create` crea los que faltan según
 
 ## Alternativas
 
-- **Una lista ordenada en el código:** fue la primera versión. Obligaba a aplicar todo en orden y a escribir un script.
+- **Una lista ordenada en el código:** fue la primera versión, y Uriel la rechazó. Obligaba a aplicar todo en orden y a escribir un script.
 - **Guardar la última posición:** si el proceso muere entre escribir un lote y guardarla, el lote se repite.
 - **Aplicar lo generado sin revisarlo:** un renombre y un borrado con un alta se ven igual al comparar modelos.
 - **Migrar al leer:** cada lectura pagaría el coste, y los filtros e índices no verían el valor nuevo.
