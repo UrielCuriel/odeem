@@ -411,25 +411,26 @@ async def test_one_process_at_a_time(anywhere: OdeemContext) -> None:
     assert await anywhere.database[runner.LOCK].count_documents({}) == 0
 
 
-async def test_expired_lock_is_taken(db: OdeemContext, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_expired_lock_is_taken(db: OdeemContext) -> None:
     async with db:
-        scope = runner.Scope(db, None)
-        monkeypatch.setattr(runner, "_LEASE", 0.2)
-        await runner._acquire(scope)
+        await runner._acquire(runner.Scope(db, None))
         with pytest.raises(MigrationLockedError):
             await migrate([Migration("0001", CENTS)])
-        await asyncio.sleep(0.3)
+        # Expire it by hand: waiting for it would depend on how fast the machine is.
+        await db.database[runner.LOCK].update_one(
+            {}, [{"$set": {"expires_at": {"$subtract": ["$$NOW", 1]}}}]
+        )
         assert await names(db, [Migration("0001", CENTS)]) == ["0001"]
 
 
 async def test_lock_is_renewed_and_its_loss_stops(
     db: OdeemContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(runner, "_LEASE", 0.4)
+    monkeypatch.setattr(runner, "_LEASE", 2)
     lock = db.database[runner.LOCK]
 
     async def long_work() -> str:
-        await asyncio.sleep(1)
+        await asyncio.sleep(2.5)  # Longer than it lasts if not renewed.
         with pytest.raises(MigrationLockedError):
             await runner._acquire(scope)
         await lock.update_one({}, {"$set": {"owner": "other"}})
