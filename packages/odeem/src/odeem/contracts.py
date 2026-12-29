@@ -65,6 +65,7 @@ class Contract[M: Embedded](BaseModel):
 
     __odeem_source__: ClassVar[type[Embedded] | None] = None
     __odeem_internal__: ClassVar[bool] = False
+    __odeem_omittable__: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls, *, internal: bool = False, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -81,10 +82,13 @@ class Contract[M: Embedded](BaseModel):
         super().__pydantic_init_subclass__(**kwargs)
         if cls.model_config.get("extra") != "forbid":
             raise InvalidContractError(f"{cls.__name__}: a contract always forbids extra fields")
+        cls.__odeem_omittable__ = tuple(
+            name for name, info in cls.model_fields.items() if info.default_factory is _omit
+        )
 
     def model_post_init(self, context: Any, /) -> None:
-        for name, value in list(self.__dict__.items()):
-            if value is OMITTED:
+        for name in self.__odeem_omittable__:
+            if self.__dict__.get(name) is OMITTED:
                 object.__delattr__(self, name)
 
     def provided(self) -> dict[str, Any]:

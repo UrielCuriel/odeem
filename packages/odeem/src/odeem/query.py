@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteError
 
-from .codec import decode, encode, utc_ms
+from .codec import decode, decode_fields, decoders_for, encode, utc_ms
 from .context import CODEC, OdeemContext, Scope, _active, operation
 from .contracts import Contract, materialize, plain
 from .errors import (
@@ -57,6 +57,7 @@ from .pages import (
     widen,
 )
 from .state import remember, restore
+from .stored import only_known_validation
 
 type Document = dict[str, Any]
 
@@ -425,7 +426,7 @@ def _load_many[M: Model](model: type[M], documents: list[RawBSONDocument]) -> li
             if root is not None:
                 model = cast("type[M]", model_of(root, document))
             missing: list[str] = []
-            entity = model.model_validate(decode(model, document, missing))
+            entity = _entity(model, document, missing)
             if missing:
                 remember(entity, document, filled=True)
             else:
@@ -434,18 +435,44 @@ def _load_many[M: Model](model: type[M], documents: list[RawBSONDocument]) -> li
     return loaded
 
 
+def _entity[M: Model](model: type[M], document: Mapping[str, Any], missing: list[str]) -> M:
+    if only_known_validation(model):
+        try:
+            data = decode(model, document, missing, lazy=True)
+            # Decoding would have dropped the unknown keys that this ignores.
+            return model.model_validate(data, extra="ignore")
+        except ValidationError:
+            # Decoding may still fix it, e.g. a Decimal128 for an integer. If not, it will say why.
+            missing.clear()
+    return model.model_validate(decode(model, document, missing))
+
+
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
     if model.__odeem_root__ is not None and result is model and model.__odeem_kind__ is None:
         model = model_of(model.__odeem_root__, document)
         result = cast("type[R]", model)
-    missing: list[str] = []
-    data = decode(model, document, missing)
-    if issubclass(result, Contract) and (repairs := _repairs(result)):
-        _repair(data, repairs)
-    loaded = result.model_validate(data)
-    if isinstance(loaded, Model):
-        remember(loaded, document, filled=bool(missing))
-    return loaded
+    if issubclass(result, Model):
+        missing: list[str] = []
+        entity = _entity(result, document, missing)
+        remember(entity, document, filled=bool(missing))
+        return entity
+    return cast("R", _reader(model, result)(document))
+
+
+@cache
+def _reader(model: type[Model], result: type[BaseModel]) -> Callable[[Mapping[str, Any]], Any]:
+    """How to load a contract. What depends only on the types is resolved once."""
+    decoders = decoders_for(model, result)
+    repairs = _repairs(result) if issubclass(result, Contract) else ()
+    validate = result.model_validate
+
+    def read(document: Mapping[str, Any]) -> Any:
+        data = decode_fields(decoders, document, [])
+        if repairs:
+            _repair(data, repairs)
+        return validate(data)
+
+    return read
 
 
 type _Repairs = tuple[tuple[str, bool, _Repairs | _ByVariant], ...]

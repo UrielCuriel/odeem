@@ -13,6 +13,7 @@ from uuid import UUID
 
 import bson
 from bson import Decimal128, Int64, ObjectId
+from pydantic import BaseModel
 
 from .context import CODEC
 from .errors import InvalidValueError, UnsupportedBsonTypeError
@@ -30,6 +31,7 @@ from .meta import (
 )
 from .model import Embedded
 from .refs import Ref
+from .stored import as_stored
 
 type Decoder = Callable[[Any, list[str]], Any]
 """Takes a stored value and the list where fields without one are recorded."""
@@ -104,15 +106,26 @@ def encode(value: Any) -> Any:
 
 
 def decode(
-    model: type[Embedded], document: Mapping[str, Any], missing: list[str] | None = None
+    model: type[Embedded],
+    document: Mapping[str, Any],
+    missing: list[str] | None = None,
+    *,
+    lazy: bool = False,
 ) -> dict[str, Any]:
     """Map BSON names and types back to the model's. Validation is a separate step.
 
     Unknown keys are ignored. Writes that would erase them look for them with `unknown_paths`.
     Fields the document lacks, at any depth, are added to `missing`: validating will fill them in.
+
+    `lazy` leaves as they are the values that Pydantic can validate so. See `stored.py`.
     """
-    missing = [] if missing is None else missing
-    decoders = _decoders(model)
+    return decode_fields(_decoders(model, lazy), document, [] if missing is None else missing)
+
+
+def decode_fields(
+    decoders: tuple[_Field, ...], document: Mapping[str, Any], missing: list[str]
+) -> dict[str, Any]:
+    """The body of `decode()`, for the fields whose decoders are given."""
     result = {
         name: value if type(value := document[bson_name]) in unchanged else decoder(value, missing)
         for name, bson_name, decoder, unchanged in decoders
@@ -135,14 +148,14 @@ def _container(tp: Any) -> Any:
 
 
 @cache
-def _decoders(model: type[Embedded]) -> tuple[_Field, ...]:
+def _decoders(model: type[Embedded], lazy: bool = False) -> tuple[_Field, ...]:
     """How to decode each field. Types are inspected here, not on every read."""
     fields = metadata(model).fields.values()
     return tuple(
         (
             f.name,
             f.bson_name,
-            _decoder(f.validation_type),
+            _decoder(f.validation_type, lazy),
             frozenset() if _enum_members(f.annotation) else _UNCHANGED,
         )
         for f in fields
@@ -183,8 +196,31 @@ def _decode_plain(value: Any, missing: list[str]) -> Any:
     return value.to_decimal() if isinstance(value, Decimal128) else value
 
 
-def _decoder(tp: Any) -> Decoder:
-    decoder = _decoder_of_contents(tp)
+@cache
+def decoders_for(model: type[Embedded], result: type[BaseModel]) -> tuple[_Field, ...]:
+    """Only those of the fields that `result` has: the others are not even in a projection."""
+    return tuple(d for d in _decoders(model) if d[0] in result.model_fields)
+
+
+def _keep(optional: tuple[str, ...]) -> Decoder:
+    if not optional:
+        return lambda value, missing: value
+
+    def keep(value: Any, missing: list[str]) -> Any:
+        for item in value if isinstance(value, list) else (value,):
+            if isinstance(item, dict):
+                for name in optional:
+                    if name not in item:
+                        missing.append(name)
+        return value
+
+    return keep
+
+
+def _decoder(tp: Any, lazy: bool = False) -> Decoder:
+    if lazy and (optional := as_stored(tp)) is not None:
+        return _keep(optional)
+    decoder = _decoder_of_contents(tp, lazy)
     if not (members := _enum_members(tp)):
         return decoder
     return lambda value, missing: (
@@ -192,7 +228,7 @@ def _decoder(tp: Any) -> Decoder:
     )
 
 
-def _decoder_of_contents(tp: Any) -> Decoder:
+def _decoder_of_contents(tp: Any, lazy: bool) -> Decoder:
     if (variants := variants_of(tp)) is not None:
         name, models = variants.bson_name, variants.models
 
@@ -201,7 +237,7 @@ def _decoder_of_contents(tp: Any) -> Decoder:
             if isinstance(value, dict) and type(kind := value.get(name)) in KINDS:
                 model = models.get(kind)
                 if model is not None:
-                    return decode(model, value, missing)
+                    return decode(model, value, missing, lazy=lazy)
             # Validation will report what is wrong with it.
             return _decode_plain(value, missing)
 
@@ -213,16 +249,16 @@ def _decoder_of_contents(tp: Any) -> Decoder:
         return lambda value, missing: _decode_identity(args[0], value, missing)
     embedded = embedded_in(base) if origin is not dict else None
     fixed = origin is tuple and len(args) > 1 and args[1] is not Ellipsis
-    positions = [_decoder(a) for a in args] if fixed else []
-    item = _decoder(args[0]) if args and not fixed else _decode_plain
-    entry = _decoder(args[1]) if len(args) == 2 else _decode_plain
+    positions = [_decoder(a, lazy) for a in args] if fixed else []
+    item = _decoder(args[0], lazy) if args and not fixed else _decode_plain
+    entry = _decoder(args[1], lazy) if len(args) == 2 else _decode_plain
     if embedded is None and not fixed and item is entry is _decode_plain:
         return _decode_plain
 
     def decoder(value: Any, missing: list[str]) -> Any:
         if isinstance(value, dict):
             if embedded is not None:
-                return decode(embedded, value, missing)
+                return decode(embedded, value, missing, lazy=lazy)
             return {k: entry(v, missing) for k, v in value.items()}
         if isinstance(value, list):
             if fixed:
