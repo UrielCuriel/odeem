@@ -14,6 +14,7 @@ How to use Odeem, one topic per page. For installation and a complete first prog
 | [Filters](filters.md) | Declare what an external client may filter and sort by (`odeem-filters`) |
 | [FastAPI](fastapi.md) | Use Odeem in an HTTP API (`odeem-adapters[fastapi]`) |
 | [Migrations](migrations.md) | Change stored documents and create indexes (`odeem-migrations`) |
+| [Seeds](seeds.md) | Add the data that must exist, everywhere or only to develop (`odeem-migrations`) |
 
 ## Running the examples
 

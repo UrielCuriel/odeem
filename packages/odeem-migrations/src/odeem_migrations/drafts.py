@@ -40,6 +40,19 @@ up = []
 '''
 
 
+_EMPTY_SEED = '''\
+"""{title}."""
+
+from odeem_migrations import Seed
+
+# Leave it empty to run it everywhere, or name where, such as ["dev", "test"].
+environments = []
+
+# Seed(Role, [Role(id="admin", name="Administrator")])
+seeds = []
+'''
+
+
 @dataclass(slots=True)
 class _Changes:
     expand: list[str] = field(default_factory=list)
@@ -55,6 +68,15 @@ def new_migration(directory: str | Path, name: str) -> Path:
     path = folder / f"{_next(folder):04}_{_slug(name)}.py"
     folder.mkdir(parents=True, exist_ok=True)
     _write(path, _EMPTY.format(title=_title(name)))
+    return path
+
+
+def new_seed(directory: str | Path, name: str) -> Path:
+    """Create an empty seed, and return its path."""
+    folder = Path(directory)
+    path = folder / f"{_slug(name)}.py"
+    folder.mkdir(parents=True, exist_ok=True)
+    _write(path, _EMPTY_SEED.format(title=_title(name)))
     return path
 
 

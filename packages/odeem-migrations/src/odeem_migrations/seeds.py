@@ -1,0 +1,319 @@
+"""Data that must exist, such as roles or examples to develop with.
+
+A seed is not a migration: it uses the current models, has no history and can be repeated. It only
+adds or updates what it declares, and never removes anything.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from itertools import batched
+from pathlib import Path
+from typing import Any
+
+from odeem import Contract, FieldRef, Model, OdeemContext, materialize, metadata
+from odeem.codec import decode, encode, same_bson, utc_ms
+from odeem.context import Document, Scope
+from pymongo.errors import BulkWriteError
+
+from .errors import DuplicateValuesError, InvalidSeedError
+from .files import description_of, load_module
+from .runner import locked, outside_transaction
+from .steps import durable
+
+_BATCH = 500
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class Seed[M: Model]:
+    """Documents of one model that must exist.
+
+    `key` has the fields that tell whether a document is already there; by default, the `id`. The
+    ones that exist are left alone, or with `update` get the fields that the seed gives. The rest
+    of their fields are kept.
+    """
+
+    model: type[M]
+    documents: Callable[[], Iterable[M | Contract[M]]]
+    key: tuple[str, ...]
+    update: bool
+
+    def __init__(
+        self,
+        model: type[M],
+        documents: Iterable[M | Contract[M]] | Callable[[], Iterable[M | Contract[M]]],
+        *,
+        key: Sequence[FieldRef[M, Any]] = (),
+        update: bool = False,
+    ) -> None:
+        """Each document is an instance or a contract, as in `Model.insert()`.
+
+        `documents` may be a function, to create them only when the seed runs.
+        """
+        for field in key:
+            if not isinstance(field, FieldRef) or field.model is not model or len(field.path) != 1:
+                raise InvalidSeedError(f"{model.__name__}: `key` is a list of its own fields")
+        names = tuple(field.path[0] for field in key) or ("id",)
+        if isinstance(documents, Iterable):
+            # A generator can be read only once, and a seed may run again.
+            kept = tuple(documents)
+
+            def create() -> Iterable[M | Contract[M]]:
+                return kept
+        else:
+            create = documents
+        for attribute, value in (
+            ("model", model),
+            ("documents", create),
+            ("key", names),
+            ("update", update),
+        ):
+            object.__setattr__(self, attribute, value)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class SeedGroup:
+    """Seeds that run together under an `id`, which is the name of their file.
+
+    With `environments`, such as `["dev", "test"]`, they only run when one of them is asked for.
+    """
+
+    id: str
+    seeds: tuple[Seed[Any], ...]
+    environments: tuple[str, ...]
+    description: str
+
+    def __init__(
+        self,
+        id: str,
+        *seeds: Seed[Any],
+        environments: Iterable[str] = (),
+        description: str = "",
+    ) -> None:
+        if not id or not seeds or not all(isinstance(seed, Seed) for seed in seeds):
+            raise InvalidSeedError(f"{id or 'A group'}: it needs an id and a list of seeds")
+        if isinstance(environments, str):
+            raise InvalidSeedError(f"{id}: `environments` is a list of names")
+        object.__setattr__(self, "id", id)
+        object.__setattr__(self, "seeds", seeds)
+        object.__setattr__(self, "environments", tuple(environments))
+        object.__setattr__(self, "description", description)
+
+
+@dataclass(frozen=True, slots=True)
+class SeedResult:
+    """What a group added and updated, and how many documents already were as it says."""
+
+    id: str
+    inserted: int
+    updated: int
+    unchanged: int
+
+
+def load_seeds(directory: str | Path) -> tuple[SeedGroup, ...]:
+    """Read every Python file of a directory, except those that start with `_`, by name.
+
+    Each one is a module with a list named `seeds`, and optionally `environments`.
+    """
+    folder = Path(directory)
+    if not folder.is_dir():
+        raise InvalidSeedError(f"There is no directory {str(folder)!r}")
+    groups = []
+    for path in sorted(folder.glob("*.py")):
+        if path.name.startswith("_"):
+            continue
+        module = load_module(path)
+        if not isinstance(module.get("seeds"), (list, tuple)):
+            raise InvalidSeedError(f"{path.name}: it needs a list named `seeds`")
+        groups.append(
+            SeedGroup(
+                path.stem,
+                *module["seeds"],
+                environments=module.get("environments", ()),
+                description=description_of(module),
+            )
+        )
+    return tuple(groups)
+
+
+def select_seeds(
+    groups: Iterable[SeedGroup], *, environment: str | None = None, only: Iterable[str] = ()
+) -> tuple[SeedGroup, ...]:
+    """Return the groups that `seed()` would run. Asking for one of another environment fails."""
+    declared = {group.id: group for group in groups}
+    fits = {
+        id: not group.environments or environment in group.environments
+        for id, group in declared.items()
+    }
+    wanted = {only} if isinstance(only, str) else set(only)
+    if unknown := sorted(wanted - declared.keys()):
+        raise InvalidSeedError(f"There is no seed {', '.join(unknown)}")
+    if wrong := sorted(id for id in wanted if not fits[id]):
+        names = ", ".join(declared[wrong[0]].environments)
+        raise InvalidSeedError(f"{wrong[0]}: it is only for the environments {names}")
+    return tuple(g for id, g in declared.items() if fits[id] and (not wanted or id in wanted))
+
+
+async def seed(
+    groups: Iterable[SeedGroup],
+    *,
+    environment: str | None = None,
+    only: Iterable[str] = (),
+    dry_run: bool = False,
+    using: OdeemContext | None = None,
+) -> tuple[SeedResult, ...]:
+    """Add what is missing, and update what the seeds say must be updated.
+
+    The groups for some environments only run if `environment` is one of them. `only` has the ids
+    to run. With `dry_run` it counts what it would do, without writing.
+    """
+    selected = select_seeds(groups, environment=environment, only=only)
+    async with outside_transaction(using) as scope:
+
+        async def work() -> tuple[SeedResult, ...]:
+            return tuple([await _run(scope, group, dry_run) for group in selected])
+
+        return await (work() if dry_run else locked(scope, work))
+
+
+async def _run(scope: Scope, group: SeedGroup, dry_run: bool) -> SeedResult:
+    inserted = updated = unchanged = 0
+    for found in group.seeds:
+        try:
+            for batch in batched(_prepare(found), _BATCH, strict=False):
+                missing, outdated = await _compare(scope, found, batch)
+                if not dry_run:
+                    await _insert(scope, found.model, missing)
+                    for id, item in outdated:
+                        await _update(scope, found.model, id, item)
+                inserted += len(missing)
+                updated += len(outdated)
+                unchanged += len(batch) - len(missing) - len(outdated)
+        except Exception as error:
+            error.add_note(f"In seed {group.id!r}, model {found.model.__name__}")
+            raise
+    return SeedResult(group.id, inserted, updated, unchanged)
+
+
+type _Key = tuple[Any, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Prepared:
+    key: _Key
+    entity: Model
+    document: Document
+    given: tuple[str, ...]
+    """Fields that the seed writes, without the identity and those that Odeem manages."""
+
+
+def _prepare(found: Seed[Any]) -> list[_Prepared]:
+    """Validate everything before writing anything."""
+    model: type[Model] = found.model
+    names = found.key
+    fields = metadata(model).fields
+    prepared: dict[_Key, _Prepared] = {}
+    now = utc_ms(datetime.now(UTC))
+    for data in found.documents():
+        if isinstance(data, Contract):
+            given = data.provided().keys() & data.model_fields_set
+            entity: Model = materialize(model, data, now=now, internal={})
+        elif type(data) is model:
+            given = data.model_fields_set
+            entity = data
+        else:
+            raise InvalidSeedError(f"{model.__name__}: a seed has its instances or contracts")
+        document = encode(model.model_validate(decode(model, encode(entity))))
+        key = tuple(document[fields[name].bson_name] for name in names)
+        # A generated key would be another one in the next run, and add the document again.
+        if None in key or not given.issuperset(names):
+            raise InvalidSeedError(
+                f"{model.__name__}: give every document a value for {', '.join(names)}, or tell "
+                "in `key` which fields identify it"
+            )
+        try:
+            repeated = key in prepared
+        except TypeError:
+            raise InvalidSeedError(
+                f"{model.__name__}: a list or a document cannot be a key"
+            ) from None
+        if repeated:
+            raise InvalidSeedError(f"{model.__name__}: two documents have the same key")
+        written = tuple(
+            name
+            for name, field in fields.items()
+            if name in given and name != "id" and field.managed is None
+        )
+        prepared[key] = _Prepared(key, entity, document, written)
+    return list(prepared.values())
+
+
+async def _compare(
+    scope: Scope, found: Seed[Any], batch: Sequence[_Prepared]
+) -> tuple[list[Document], list[tuple[Any, _Prepared]]]:
+    """Return the documents to insert, and the stored ids to update with what they need."""
+    model: type[Model] = found.model
+    fields = metadata(model).fields
+    paths = [fields[name].bson_name for name in found.key]
+    if len(paths) == 1:
+        query: Document = {paths[0]: {"$in": [item.key[0] for item in batch]}}
+    else:
+        query = {
+            "$or": [
+                {path: {"$eq": value} for path, value in zip(paths, item.key, strict=True)}
+                for item in batch
+            ]
+        }
+    projection = None if found.update else dict.fromkeys(paths, 1)
+    stored: dict[tuple[Any, ...], Document] = {}
+    collection = durable(scope, model.__odeem_collection__)
+    async with collection.find(query, projection) as cursor:
+        async for document in cursor:
+            key = tuple(document.get(path) for path in paths)
+            if any(isinstance(value, (list, dict)) for value in key):
+                continue  # MongoDB also matches a list that contains the value.
+            if found.update and key in stored:
+                raise InvalidSeedError(
+                    f"{model.__name__}: several stored documents have the same "
+                    f"{', '.join(found.key)}, so it is not clear which one to update"
+                )
+            stored[key] = document
+    missing = [item.document for item in batch if item.key not in stored]
+    outdated = []
+    if found.update:
+        for item in batch:
+            before = stored.get(item.key)
+            if before is not None and any(
+                name not in before or not same_bson(before[name], item.document[name])
+                for name in (fields[field].bson_name for field in item.given)
+            ):
+                outdated.append((before["_id"], item))
+    return missing, outdated
+
+
+async def _insert(scope: Scope, model: type[Model], documents: list[Document]) -> None:
+    if not documents:
+        return
+    try:
+        await durable(scope, model.__odeem_collection__).insert_many(documents, ordered=False)
+    except BulkWriteError as error:
+        failed = [e for e in (error.details or {}).get("writeErrors", ()) if e.get("code") == 11000]
+        if not failed:
+            raise
+        fields = ", ".join(failed[0].get("keyPattern", {})) or "a unique index"
+        # Without the cause, whose message has the repeated value.
+        raise DuplicateValuesError(
+            f"{model.__name__}: {len(failed)} documents repeat the value of {fields}, which is "
+            "not the key of the seed; the others were added"
+        ) from None
+
+
+async def _update(scope: Scope, model: type[Any], id: Any, item: _Prepared) -> None:
+    """Change it as the application would, so that its revision and dates are kept right."""
+    identity = decode(model, {"_id": id})["id"]
+    current = await model.find().where(model.id.eq(identity)).one(using=scope.context)
+    for name in item.given:
+        setattr(current, name, getattr(item.entity, name))
+    await current.save(using=scope.context)

@@ -81,7 +81,7 @@ async def inspect_migrations(
     unless an index covers the filter of the step.
     """
     declared = sort_migrations(migrations)
-    async with _outside_transaction(using) as scope:
+    async with outside_transaction(using) as scope:
         history = await _history(scope)
         found = []
         for migration in declared:
@@ -120,7 +120,7 @@ async def migrate(
         _check_confirmed({m.id: m.steps for m in pending}, confirmed)
         return pending
 
-    async with _outside_transaction(using) as scope:
+    async with outside_transaction(using) as scope:
         # Without anything to do, which is the usual case, this is a single read.
         if not choose(await _history(scope)):
             return ()
@@ -129,7 +129,7 @@ async def migrate(
             # Read again: another process may have finished before this one took the lock.
             return tuple([await _apply(scope, m) for m in choose(await _history(scope))])
 
-        return await _locked(scope, work)
+        return await locked(scope, work)
 
 
 async def revert(
@@ -151,7 +151,7 @@ async def revert(
     down = migration.down
     _check_confirmed({id: down}, _ids(confirm))
 
-    async with _outside_transaction(using) as scope:
+    async with outside_transaction(using) as scope:
 
         async def work() -> MigrationResult:
             history = await _history(scope)
@@ -168,7 +168,7 @@ async def revert(
             await collection.delete_one({"_id": id})
             return MigrationResult(id, changed)
 
-        return await _locked(scope, work)
+        return await locked(scope, work)
 
 
 async def _apply(scope: Scope, migration: Migration) -> MigrationResult:
@@ -201,7 +201,7 @@ async def _run_steps(scope: Scope, id: str, steps: Iterable[Step]) -> tuple[int,
 
 
 @asynccontextmanager
-async def _outside_transaction(using: OdeemContext | None) -> AsyncGenerator[Scope]:
+async def outside_transaction(using: OdeemContext | None) -> AsyncGenerator[Scope]:
     async with operation(using) as scope:
         if scope.session is not None:
             raise TransactionError("Migrations cannot run inside a transaction")
@@ -314,7 +314,7 @@ async def _heartbeat(scope: Scope, owner: str) -> None:
         renewed = started
 
 
-async def _locked[T](scope: Scope, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
+async def locked[T](scope: Scope, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
     owner = await _acquire(scope)
     try:
         return await _with_heartbeat(scope, owner, work())

@@ -11,6 +11,10 @@ class InvalidMigrationError(MigrationError):
     """A migration is declared in a way that cannot run."""
 
 
+class InvalidSeedError(MigrationError):
+    """A seed is declared in a way that cannot run, or that would not be repeatable."""
+
+
 class ChangedMigrationError(MigrationError):
     """A migration was edited after it finished in this database."""
 
@@ -40,4 +44,4 @@ class IndexConflictError(MigrationError):
 
 
 class DuplicateValuesError(MigrationError):
-    """A unique index cannot be created because documents repeat its value."""
+    """Documents repeat the value of a unique index, so it or they cannot be added."""

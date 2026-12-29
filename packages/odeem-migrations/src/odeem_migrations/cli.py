@@ -17,14 +17,15 @@ from pymongo import AsyncMongoClient
 from pymongo.errors import ConfigurationError, PyMongoError
 
 from .check import check_documents
-from .drafts import draft_migrations, new_migration
+from .drafts import draft_migrations, new_migration, new_seed
 from .errors import InvalidMigrationError
 from .indexes import create_indexes
 from .migration import Migration, load_migrations, required_by
 from .models import import_models
 from .runner import MigrationResult, inspect_migrations, migrate, revert
+from .seeds import SeedGroup, load_seeds, seed, select_seeds
 
-_SETTINGS = {"directory", "database", "url-env", "models"}
+_SETTINGS = {"directory", "seeds", "database", "url-env", "models"}
 
 
 def main(arguments: Sequence[str] | None = None) -> int:
@@ -44,17 +45,20 @@ def main(arguments: Sequence[str] | None = None) -> int:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="odeem-migrations",
-        description="Data migrations for MongoDB. Settings: [tool.odeem-migrations] in "
-        "pyproject.toml, with directory, database, url-env and models.",
+        description="Data migrations and seeds for MongoDB. Settings: [tool.odeem-migrations] in "
+        "pyproject.toml, with directory, seeds, database, url-env and models.",
     )
     parser.add_argument("--directory", help="where the migrations are (default: migrations)")
+    parser.add_argument("--seeds", help="where the seeds are (default: seeds)")
     parser.add_argument("--url", help="MongoDB URL (default: the variable MONGODB_URL)")
     parser.add_argument("--database", help="default: the one in the settings or in the URL")
     commands = parser.add_subparsers(dest="command", required=True)
 
-    new = commands.add_parser("new", help="create a migration")
+    new = commands.add_parser("new", help="create a migration, or a seed")
     new.add_argument("name")
-    new.add_argument("--from-models", action="store_true", help="draft what the models changed")
+    kind = new.add_mutually_exclusive_group()
+    kind.add_argument("--seed", action="store_true", help="create a seed instead")
+    kind.add_argument("--from-models", action="store_true", help="draft what the models changed")
 
     status = commands.add_parser("status", help="show what is applied and what is pending")
     status.add_argument("--count", action="store_true", help="count the pending documents")
@@ -68,6 +72,11 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--confirm", action="append", default=[], metavar="ID", help="it may remove data"
         )
+
+    sow = commands.add_parser("seed", help="add the data that must exist")
+    sow.add_argument("ids", nargs="*", metavar="id")
+    sow.add_argument("--env", help="also run the seeds that are only for this environment")
+    sow.add_argument("--dry-run", action="store_true", help="count what it would do")
 
     check = commands.add_parser("check", help="find documents that the models cannot read")
     check.add_argument("--sample", type=int, help="read only this many of each collection")
@@ -89,8 +98,9 @@ def _settings() -> dict[str, Any]:
 
 async def _run(options: argparse.Namespace, settings: dict[str, Any]) -> int:
     directory = Path(options.directory or settings.get("directory", "migrations"))
+    seeds = Path(options.seeds or settings.get("seeds", "seeds"))
     if options.command == "new":
-        return _new(options, directory, settings)
+        return _new(options, directory, seeds, settings)
 
     variable = settings.get("url-env", "MONGODB_URL")
     url = options.url or os.environ.get(variable)
@@ -98,7 +108,9 @@ async def _run(options: argparse.Namespace, settings: dict[str, Any]) -> int:
         raise InvalidMigrationError(f"Set the variable {variable}, or pass --url")
     # Read before connecting, so that a mistake in a file shows at once.
     models = _models(settings) if options.command in ("check", "indexes") else ()
-    migrations = () if models else load_migrations(directory)
+    groups = load_seeds(seeds) if options.command == "seed" else ()
+    uses_migrations = options.command in ("status", "up", "down")
+    migrations = load_migrations(directory) if uses_migrations else ()
     client: AsyncMongoClient[dict[str, Any]] = AsyncMongoClient(url)
     async with client:
         name = options.database or settings.get("database")
@@ -116,6 +128,8 @@ async def _run(options: argparse.Namespace, settings: dict[str, Any]) -> int:
                     result = await revert(migrations, options.id, confirm=options.confirm)
                     _show("reverted", result)
                     return 0
+                case "seed":
+                    return await _seed(groups, options)
                 case "check":
                     return await _check(models, options.sample)
                 case _:
@@ -130,8 +144,12 @@ def _models(settings: dict[str, Any]) -> tuple[type[Model], ...]:
     return import_models(modules)
 
 
-def _new(options: argparse.Namespace, directory: Path, settings: dict[str, Any]) -> int:
-    if options.from_models:
+def _new(
+    options: argparse.Namespace, directory: Path, seeds: Path, settings: dict[str, Any]
+) -> int:
+    if options.seed:
+        created: tuple[Path, ...] = (new_seed(seeds, options.name),)
+    elif options.from_models:
         created = draft_migrations(directory, options.name, _models(settings))
         if not created:
             print(f"Nothing to migrate. {directory / 'models.json'} is up to date.")
@@ -178,6 +196,20 @@ async def _up(migrations: Sequence[Migration], options: argparse.Namespace) -> i
 
 def _show(action: str, result: MigrationResult) -> None:
     print(f"{action:9} {result.id}  {sum(result.changed)} changed")
+
+
+async def _seed(groups: Sequence[SeedGroup], options: argparse.Namespace) -> int:
+    selected = select_seeds(groups, environment=options.env, only=options.ids)
+    if not options.ids:
+        for group in groups:
+            if group not in selected:
+                print(f"skipped   {group.id}  only for {', '.join(group.environments)}")
+    for result in await seed(selected, environment=options.env, dry_run=options.dry_run):
+        print(
+            f"{'would run' if options.dry_run else 'seeded':9} {result.id}  "
+            f"{result.inserted} added, {result.updated} updated, {result.unchanged} unchanged"
+        )
+    return 0
 
 
 async def _check(models: Sequence[type[Model]], sample: int | None) -> int:

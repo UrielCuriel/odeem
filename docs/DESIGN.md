@@ -160,7 +160,7 @@ Las versiones de uv, su backend y las herramientas de CI se fijarán al iniciali
 | `odeem` | `odeem` | Núcleo, contratos, contexto y MongoDB | P0–P4 |
 | `odeem-filters` | `odeem_filters` | Filtros externos, sin framework ([ADR-0013](adr/0013-filtros-externos.md)) | P5 |
 | `odeem-adapters` | `odeem_adapters` | Un módulo y un extra por framework, como `[fastapi]` ([ADR-0014](adr/0014-adaptadores-de-frameworks.md)) | P5 |
-| `odeem-migrations` | `odeem_migrations` | Migraciones de datos y su comando ([ADR-0018](adr/0018-migraciones.md)) | P6 |
+| `odeem-migrations` | `odeem_migrations` | Migraciones de datos, seeds y su comando ([ADR-0018](adr/0018-migraciones.md)) | P6 |
 | `odeem-codegen` | `odeem_codegen` | Generación estática optativa | P6, condicionado a resultados P0 |
 
 Las extensiones dependen del núcleo, no al revés; se prohíben ciclos. Una extensión puede evolucionar y publicar versiones independientemente del núcleo, declarando los rangos de compatibilidad correspondientes. Sus nombres de distribución y disponibilidad en PyPI se comprobarán antes de publicar.

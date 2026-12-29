@@ -5,6 +5,8 @@ continued and reverted on its own. Install it with `pip install --pre odeem-migr
 
 You may not need one: a new field with a default can be read from old documents without touching them.
 
+To add data that must exist, such as roles or examples, use a [seed](seeds.md) instead.
+
 ## Set it up
 
 ```toml
@@ -17,11 +19,12 @@ models = ["shop.models"]
 | Setting | Meaning | Default |
 | --- | --- | --- |
 | `directory` | Where the migrations are | `migrations` |
+| `seeds` | Where the [seeds](seeds.md) are | `seeds` |
 | `database` | Name of the database | The one in the URL |
 | `url-env` | Environment variable with the MongoDB URL | `MONGODB_URL` |
 | `models` | Modules with your models, for `check`, `indexes` and `new --from-models` | |
 
-`--directory`, `--database` and `--url` replace them for one run.
+`--directory`, `--seeds`, `--database` and `--url` replace them for one run.
 
 ## The command
 

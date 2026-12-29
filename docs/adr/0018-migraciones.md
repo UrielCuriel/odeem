@@ -1,6 +1,7 @@
-# ADR-0018 — Migraciones de datos
+# ADR-0018 — Migraciones de datos y seeds
 
-- Estado: aceptado por Uriel (2026-12-28)
+- Estado: migraciones aceptadas por Uriel (2026-12-28). Los seeds los pidió después (2026-12-29); su diseño está
+  pendiente de su aprobación
 - Fecha: 2026-12-28
 - Evidencia: `packages/odeem-migrations/tests/`, contra MongoDB 6 y 8, en replica set y en servidor suelto; coste con
   `benchmarks/migrations.py`
@@ -91,11 +92,41 @@ Siguen declarados en el modelo. `indexes --create` crea los que faltan según
 único puede necesitar los datos ya corregidos. MongoDB
 [bloquea la colección sólo al principio y al final](https://www.mongodb.com/docs/manual/core/index-creation/).
 
+### Seeds: aparte de las migraciones
+
+Una migración cambia lo que ya está guardado. Un seed añade datos que deben existir, como los roles o unos ejemplos para
+desarrollar. Comparten paquete, conexión y bloqueo, y nada más: `up` nunca ejecuta seeds, ni `seed` migraciones.
+
+```python
+# seeds/roles.py
+environments = []        # en todas partes; ["dev", "test"] sólo ahí
+seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
+```
+
+| | Migración | Seed |
+| --- | --- | --- |
+| Carpeta y comando | `migrations/`, `up` y `down` | `seeds/`, `seed` |
+| Repetición | Una vez por base, con historial | Las que hagan falta, sin historial |
+| Modelos | No los usa | Usa los actuales y valida con ellos |
+| Vuelta atrás | `down` | Nunca borra |
+
+- **Entornos:** un seed de `dev` sólo se ejecuta con `--env dev`. Sin `--env`, el comando avisa de los que omite. Así los
+  datos de ejemplo no llegan a producción por descuido.
+- **Si el documento ya existe**, se deja como está, porque alguien pudo cambiarlo. Con `update=True` recibe los campos que
+  da el seed y conserva el resto; la revisión y las fechas las sigue llevando Odeem.
+- **Identidad:** el `id`, o los campos de `key` si el `id` es generado. Sin una identidad estable el seed falla, porque
+  cada ejecución duplicaría los datos.
+- Se valida todo antes de escribir.
+
 ## Alternativas
 
-- **Una lista ordenada en el código:** fue la primera versión, y Uriel la rechazó. Obligaba a aplicar todo en orden y a escribir un script.
+- **Una lista ordenada en el código:** fue la primera versión, y Uriel la rechazó. Obligaba a aplicar todo en orden y a
+  escribir un script.
 - **Guardar la última posición:** si el proceso muere entre escribir un lote y guardarla, el lote se repite.
 - **Aplicar lo generado sin revisarlo:** un renombre y un borrado con un alta se ven igual al comparar modelos.
+- **Seeds como un paso más de las migraciones:** se ejecutarían una sola vez, en todos los entornos, y una migración antigua
+  dependería de los modelos actuales.
+- **Guardar qué seeds se ejecutaron:** no diría si los datos siguen ahí. Se mira la base.
 - **Migrar al leer:** cada lectura pagaría el coste, y los filtros e índices no verían el valor nuevo.
 
 ## Rendimiento
@@ -112,6 +143,8 @@ Siguen declarados en el modelo. `indexes --create` crea los que faltan según
 
 - `Transform` cuesta 1,9 veces más. Casi todo es la condición que evita pisar un cambio simultáneo: MongoDB pasa de unos
   28 a 52 µs por documento.
+- Un seed de 10 000 documentos tarda 0,16 s en añadirlos, frente a 0,03 s de `insert_many` sin validar, y 0,11 s cuando ya
+  existen. Actualizar cuesta unos 2 ms por documento cambiado, porque cada uno se guarda con `save()`.
 - Sin nada pendiente, `migrate()` es una sola lectura: 0,4 ms.
 - Quien no instale el paquete no paga nada: el núcleo no cambia.
 
@@ -121,4 +154,5 @@ Siguen declarados en el modelo. `indexes --create` crea los que faltan según
 - Las restricciones nuevas, como una longitud máxima, no aparecen en el borrador. Las detecta `check`.
 - `AddField`, `Rename` y `DropField` no entran en listas: ahí se usa `Transform`.
 - Lo que el código antiguo escriba después no se migra. Se puede ver con `check`.
-- No se sube `Revision()` ni se cambia `UpdatedAt()`.
+- Una migración no sube `Revision()` ni cambia `UpdatedAt()`.
+- Quitar un documento de un seed no lo borra de la base.

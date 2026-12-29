@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
-import inspect
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from hashlib import sha256
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 from bson import encode
 from odeem.context import CODEC
 
 from .errors import InvalidMigrationError
+from .files import description_of, load_module
 from .steps import Step
 
 FILE = re.compile(r"\d+_\w+\.py")
@@ -80,14 +79,7 @@ def load_migrations(directory: str | Path) -> tuple[Migration, ...]:
 
 
 def _load(path: Path) -> Migration:
-    spec = spec_from_file_location(f"odeem_migrations_files.{path.stem}", path)
-    assert spec is not None and spec.loader is not None
-    loaded = module_from_spec(spec)
-    try:
-        spec.loader.exec_module(loaded)
-    except InvalidMigrationError as error:
-        raise InvalidMigrationError(f"{path.name}: {error}") from error
-    module = vars(loaded)
+    module = load_module(path)
     if not isinstance(module.get("up"), (list, tuple)):
         raise InvalidMigrationError(f"{path.name}: it needs a list of steps named `up`")
     return Migration(
@@ -95,7 +87,7 @@ def _load(path: Path) -> Migration:
         *module["up"],
         requires=module.get("requires", ()),
         down=module.get("down"),
-        description=inspect.cleandoc(module.get("__doc__") or "").partition("\n")[0],
+        description=description_of(module),
     )
 
 

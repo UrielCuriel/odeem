@@ -1,7 +1,7 @@
 # odeem-migrations
 
-Data migrations for MongoDB, on top of [Odeem](https://github.com/UrielCuriel/odeem/tree/main/packages/odeem). Each one
-is a file that is applied, continued and reverted on its own. It is an alpha, like Odeem itself.
+Data migrations and seeds for MongoDB, on top of [Odeem](https://github.com/UrielCuriel/odeem/tree/main/packages/odeem). Each
+migration is a file that is applied, continued and reverted on its own. It is an alpha, like Odeem itself.
 
 ```bash
 pip install --pre odeem-migrations
@@ -58,3 +58,24 @@ down = [
 - Only one process migrates a database at a time.
 - Everything is also a Python function: `migrate()`, `revert()`, `inspect_migrations()`, `check_documents()`.
 - Nothing runs on import, on connection or on the first query.
+
+## Seeds
+
+Data that must exist, such as roles or examples, is kept apart from migrations, in `seeds/`:
+
+```python
+# seeds/roles.py
+from odeem_migrations import Seed
+from shop.models import Role
+
+environments = []  # or ["dev", "test"], to run only there
+
+seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
+```
+
+```bash
+odeem-migrations seed             # add what is missing
+odeem-migrations seed --env dev   # and what is only for that environment
+```
+
+It can be repeated, and leaves the documents that exist as they are unless you ask to update them.
