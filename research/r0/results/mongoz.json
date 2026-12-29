@@ -1,0 +1,234 @@
+{
+ "library": "mongoz",
+ "environment": {
+  "python": "3.14.6",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "mongoz": "0.15.0",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "cases": {
+  "R01": {
+   "title": "Complete model, valid/invalid, without MongoDB",
+   "facts": {
+    "valid": "ok: Plain(id=None)",
+    "valid_with_dates": "ok: Note(id=None)",
+    "invalid": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+   }
+  },
+  "R02": {
+   "title": "Public metadata without a connection",
+   "facts": {
+    "fields": {
+     "id": [
+      "mongoz.core.db.fields.core.ObjectId | None",
+      "_id"
+     ],
+     "title": [
+      "<class 'str'>",
+      "title"
+     ],
+     "body": [
+      "str | None",
+      "body"
+     ],
+     "internal_tag": [
+      "str | None",
+      "itag"
+     ],
+     "status": [
+      "str | None",
+      "status"
+     ],
+     "info": [
+      "__main__.Meta_ | None",
+      "info"
+     ],
+     "created_at": [
+      "datetime.datetime | None",
+      "created_at"
+     ],
+     "updated_at": [
+      "datetime.datetime | None",
+      "updated_at"
+     ]
+    },
+    "collection": "ok: 'notes'",
+    "indexes": "ok: ['code_a', 'code_b']"
+   }
+  },
+  "R04": {
+   "title": "Same model in two databases at once",
+   "facts": {
+    "using()": {
+     "r0_a": [
+      "in r0_a"
+     ],
+     "r0_b": [
+      "in r0_b"
+     ]
+    },
+    "ambient_context": "no: using() must be passed on in each query"
+   }
+  },
+  "R06": {
+   "title": "Inspecting a filter/update without running it",
+   "facts": {
+    "internal_filter": "ok: [{'$match': {'itag': {$eq: 'x'}}}]",
+    "Q": "ok: <mongoz.core.db.querysets.expressions.Expression object at 0x7f9a205f3390>",
+    "value_of_wrong_type": "FieldDefinitionError: Field 'info' has no document relation",
+    "missing_field": "ok: [{'$match': {'titel': {$eq: 'a'}}}]"
+   }
+  },
+  "R07": {
+   "title": "Two fields in one update",
+   "facts": {
+    "update": {
+     "$set": {
+      "title": "t1",
+      "body": "b1"
+     }
+    },
+    "final": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b7284c')",
+     "title": "t1",
+     "body": "b1"
+    },
+    "missing_field": "InvalidKeyError: Unknown or immutable update field 'titel' for Plain",
+    "wrong_type": "ValidationError: 1 validation error for Plain\ntitle\n  Input should be a valid string [type=string_type, input_value=5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type",
+    "alias": "ok: Note(id=6b2d7e5dae9490fa28b7284d)",
+    "update_with_alias": [
+     {
+      "$set": {
+       "itag": "z"
+      }
+     }
+    ]
+   }
+  },
+  "R08": {
+   "title": "Disjoint changes from two readers, and unknown fields",
+   "facts": {
+    "default_save": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b7284f')",
+     "title": "t",
+     "body": "from B",
+     "other_service": 1
+    },
+    "update_by_fields": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b7284f')",
+     "title": "A2",
+     "body": "B2",
+     "other_service": 1
+    },
+    "save_of_a_deleted_document": "DocumentNotFound: Document not found."
+   }
+  },
+  "R09": {
+   "title": "Partial indexes with the same keys",
+   "facts": {
+    "plan": "ok: IndexPlan(entries=(IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_a', reason='declared index is missing', desired=Index({'code': <Order.ASCENDING: 1>}, partialFilterExpression={'kind': 'a'}, name='code_a', background=False, sparse=False, unique=True), existing=None), IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_b', reason='declared index is missing', desir",
+    "check_indexes": "ok: IndexPlan(entries=(IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_a', reason='declared index is missing', desired=Index({'code': <Order.ASCENDING: 1>}, partialFilterExpression={'kind': 'a'}, name='code_a', background=False, sparse=False, unique=True), existing=None), IndexPlanEntry(action=<IndexAction.CREATE: 'create'>, name='code_b', reason='declared index is missing', desir",
+    "on_the_server": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ],
+    "log_warnings": []
+   }
+  },
+  "R10": {
+   "title": "Managed dates and encoding",
+   "facts": {
+    "on_create": {
+     "_id": "ObjectId('6b2d7e5dae9490fa28b72852')",
+     "title": "a",
+     "body": "",
+     "itag": "default",
+     "status": "new",
+     "info": {
+      "source": "web",
+      "rating": 0
+     },
+     "created_at": "datetime.datetime(2026, 12, 24, 20, 19, 41, 708000)",
+     "updated_at": "datetime.datetime(2026, 12, 24, 20, 19, 41, 708000)"
+    },
+    "document.update()": "does NOT update updated_at",
+    "query.update()": "does NOT update updated_at",
+    "save()": "does NOT update updated_at",
+    "time_-06:00_read": "datetime.datetime(2026, 1, 1, 18, 0)"
+   }
+  },
+  "R12": {
+   "title": "Filter, sort, projection and count with an alias",
+   "facts": {
+    "filter_with_alias": [
+     "n4",
+     "n2"
+    ],
+    "count": 3,
+    "commands": [
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": {
+          "$eq": "a"
+         }
+        }
+       },
+       {
+        "$sort": {
+         "title": -1
+        }
+       },
+       {
+        "$limit": 2
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": {
+          "$eq": "a"
+         }
+        }
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     }
+    ]
+   }
+  },
+  "R13": {
+   "title": "find_one_and_update",
+   "facts": {
+    "method": "not exposed; collection.driver is used"
+   }
+  },
+  "R14": {
+   "title": "Real transaction and rollback",
+   "facts": {
+    "left_after_rollback": [
+     "forgot the session"
+    ]
+   }
+  }
+ }
+}

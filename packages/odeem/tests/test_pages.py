@@ -1,4 +1,4 @@
-"""P4: conteo, orden total y paginación por cursor (A18)."""
+"""P4: count, total order and cursor pagination (A18)."""
 
 import base64
 import itertools
@@ -108,7 +108,7 @@ def test_unsupported_orders_and_sizes() -> None:
 
 
 async def test_every_page_follows_the_order_of_the_server(db: OdeemContext) -> None:
-    """Con empates, null, claves ausentes y NaN, las páginas suman lo mismo que la lista."""
+    """With ties, null, missing keys and NaN, the pages add up to the same as the list."""
     missing = object()
     prices = [missing, None, math.nan, Decimal128("NaN"), -math.inf, 1, 1.5, Int64(1), math.inf]
     prices.append(Decimal128("1.25"))
@@ -150,7 +150,7 @@ async def test_every_page_follows_the_order_of_the_server(db: OdeemContext) -> N
 
 
 async def test_a_page_reads_only_what_it_returns(db: OdeemContext) -> None:
-    """Con el índice adecuado, el coste no crece con la posición ni con lo que queda detrás."""
+    """With the right index, the cost grows neither with the position nor with what is left."""
     rows = db.database["items"]
     start = [{"_id": n, "when": NOW + timedelta(n // 2), "price": n % 9} for n in range(3000)]
     await rows.insert_many([{**row, "state": "on"} for row in start])
@@ -197,7 +197,7 @@ async def test_changes_between_pages(db: OdeemContext) -> None:
             await Item.insert(Item(id=number, name="x"))
         query = Item.find().sort(Item.name.asc())
         first = await query.page(2)
-        # Se borra el documento del cursor y se inserta uno antes: con skip se repetiría.
+        # The cursor's document is deleted and one is inserted before it: skip would repeat.
         await Item.delete().where(Item.id.eq(2)).one()
         await Item.insert(Item(id=1, name="x"))
         await Item.insert(Item(id=3, name="x"))
@@ -215,7 +215,7 @@ async def test_projection_does_not_need_the_sort_fields(db: OdeemContext) -> Non
         assert names == [ItemName(name=f"n{n}") for n in (3, 2, 1, 0)]
         zones = await walk(by_city.select(ItemZone), 3)
         assert [z.origin.zone for z in zones] == [3, 2, 1, 0]
-        # Una entidad leída por página se puede guardar.
+        # An entity read through a page can be saved.
         item = (await by_city.page(1)).items[0]
         item.name = "new"
         assert await item.save() is True
@@ -235,7 +235,7 @@ async def test_cursors_from_a_client_are_not_trusted(db: OdeemContext) -> None:
     good = bson.decode(base64.urlsafe_b64decode(cursor + "=="))
     bad = [
         "",
-        "ñ",
+        "é",
         "a",
         "!!!!",
         cursor[:-6],

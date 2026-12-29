@@ -1,0 +1,115 @@
+{
+ "library": "pymongo_pydantic",
+ "environment": {
+  "python": "3.14.6",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "fastapi": "0.168.4",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "cases": {
+  "R01": {
+   "title": "Complete model, valid/invalid, without MongoDB",
+   "facts": {
+    "valid": "ok: Note(id=ObjectId('6b2d7d9c5e5b40e1fdc55ad3'), title='Hello', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 16, 28, 929922, tzinfo=datetime.timezone.utc))",
+    "invalid": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+   }
+  },
+  "R02": {
+   "title": "Public metadata without a connection",
+   "facts": {
+    "path": "meta.rating",
+    "alias": "itag",
+    "constraints": "[MinLen(min_length=1), MaxLen(max_length=80)]"
+   }
+  },
+  "R03": {
+   "title": "Contracts with create_model",
+   "facts": {
+    "inherited_constraint": 422,
+    "internal_field_rejected": 422,
+    "patch_omitted": {
+     "body": "b"
+    },
+    "patch_null_not_allowed": 422,
+    "openapi": {
+     "NoteCreate": [
+      "body",
+      "title"
+     ],
+     "NotePatch": [
+      "body",
+      "title"
+     ]
+    }
+   }
+  },
+  "R04": {
+   "title": "Same model in two databases at once",
+   "facts": {
+    "concurrent": {
+     "r0_a": [
+      "in r0_a"
+     ],
+     "r0_b": [
+      "in r0_b"
+     ]
+    },
+    "without_scope": "RuntimeError: Note: no active scope"
+   }
+  },
+  "R06": {
+   "title": "Inspecting a filter without running it",
+   "facts": {
+    "filter": "ok: {'itag': 'x', 'meta.rating': 3}",
+    "missing_field": "KeyError: 'titel'",
+    "value_of_wrong_type": "ok: {'meta.rating': 'not int'}"
+   }
+  },
+  "R08": {
+   "title": "Disjoint changes",
+   "facts": {
+    "final": {
+     "title": "from A",
+     "body": "from B",
+     "other_service": 1
+    },
+    "deleted_document": "ok: None"
+   }
+  },
+  "R09": {
+   "title": "Partial indexes with the same keys",
+   "facts": {
+    "on_the_server": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ]
+   }
+  },
+  "R12": {
+   "title": "Filter, sort and count with an alias",
+   "facts": {
+    "titles": [
+     "n4",
+     "n2"
+    ]
+   }
+  },
+  "R13": {
+   "title": "find_one_and_update and concurrent claiming",
+   "facts": {
+    "won": 10,
+    "distinct": 10
+   }
+  },
+  "R14": {
+   "title": "Transaction with the session in the scope",
+   "facts": {
+    "left_after_rollback": [],
+    "standalone": "OperationFailure: Transaction numbers are only allowed on a replica set member or mongos, full error: {'ok': 0.0, 'errmsg': 'Transaction numbers are only allowed on a replica set member or mongos', 'code': 20, 'codeName': 'IllegalOperation'}"
+   }
+  }
+ }
+}

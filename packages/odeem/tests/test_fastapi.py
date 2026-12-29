@@ -1,4 +1,4 @@
-"""R2: los contratos declarados funcionan como modelos normales de FastAPI."""
+"""R2: declared contracts work as normal FastAPI models."""
 
 from datetime import UTC, datetime
 

@@ -1,6 +1,6 @@
-"""MongoDB real. Sin las variables, las pruebas de integración se omiten.
+"""A real MongoDB. Without the variables, the integration tests are skipped.
 
-ODEEM_MONGO_RS: replica set (admite transacciones). ODEEM_MONGO_STANDALONE: servidor suelto.
+ODEEM_MONGO_RS: replica set (supports transactions). ODEEM_MONGO_STANDALONE: standalone server.
 """
 
 import os
@@ -15,7 +15,7 @@ from pymongo import AsyncMongoClient
 async def _database(variable: str) -> AsyncIterator[OdeemContext]:
     url = os.environ.get(variable)
     if not url:
-        pytest.skip(f"define {variable} para esta prueba")
+        pytest.skip(f"set {variable} for this test")
     client: AsyncMongoClient = AsyncMongoClient(url, serverSelectionTimeoutMS=3000)
     name = f"odeem_test_{uuid4().hex[:12]}"
     try:

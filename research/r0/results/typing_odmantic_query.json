@@ -1,0 +1,51 @@
+{
+ "library": "odmantic_query",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "does NOT match: Type of \"find\" is partially unknown",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Argument type is unknown",
+   "mypy_strict": "matches: error: \"type[Note]\" has no attribute \"titel\"  [attr-defined]",
+   "ty": "does NOT match"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Type of \"find\" is partially unknown",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T8": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Type of \"find\" is partially unknown",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Type of \"find\" is partially unknown",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

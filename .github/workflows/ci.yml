@@ -24,7 +24,7 @@ jobs:
       - run: uv run pyright
       - run: uv run mypy
       - run: uv run ty check packages/*/src
-      - name: Matriz de tipado
+      - name: Typing matrix
         run: uv run python research/p0/typing/run.py --strict
 
   test:
@@ -47,10 +47,10 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       - run: uv sync --all-packages --locked
-      - name: Instalar las versiones mínimas declaradas
+      - name: Install the declared minimum versions
         if: matrix.deps == 'lowest'
         run: uv pip install annotated-types==0.7.0 pydantic==2.12.5 pymongo==4.15.2
-      - name: Iniciar MongoDB
+      - name: Start MongoDB
         env:
           IMAGE: mongo:${{ matrix.mongo }}
         run: |
@@ -73,7 +73,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
-      - name: Construir y probar cada wheel y sdist en un entorno limpio
+      - name: Build and test each wheel and sdist in a clean environment
         run: |
           for project in packages/*/; do
             package=$(basename "$project")
@@ -84,7 +84,7 @@ jobs:
             if [ "$package" = odeem ]; then
               scripts/smoke.sh "$package" "$file"
             else
-              # Con el núcleo que se acaba de construir, que puede no estar publicado.
+              # With the core that was just built, which may not be published.
               scripts/smoke.sh "$package" "$file" dist/odeem/*.whl
             fi
           done

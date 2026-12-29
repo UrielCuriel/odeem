@@ -1,4 +1,4 @@
-"""Seeds contra MongoDB real, y separados de las migraciones."""
+"""Seeds against a real MongoDB, and separate from migrations."""
 
 import asyncio
 import os
@@ -114,7 +114,7 @@ async def test_update_writes_only_what_the_seed_gives(db: OdeemContext) -> None:
 
 
 async def test_contracts_with_a_key(db: OdeemContext) -> None:
-    """La revisión y las fechas las sigue llevando Odeem."""
+    """Odeem still takes care of the revision and the dates."""
 
     def seeds(users: int) -> Seed[Plan]:
         plans = [plan("a", users, note="1"), plan("a", 5, region="us", note="2")]
@@ -147,7 +147,7 @@ async def test_contracts_with_a_key(db: OdeemContext) -> None:
 @pytest.mark.parametrize(
     ("build", "message"),
     [
-        # Cada ejecución generaría otra identidad y volvería a añadirlo.
+        # Each run would generate another identity and add it again.
         (lambda: Seed(Plan, [plan("a", 1)]), "give every document a value for id"),
         (lambda: Seed(Role, [ROLES[0], ROLES[0]]), "same key"),
         (lambda: Seed(Role, ROLES, key=[Plan.code]), "its own fields"),
@@ -216,7 +216,7 @@ async def test_dry_run_does_not_need_the_lock(db: OdeemContext) -> None:
 
 
 async def test_generated_and_concurrent(db: OdeemContext) -> None:
-    """Con más de un lote, y sin duplicar aunque se lancen varios a la vez."""
+    """With more than one batch, and without duplicates even if several run at once."""
     calls = 0
 
     def many() -> Iterable[Role]:
@@ -299,7 +299,7 @@ async def test_command(db: OdeemContext, tmp_path: Path) -> None:
             text.replace("\nseeds = []", f'\nseeds = [Seed(Role, [Role(id="{name}", name="n")])]')
         )
     assert "would run roles  1 added" in run("seed", "--dry-run")
-    # Sin carpeta de migraciones: no dependen de ellas.
+    # Without a migrations folder: they do not depend on it.
     out = run("seed")
     assert "skipped   demo  only for dev" in out and "seeded    roles  1 added" in out
     out = run("seed", "--env", "dev")

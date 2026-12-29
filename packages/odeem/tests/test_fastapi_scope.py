@@ -1,4 +1,4 @@
-"""R3: activación por petición, lifespan y respuesta en streaming."""
+"""R3: activation per request, lifespan and streaming response."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -38,8 +38,8 @@ async def test_scope_per_request_and_streaming(db: OdeemContext) -> None:
         try:
             await Tag.find().count()
         except NoActiveContextError:
-            return "sin contexto"
-        return "con contexto"
+            return "without a context"
+        return "with a context"
 
     async with db:
         for key in "abc":
@@ -49,12 +49,12 @@ async def test_scope_per_request_and_streaming(db: OdeemContext) -> None:
         counts = await asyncio.gather(*(http.get("/count") for _ in range(5)))
         assert [c.json() for c in counts] == [3] * 5
         assert (await http.get("/stream")).text == "abc"
-        assert (await http.get("/unscoped")).json() == "sin contexto"
+        assert (await http.get("/unscoped")).json() == "without a context"
     assert _active.get() is None
 
 
 async def test_lifespan_task_does_not_activate_requests(db: OdeemContext) -> None:
-    """Los servidores ASGI ejecutan lifespan en su propia tarea."""
+    """ASGI servers run lifespan in a task of its own."""
     ready, stop = asyncio.Event(), asyncio.Event()
 
     async def lifespan() -> None:

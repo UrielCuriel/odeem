@@ -1,4 +1,4 @@
-"""Varios modelos en una colección, y uniones de submodelos."""
+"""Several models in one collection, and unions of embedded models."""
 
 from datetime import datetime
 from pathlib import Path
@@ -79,7 +79,7 @@ async def test_seed_each_kind(db: OdeemContext) -> None:
 
 
 def models(kinds: dict[str, dict[str, Any]], **shared: Any) -> list[type[Model]]:
-    """Crea la jerarquía cada vez: es la única forma de tener dos versiones de los modelos."""
+    """Creates the hierarchy each time: the only way to have two versions of the models."""
     base: Any = type(Model)(
         "Doc",
         (Model,),
@@ -103,7 +103,7 @@ def draft(folder: Path, name: str, found: list[type[Model]]) -> str:
 
 def test_draft_with_kinds(tmp_path: Path) -> None:
     draft(tmp_path, "a", models({"a": {"x": Attr[int]}, "b": {"x": Attr[int], "y": Attr[int]}}))
-    # Un tipo nuevo no tiene documentos que migrar.
+    # A new kind has no documents to migrate.
     text = draft(
         tmp_path,
         "b",

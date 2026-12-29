@@ -1,4 +1,4 @@
-"""Entidades sintéticas del fixture común de RESEARCH.md §4."""
+"""Synthetic entities of the common fixture in RESEARCH.md §4."""
 
 from datetime import datetime
 from typing import Annotated

@@ -1,4 +1,4 @@
-"""Candidato C (control): operadores sobre los atributos de clase de Pydantic."""
+"""Candidate C (control): operators on Pydantic's class attributes."""
 
 from pydantic import BaseModel
 

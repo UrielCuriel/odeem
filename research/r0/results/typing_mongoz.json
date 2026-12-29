@@ -1,0 +1,100 @@
+{
+ "library": "mongoz",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T4": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Type of \"update\" is partially unknown",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T5": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T6": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T7": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "pyright_strict": "matches: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "mypy_strict": "matches: error: Argument \"title\" to \"Note\" has incompatible type \"int\"; expected \"str\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Argument is incorrect: Expected `LaxStr`, found `Literal[1]`"
+  },
+  "T8": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T11": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "does NOT match: Type of \"update\" is partially unknown",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T13": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

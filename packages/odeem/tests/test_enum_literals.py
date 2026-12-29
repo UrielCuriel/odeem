@@ -1,4 +1,4 @@
-"""Miembros de un Enum dentro de Literal: lo que se guarda se debe poder leer."""
+"""Enum members inside Literal: what is stored must be readable."""
 
 from enum import Enum, IntEnum, StrEnum
 from typing import Any, Literal
@@ -79,5 +79,5 @@ def test_other_values_stay_as_they_are() -> None:
     for wrong in ("green", 1, True, None, ["red"]):
         with pytest.raises(ValidationError):
             Item.model_validate(decode(Item, {**stored, "color": wrong}))
-    # True == 1 en Python, pero no es lo que se guardó.
+    # True == 1 in Python, but it is not what was stored.
     assert decode(Item, {**stored, "rank": True})["rank"] is True

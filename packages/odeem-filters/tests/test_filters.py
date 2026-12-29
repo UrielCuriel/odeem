@@ -1,4 +1,4 @@
-"""P5: filtros externos, un documento JSON que envía cualquier cliente (A16 y A17)."""
+"""P5: external filters, a JSON document that any client sends (A16 and A17)."""
 
 import asyncio
 import json
@@ -64,7 +64,7 @@ class NoteRow(Contract[Note]):
 
 
 def where(value: Any, filters: Any = NoteFilters, model: type[Model] = Note) -> dict[str, Any]:
-    """Filtro de MongoDB de un `where` que llega como JSON."""
+    """MongoDB filter of a `where` that arrives as JSON."""
     parsed = filters.model_validate_json(json.dumps({"where": value}))
     return parsed.apply(model.find()).compile().filter
 
@@ -87,7 +87,7 @@ def where(value: Any, filters: Any = NoteFilters, model: type[Model] = Note) -> 
     ],
 )
 def test_values_are_converted_by_the_field_type(condition: Any, expected: Any) -> None:
-    """A16: cada valor se convierte según el campo, no según su aspecto."""
+    """A16: each value is converted by its field, not by how it looks."""
     assert where(condition, ItemFilters, Item) == expected
 
 
@@ -162,7 +162,7 @@ def test_invalid_conditions(condition: Any) -> None:
     ],
 )
 def test_policy_rejects_what_is_not_declared(document: Any) -> None:
-    """A17: tampoco hay forma de pedir otra proyección o un include."""
+    """A17: there is no way to ask for another projection or an include either."""
     with pytest.raises(ValidationError):
         NoteFilters.model_validate_json(json.dumps(document))
 
@@ -175,7 +175,7 @@ def test_limits_of_conditions_and_depth() -> None:
     where({"not": {"not": {"not": one}}})
     with pytest.raises(ValidationError, match="more than 3 nested"):
         where({"not": {"not": {"not": {"not": one}}}})
-    # Muy por encima del límite tampoco se agota la pila.
+    # Far above the limit, the stack is not exhausted either.
     with pytest.raises(ValidationError):
         NoteFilters.model_validate_json('{"where":' + '{"not":' * 5000 + "{}" + "}" * 5001)
 
@@ -210,7 +210,7 @@ def test_filters_only_narrow_the_query() -> None:
     assert others.apply(mine).compile().filter == {
         "$and": [{"t": {"$eq": "mine"}}, {"$or": [{"t": {"$eq": "a"}}, {"t": {"$eq": "b"}}]}]
     }
-    # Las mismas condiciones sirven para otras operaciones.
+    # The same conditions work for other operations.
     delete = Note.delete().where(*NoteFilters(where={"title": {"eq": "a"}}).predicates())
     assert delete.compile().filter == {"t": {"$eq": "a"}}
 
@@ -238,7 +238,7 @@ def test_json_schema_describes_the_format() -> None:
         "anyOf": [{"type": "string"}, {"$ref": "#/$defs/NoteFiltersAuthor"}]
     }
     assert document["properties"]["created_at"] == {"$ref": "#/$defs/NoteFiltersCreatedAt"}
-    # Lo interno no aparece ni con el nombre de MongoDB.
+    # Internal fields do not appear, not even under their MongoDB name.
     assert "internal_tag" not in json.dumps(schema) and "author.n" not in json.dumps(schema)
 
 

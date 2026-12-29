@@ -1,4 +1,4 @@
-"""Varios modelos en una misma colección (docs/design-docs/herencia-en-una-coleccion.md)."""
+"""Several models in one collection (docs/design-docs/inheritance.md)."""
 
 import json
 from datetime import UTC, datetime
@@ -87,7 +87,7 @@ class EventRow(Contract[Event]):
 
 
 def events(**fields: Any) -> dict[str, Any]:
-    """Modelo base nuevo, para no registrar tipos en el de arriba."""
+    """A new base model, so as not to register kinds in the one above."""
     return {"id": Attr[str], "kind": Attr[Annotated[str, Kind()]], **fields}
 
 
@@ -98,7 +98,7 @@ def define(
     return type(base)(name, (base,), namespace | (values or {}), **options)
 
 
-# ---------------------------------------------------------------- declaración y metadatos
+# --------------------------------------------------------------- declaration and metadata
 
 
 def test_subclasses_share_the_collection_and_fix_their_kind() -> None:
@@ -180,7 +180,7 @@ def test_wrong_declarations_fail_at_definition() -> None:
     for message, declare in cases:
         with pytest.raises(InvalidModelError, match=message):
             declare()
-    # Un intento fallido no deja nada registrado.
+    # A failed attempt leaves nothing registered.
     assert dict(metadata(base).kinds) == {"leaf": leaf}
 
 
@@ -205,7 +205,7 @@ def test_kind_with_constraints() -> None:
         define("Long", base, {}, kind="abcd")
 
 
-# ---------------------------------------------------------------- compilación
+# ---------------------------------------------------------------- compilation
 
 
 def test_queries_only_see_their_kind() -> None:
@@ -265,7 +265,7 @@ def test_updates_of_the_base_respect_the_validators_of_every_kind() -> None:
     update.without_model_validators().compile(now=NOW)
 
 
-# ---------------------------------------------------------------- índices
+# ---------------------------------------------------------------- indexes
 
 
 def test_indexes_of_one_kind_are_partial() -> None:
@@ -389,7 +389,7 @@ async def test_save_and_replace_keep_the_kind(db: OdeemContext) -> None:
         await event.replace()
         assert (await Click.find().one()).user == "grace"
 
-        # Otro modelo con la misma identidad no puede ocupar su lugar.
+        # Another model with the same identity cannot take its place.
         view = View(id=event.id, kind="view", user="a", url="/", created_at=NOW, updated_at=NOW)
         with pytest.raises(NotFoundError):
             await view.replace()
@@ -419,7 +419,7 @@ async def test_write_several_models_at_once(db: OdeemContext) -> None:
         with pytest.raises(InvalidQueryError, match="not an entity of Click"):
             await Click.save_many(saved)  # type: ignore[arg-type]
 
-        # El documento ya es de otro modelo: para este, no existe.
+        # The document now belongs to another model: for this one, it does not exist.
         await db.database["events"].update_one({"_id": click.id}, {"$set": {"k": "hover"}})
         for event in saved:
             event.user = "c"
@@ -458,7 +458,7 @@ async def test_mongodb_accepts_and_uses_the_indexes(db: OdeemContext) -> None:
 
 
 async def seed_without_session() -> None:
-    """Las vistas no tienen `session`: un índice único completo las haría chocar."""
+    """Views have no `session`: a full unique index would make them clash."""
     for _ in range(2):
         await View.insert(EventCreate(user="b"), url="/")
 
