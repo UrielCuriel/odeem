@@ -1,6 +1,6 @@
 # ADR-0016 — Uniones discriminadas de submodelos
 
-- Estado: propuesto, pendiente de Uriel
+- Estado: aceptado por Uriel (2026-12-29)
 - Fecha: 2026-12-28
 - Evidencia: `packages/odeem/tests/test_unions.py`, contra MongoDB 8, y el caso S08 de `research/p0/typing/cases/attr.py`
 
