@@ -1,100 +1,103 @@
-# ADR-0018 — Migraciones de datos y creación de índices
+# ADR-0018 — Migraciones de datos
 
-- Estado: propuesto, pendiente de Uriel
-- Fecha: 2026-12-28
-- Evidencia: `packages/odeem-migrations/tests/test_migrations.py`, contra MongoDB 6 y 8, en replica set y en servidor
-  suelto; coste con `benchmarks/migrations.py`
+- Estado: propuesto, pendiente de Uriel. Uriel rechazó la primera versión (2026-12-28), por simplista y difícil de
+  aplicar de forma independiente
+- Fecha: 2026-12-29
+- Evidencia: `packages/odeem-migrations/tests/`, contra MongoDB 6 y 8, en replica set y en servidor suelto; coste con
+  `benchmarks/migrations.py`
 
 ## Problema
 
 Cambiar un modelo no cambia los documentos guardados. Si un campo obligatorio es nuevo o cambia de tipo, los antiguos
-dejan de poder leerse. Hoy se arregla con un script, y lo difícil queda sin resolver: qué pasa si se corta a la mitad,
-si se lanza dos veces, si la aplicación escribe a la vez o si se borra algo que aún no se había copiado.
-
-Un campo nuevo con valor por defecto no necesita migración.
+dejan de poder leerse. Hace falta saber cuáles son, escribir el cambio, aplicarlo sin depender del resto de la aplicación
+y poder pararlo, continuarlo o deshacerlo.
 
 ## Decisión
 
-Un paquete aparte, `odeem-migrations`. El núcleo no lo importa, y nada se ejecuta solo.
+Un paquete aparte, `odeem-migrations`, con un comando de terminal. El núcleo no lo importa y nada se ejecuta solo.
 
-```python
-MIGRATIONS = [
-    Migration("0001_price_cents", Update(
-        "products",
-        pending={"price_cents": {"$exists": False}},
-        set={"price_cents": {"$multiply": ["$price", 100]}},
-    )),
-    Migration("0002_drop_price", DropField("products", "price", requires={"price_cents": {"$exists": True}})),
-]
-
-async with db:
-    await inspect_migrations(MIGRATIONS)                    # sólo lee
-    await migrate(MIGRATIONS, confirm=["0002_drop_price"])
-    await create_indexes(await Product.inspect_indexes())
+```bash
+odeem-migrations check                              # qué documentos no puede leer el modelo, y por qué
+odeem-migrations new price_in_cents --from-models   # borrador con lo que cambió en los modelos
+odeem-migrations up 0002_price_in_cents --dry-run   # qué cambiaría
+odeem-migrations up 0002_price_in_cents             # aplica sólo ésa; sin nombre, todas
+odeem-migrations down 0002_price_in_cents           # revierte sólo ésa
 ```
 
-### Reanudar: cada paso declara qué le falta
+```python
+# migrations/0002_price_in_cents.py
+from odeem_migrations import Update
 
-`pending` es un filtro con los documentos pendientes, y un documento ya cambiado deja de cumplirlo. Reanudar es volver a
-ejecutar: no hay posición guardada que pueda desfasarse, ni hacen falta transacciones, así que funciona en un servidor
-suelto. El mismo filtro da el dry-run: `inspect_migrations()` cuenta lo pendiente.
+requires = []
+up = [Update("products", pending={"price": {"$type": "double"}},
+             set={"price": {"$toInt": {"$round": {"$multiply": ["$price", 100]}}}})]
+down = [Update("products", pending={"price": {"$type": "int"}},
+               set={"price": {"$divide": [{"$toDouble": "$price"}, 100]}})]
+```
 
-La regla se comprueba, porque repetir `price * 100` corrompería los datos:
+### Cada migración es independiente
 
-- `Update` pregunta antes a MongoDB si algún documento seguiría pendiente. Si es así, falla sin escribir nada.
-- `Transform` lo comprueba con el primer documento antes de escribir, y después de cada lote.
+- Es un archivo, y su nombre es su identificador. No importa los modelos: debe significar lo mismo cuando cambien.
+- Se aplica o se revierte sola, sin importar en qué orden se aplicaron las demás. Sólo la limita `requires`: al aplicarla
+  se aplican antes las que necesita, y no se revierte una que otra aplicada necesita.
+- Dos ramas pueden añadir migraciones a la vez. No hay una cadena única que rehacer al fusionarlas.
+- Lo que hace el comando existe también como función, para usarlo desde un script o una prueba.
+
+### Partir de los modelos
+
+- `check` valida lo guardado con los modelos actuales, y cuenta los problemas por campo y tipo de error, sin mostrar
+  valores. También sirve para comprobar que una migración terminó bien.
+- `new --from-models` compara los modelos con `migrations/models.json`, que describe cómo eran, y escribe los pasos.
+  Sólo cuenta lo que los documentos antiguos necesitan.
+- No adivina. Lo que sólo sabe una persona queda como `TODO`, y el archivo no se carga hasta decidirlo. Un posible renombre
+  se avisa en un comentario. Lo que borra datos va en un segundo archivo.
 
 ### Pasos
 
-| Paso | Qué hace |
-| --- | --- |
-| `Update` | Calcula campos dentro de MongoDB. Es el más rápido |
-| `Transform` | Calcula campos con una función de Python, que sólo ve y escribe los que declara. Si uno cambia entre la lectura y la escritura, vuelve a leer el documento |
-| `DropField` | Borra un campo. Con `requires`, falla antes que perder un valor sin copiar |
-| `DropIndex` | Borra un índice, si el nombre sigue teniendo las claves esperadas |
+| Paso | Qué hace | Se deshace solo |
+| --- | --- | --- |
+| `AddField` | Da valor a los documentos que no tienen el campo | Sí |
+| `Rename` | Renombra. Falla si un documento tiene los dos nombres | Sí |
+| `Update` | Calcula campos dentro de MongoDB | |
+| `Transform` | Calcula campos con una función de Python, sin pisar cambios simultáneos | |
+| `Run` | Ejecuta código propio, por ejemplo entre colecciones | |
+| `DropField`, `DropIndex` | Borran un campo o un índice | |
 
-Los pasos usan nombres de MongoDB y no modelos: una migración debe significar lo mismo cuando el modelo cambie. Sus
-filtros los escribe quien programa; nunca deben salir de una entrada externa.
+### Parar y continuar
 
-### Ejecutar
+Cada paso sabe qué documentos le faltan. En `Update` y `Transform` lo dice `pending`, un filtro que un documento ya
+cambiado deja de cumplir. Continuar es repetir el comando: no hay posición guardada que se desfase, ni hacen falta
+transacciones. Vale igual para `up` y para `down`.
 
-- **Orden:** el de la lista, que está en el código. No se buscan archivos. Una migración nueva va al final; si se
-  intercala, o la base tiene otras más nuevas, falla. Las antiguas se pueden borrar de la lista.
-- **Historial:** en `odeem_migrations`. Editar una ya terminada es un error. De una función sólo se comprueba el nombre.
-- **Bloqueo:** un solo proceso por base, con el reloj del servidor. Se renueva solo y caduca al minuto si el proceso
-  muere. Si dos llegaran a coincidir, `Transform` no pisa lo que el otro escribió.
-- **Confirmación:** lo que borra datos o índices exige nombrar su migración en `confirm`. Si falta, no se ejecuta nada.
-- **Durabilidad:** se escribe con `majority`, para que un cambio de primario no deje como terminado algo perdido.
+La regla se comprueba, porque repetir `price * 100` corrompería los datos. `Update` lo pregunta a MongoDB antes de escribir
+nada. `Transform` lo comprueba con el primer documento, y después de cada lote. `Run` debe dejar su cuenta en cero.
 
-### Revertir: no hay `down`
+### Revertir
 
-Deshacer es escribir otra migración. Un `down` no recupera lo borrado y casi nunca se prueba, así que promete algo que no
-cumple. La vuelta atrás está en el orden: primero se añade el campo nuevo, y el antiguo se borra en otra migración,
-cuando ya nadie lo usa. Mientras tanto se puede volver al código anterior.
+`down` tiene los pasos que deshacen la migración, con las mismas garantías. `AddField` y `Rename` no lo necesitan. Sin
+`down`, revertir es un error. Lo borrado no se recupera, y la guía explica cómo desplegar sin borrar hasta el final.
 
-### Índices: fuera del historial
+### Seguridad
 
-Los índices ya se declaran en el modelo. Repetirlos en una migración daría dos fuentes para lo mismo. `create_indexes()`
-recibe el plan de `inspect_indexes()` ([ADR-0006](0006-indices-declarados-e-inspeccion.md)) y sólo crea los ausentes:
+- **Confirmación:** lo que borra datos o índices, también al revertir, exige `--confirm` con el nombre de la migración.
+- **Historial:** en la colección `odeem_migrations`. Editar los pasos de una ya aplicada es un error. De una función sólo
+  se comprueba el nombre.
+- **Bloqueo:** un proceso por base, con el reloj del servidor. Se renueva solo y caduca al minuto si el proceso muere.
+- **Durabilidad:** se escribe con `majority`, para que un cambio de primario no deje como aplicado algo perdido.
 
-- Nunca cambia ni borra. Si uno difiere del declarado, falla antes de crear ninguno.
-- Se llama después de migrar, porque un índice único puede necesitar los datos ya corregidos.
-- Si hay duplicados, el error nombra la colección y los campos, pero no el valor.
-- Para cambiar uno sin quedarse sin él: declararlo con otro nombre, crearlo y borrar el antiguo con `DropIndex`. No
-  sirve si sólo cambia el TTL, porque MongoDB no admite los dos a la vez.
+### Índices
 
-MongoDB atiende lecturas y escrituras durante casi toda la construcción, y
-[bloquea la colección al principio y al final](https://www.mongodb.com/docs/manual/core/index-creation/).
+Siguen declarados en el modelo. `indexes --create` crea los que faltan según
+[ADR-0006](0006-indices-declarados-e-inspeccion.md), y nunca cambia ni borra. Se ejecuta después de migrar, porque uno
+único puede necesitar los datos ya corregidos. MongoDB
+[bloquea la colección sólo al principio y al final](https://www.mongodb.com/docs/manual/core/index-creation/).
 
 ## Alternativas
 
-- **Guardar la última posición:** si el proceso muere entre escribir un lote y guardarla, el lote se repite. Evitarlo
-  exige transacciones.
-- **Toda la migración en una transacción:** MongoDB las limita a un minuto por defecto y no existen en un servidor suelto.
-- **Generar migraciones comparando modelos:** no se distingue un renombre de borrar un campo y crear otro.
+- **Una lista ordenada en el código:** fue la primera versión. Obligaba a aplicar todo en orden y a escribir un script.
+- **Guardar la última posición:** si el proceso muere entre escribir un lote y guardarla, el lote se repite.
+- **Aplicar lo generado sin revisarlo:** un renombre y un borrado con un alta se ven igual al comparar modelos.
 - **Migrar al leer:** cada lectura pagaría el coste, y los filtros e índices no verían el valor nuevo.
-- **Ejecutar funciones libres:** serviría para cambios entre colecciones, pero no se puede saber qué les falta. Se
-  estudiará si aparece un caso real.
 
 ## Rendimiento
 
@@ -102,24 +105,21 @@ MongoDB atiende lecturas y escrituras durante casi toda la construcción, y
 
 | Caso | Segundos |
 | --- | --- |
-| `update_many` de PyMongo | 0,52 |
-| `Update` | 0,60 |
-| `find` + `bulk_write` de PyMongo, sin comprobar nada | 1,71 |
-| `Transform` | 3,07 |
+| `update_many` de PyMongo | 0,53 |
+| `Update` | 0,58 |
+| `find` + `bulk_write` de PyMongo, sin comprobar nada | 1,51 |
+| `Transform` | 2,83 |
+| `check`, leyendo y validando todo | 0,47 |
 
-- `Update` añade la lectura previa que comprueba la regla.
-- `Transform` cuesta 1,8 veces más. Casi todo es la condición que evita pisar un cambio concurrente: MongoDB pasa de unos
-  28 a 52 µs por documento. Con condiciones campo a campo baja a 47, pero confundiría `null` con ausente y un valor con
-  una lista que lo contiene, así que no compensa.
-- Sin nada pendiente, `migrate()` es una sola lectura: 0,9 ms.
+- `Transform` cuesta 1,9 veces más. Casi todo es la condición que evita pisar un cambio simultáneo: MongoDB pasa de unos
+  28 a 52 µs por documento.
+- Sin nada pendiente, `migrate()` es una sola lectura: 0,4 ms.
 - Quien no instale el paquete no paga nada: el núcleo no cambia.
 
 ## Consecuencias
 
-- Un valor no se puede transformar en su sitio sin una marca, como un campo de versión. Lo normal es escribir en otro
-  campo.
-- `pending` recorre la colección si ningún índice lo cubre: una vez al contar, dos en `Update` y una en `Transform`.
-- Lo que el código antiguo escriba después de terminar no se migra. Hay que desplegar antes el código que escribe ambos
-  formatos, o repetir el paso en la migración que borra el campo antiguo.
+- `models.json` se guarda en el repositorio. Si dos ramas cambian modelos, Git puede pedir resolverlo.
+- Las restricciones nuevas, como una longitud máxima, no aparecen en el borrador. Las detecta `check`.
+- `AddField`, `Rename` y `DropField` no entran en listas: ahí se usa `Transform`.
+- Lo que el código antiguo escriba después no se migra. Se puede ver con `check`.
 - No se sube `Revision()` ni se cambia `UpdatedAt()`.
-- No hay línea de comandos: se llama desde un script de despliegue.

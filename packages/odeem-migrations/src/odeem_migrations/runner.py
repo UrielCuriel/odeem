@@ -1,19 +1,17 @@
-"""Runs migrations in order, keeps their history and holds the lock."""
+"""Applies and reverts migrations, keeps their history and holds the lock."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncGenerator, Coroutine, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Coroutine, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from hashlib import sha256
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
-from bson import encode
 from odeem import OdeemContext
-from odeem.context import CODEC, Document, Scope, operation
+from odeem.context import Document, Scope, operation
 from odeem.errors import TransactionError
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError, PyMongoError
@@ -21,10 +19,12 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from .errors import (
     ChangedMigrationError,
     InvalidMigrationError,
+    IrreversibleMigrationError,
     MigrationLockedError,
     MigrationOrderError,
     UnconfirmedMigrationError,
 )
+from .migration import Migration, required_by, sort_migrations
 from .steps import Step, durable
 
 HISTORY = "odeem_migrations"
@@ -33,159 +33,171 @@ _LEASE = 60.0
 _LOCK_ID = "migrate"
 
 
-@dataclass(frozen=True, slots=True, init=False)
-class Migration:
-    """Steps that run in order under a stable `id`. Once finished it must not be edited."""
-
-    id: str
-    steps: tuple[Step, ...]
-
-    def __init__(self, id: str, *steps: Step) -> None:
-        if not id or not steps:
-            raise InvalidMigrationError("A migration needs an id and at least one step")
-        object.__setattr__(self, "id", id)
-        object.__setattr__(self, "steps", steps)
-
-    @property
-    def destructive(self) -> bool:
-        """One of its steps removes something, so running it needs confirmation."""
-        return any(step.destructive for step in self.steps)
-
-    @property
-    def digest(self) -> str:
-        """Hash of the declaration. For a function it covers only its name, not its code."""
-        steps = {"steps": [step.signature() for step in self.steps]}
-        return sha256(encode(steps, codec_options=CODEC)).hexdigest()
+type State = Literal["pending", "started", "applied", "reverting"]
 
 
 @dataclass(frozen=True, slots=True)
-class PendingStep:
-    """A step that has not finished, and how much it has left right now."""
+class MigrationStatus:
+    """How a migration is in one database.
 
-    step: Step
-    count: int
-    """Documents or indexes, before running the steps that go first."""
-
-
-@dataclass(frozen=True, slots=True)
-class PendingMigration:
-    """A migration that has not finished in this database."""
+    `started` and `reverting` mean that a run stopped halfway: running it again continues.
+    """
 
     migration: Migration
-    started: bool
-    """A previous run stopped halfway; the next one continues it."""
-    steps: tuple[PendingStep, ...]
+    state: State
+    finished_at: datetime | None = None
+    counts: tuple[int, ...] | None = None
+    """What each step has left now, before running those that go first. Only if asked for."""
 
 
 @dataclass(frozen=True, slots=True)
 class MigrationPlan:
-    """What `migrate()` would do. Getting it never writes."""
+    """The declared migrations against the history of a database. Getting it never writes."""
 
-    applied: tuple[str, ...]
-    pending: tuple[PendingMigration, ...]
+    migrations: tuple[MigrationStatus, ...]
     unknown: tuple[str, ...]
-    """Finished in the database and absent from the list."""
+    """In the history and absent from the code."""
+
+    @property
+    def pending(self) -> tuple[MigrationStatus, ...]:
+        """Those that are not applied, in the order they would run."""
+        return tuple(status for status in self.migrations if status.state != "applied")
 
 
 @dataclass(frozen=True, slots=True)
-class AppliedMigration:
-    """A migration finished by this run, with what each step changed in it."""
+class MigrationResult:
+    """A migration that this run applied or reverted, with what each step changed in it."""
 
     id: str
     changed: tuple[int, ...]
 
 
 async def inspect_migrations(
-    migrations: Iterable[Migration], *, using: OdeemContext | None = None
+    migrations: Iterable[Migration], *, count: bool = False, using: OdeemContext | None = None
 ) -> MigrationPlan:
-    """Compare the list with the history and count what is pending. Only reads.
+    """Compare the migrations with the history. Only reads.
 
-    Counting reads each collection once per pending step, unless an index covers its filter.
+    With `count` it also counts what every pending step has left, which reads each collection
+    unless an index covers the filter of the step.
     """
-    declared = _declare(migrations)
+    declared = sort_migrations(migrations)
     async with _outside_transaction(using) as scope:
         history = await _history(scope)
-        pending = _pending(declared, history)
-        found = [
-            PendingMigration(
-                migration,
-                migration.id in history,
-                tuple([PendingStep(step, await step.count(scope)) for step in migration.steps]),
-            )
-            for migration in pending
-        ]
-    ids = {migration.id for migration in declared}
-    finished = [id for id, entry in history.items() if "finished_at" in entry]
-    return MigrationPlan(
-        applied=tuple(id for id in finished if id in ids),
-        pending=tuple(found),
-        unknown=tuple(id for id in finished if id not in ids),
-    )
+        found = []
+        for migration in declared:
+            state = _state(history, migration.id)
+            steps = (migration.down or ()) if state == "reverting" else migration.steps
+            counts = None
+            if count and state != "applied":
+                counts = tuple([await step.count(scope) for step in steps])
+            finished = history.get(migration.id, {}).get("finished_at")
+            found.append(MigrationStatus(migration, state, finished, counts))
+    known = {migration.id for migration in declared}
+    return MigrationPlan(tuple(found), tuple(id for id in history if id not in known))
 
 
 async def migrate(
     migrations: Iterable[Migration],
     *,
+    only: Iterable[str] | None = None,
     confirm: Iterable[str] = (),
     using: OdeemContext | None = None,
-) -> tuple[AppliedMigration, ...]:
-    """Run what is pending, in order, and return what finished.
+) -> tuple[MigrationResult, ...]:
+    """Apply what is pending and return it.
 
-    If it stops for any reason, calling it again continues. `confirm` names the pending migrations
-    that may remove data or indexes; if one is missing, nothing runs.
+    `only` has the ids to apply; those that they require are applied too, and the rest are left
+    alone. If it stops for any reason, calling it again continues. `confirm` has the ids that may
+    remove data or indexes; if one is missing, nothing runs.
     """
-    declared = _declare(migrations)
-    confirmed = {confirm} if isinstance(confirm, str) else set(confirm)
+    declared = sort_migrations(migrations)
+    by_id = {migration.id: migration for migration in declared}
+    selected = required_by(by_id, by_id if only is None else _known(by_id, _ids(only)))
+    confirmed = _ids(confirm)
+
+    def choose(history: Mapping[str, Document]) -> list[Migration]:
+        _check_history(declared, selected, history)
+        pending = [m for m in declared if m.id in selected and _state(history, m.id) != "applied"]
+        _check_confirmed({m.id: m.steps for m in pending}, confirmed)
+        return pending
+
     async with _outside_transaction(using) as scope:
         # Without anything to do, which is the usual case, this is a single read.
-        if not _confirmed(_pending(declared, await _history(scope)), confirmed):
+        if not choose(await _history(scope)):
             return ()
-        owner = await _acquire(scope)
-        try:
-            return await _with_heartbeat(scope, owner, _run(scope, declared, confirmed))
-        finally:
-            await durable(scope, LOCK).delete_one({"_id": _LOCK_ID, "owner": owner})
+
+        async def work() -> tuple[MigrationResult, ...]:
+            # Read again: another process may have finished before this one took the lock.
+            return tuple([await _apply(scope, m) for m in choose(await _history(scope))])
+
+        return await _locked(scope, work)
 
 
-async def _run(
-    scope: Scope, declared: Sequence[Migration], confirmed: set[str]
-) -> tuple[AppliedMigration, ...]:
-    # Read again: another process may have finished between the first read and the lock.
-    history = await _history(scope)
+async def revert(
+    migrations: Iterable[Migration],
+    id: str,
+    *,
+    confirm: Iterable[str] = (),
+    using: OdeemContext | None = None,
+) -> MigrationResult:
+    """Undo one migration, whichever were applied later, with its `down` steps.
+
+    It fails if an applied one requires it. Afterwards it is pending again. What a step removed is
+    not recovered, so a `down` that removes something needs `confirm` too.
+    """
+    declared = sort_migrations(migrations)
+    [migration] = [m for m in declared if m.id in _known({m.id: m for m in declared}, {id})]
+    if migration.down is None:
+        raise IrreversibleMigrationError(f"{id}: it has no `down` steps")
+    down = migration.down
+    _check_confirmed({id: down}, _ids(confirm))
+
+    async with _outside_transaction(using) as scope:
+
+        async def work() -> MigrationResult:
+            history = await _history(scope)
+            if _state(history, id) == "pending":
+                raise MigrationOrderError(f"{id}: it is not applied in this database")
+            users = [m.id for m in declared if id in m.requires and m.id in history]
+            if users:
+                raise MigrationOrderError(f"{id}: revert first {', '.join(users)}")
+            collection = durable(scope, HISTORY)
+            await collection.update_one(
+                {"_id": id}, {"$set": {"reverting": True}, "$unset": {"finished_at": ""}}
+            )
+            changed = await _run_steps(scope, id, down)
+            await collection.delete_one({"_id": id})
+            return MigrationResult(id, changed)
+
+        return await _locked(scope, work)
+
+
+async def _apply(scope: Scope, migration: Migration) -> MigrationResult:
     collection = durable(scope, HISTORY)
-    order = max((entry["order"] for entry in history.values()), default=0)
-    applied = []
-    for migration in _confirmed(_pending(declared, history), confirmed):
-        order += 1
-        await collection.update_one(
-            {"_id": migration.id},
-            {
-                "$set": {"digest": migration.digest, "order": order},
-                "$setOnInsert": {"started_at": datetime.now(UTC)},
-            },
-            upsert=True,
-        )
-        changed = []
-        for position, step in enumerate(migration.steps, 1):
-            try:
-                changed.append(await step.run(scope))
-            except Exception as error:
-                error.add_note(f"In migration {migration.id!r}, step {position}: {step}")
-                raise
-        await collection.update_one({"_id": migration.id}, {"$currentDate": {"finished_at": True}})
-        applied.append(AppliedMigration(migration.id, tuple(changed)))
-    return tuple(applied)
+    await collection.update_one(
+        {"_id": migration.id},
+        {
+            "$set": {"digest": migration.digest},
+            "$setOnInsert": {"started_at": datetime.now(UTC)},
+        },
+        upsert=True,
+    )
+    changed = await _run_steps(scope, migration.id, migration.steps)
+    await collection.update_one({"_id": migration.id}, {"$currentDate": {"finished_at": True}})
+    return MigrationResult(migration.id, changed)
+
+
+async def _run_steps(scope: Scope, id: str, steps: Iterable[Step]) -> tuple[int, ...]:
+    changed = []
+    for position, step in enumerate(steps, 1):
+        try:
+            changed.append(await step.run(scope))
+        except Exception as error:
+            error.add_note(f"In migration {id!r}, step {position}: {step}")
+            raise
+    return tuple(changed)
 
 
 # ------------------------------------------------------------------------------- history
-
-
-def _declare(migrations: Iterable[Migration]) -> tuple[Migration, ...]:
-    declared = tuple(migrations)
-    ids = [migration.id for migration in declared]
-    if repeated := sorted({id for id in ids if ids.count(id) > 1}):
-        raise InvalidMigrationError(f"Repeated migration ids: {', '.join(repeated)}")
-    return declared
 
 
 @asynccontextmanager
@@ -197,51 +209,62 @@ async def _outside_transaction(using: OdeemContext | None) -> AsyncGenerator[Sco
 
 
 async def _history(scope: Scope) -> dict[str, Document]:
-    async with durable(scope, HISTORY).find().sort("order") as cursor:
+    async with durable(scope, HISTORY).find().sort("started_at") as cursor:
         return {entry["_id"]: entry async for entry in cursor}
 
 
-def _pending(
-    declared: Sequence[Migration], history: Mapping[str, Document]
-) -> tuple[Migration, ...]:
-    """Return what is left, after checking that it continues the history."""
-    pending: list[Migration] = []
-    last_known = 0
+def _state(history: Mapping[str, Document], id: str) -> State:
+    entry = history.get(id)
+    if entry is None:
+        return "pending"
+    if entry.get("reverting"):
+        return "reverting"
+    return "applied" if "finished_at" in entry else "started"
+
+
+def _ids(ids: Iterable[str]) -> set[str]:
+    return {ids} if isinstance(ids, str) else set(ids)
+
+
+def _known(by_id: Mapping[str, Migration], ids: set[str]) -> set[str]:
+    if unknown := sorted(ids - by_id.keys()):
+        raise InvalidMigrationError(f"There is no migration {', '.join(unknown)}")
+    return ids
+
+
+def _check_history(
+    declared: Sequence[Migration], selected: set[str], history: Mapping[str, Document]
+) -> None:
     for migration in declared:
-        entry = history.get(migration.id)
-        if entry is None or "finished_at" not in entry:
-            pending.append(migration)
-            continue
-        if pending:
-            raise MigrationOrderError(
-                f"{pending[0].id!r} goes before {migration.id!r}, which already finished here; "
-                "add new migrations at the end"
-            )
-        if entry["digest"] != migration.digest:
+        state = _state(history, migration.id)
+        if state == "applied" and history[migration.id]["digest"] != migration.digest:
             raise ChangedMigrationError(
-                f"{migration.id!r} already finished here and was edited later; restore it and add "
-                "another migration"
+                f"{migration.id}: it was edited after being applied here; restore it and write "
+                "another one"
             )
-        last_known = max(last_known, entry["order"])
+        if state == "reverting" and migration.id in selected:
+            raise MigrationOrderError(f"{migration.id}: finish reverting it first")
+    # An old file may be deleted once every database has it applied.
     ids = {migration.id for migration in declared}
-    # Old migrations may be deleted from the code. Newer ones mean that other code ran here.
-    newer = [id for id, e in history.items() if id not in ids and e["order"] > last_known]
-    if pending and newer:
+    missing = sorted(id for id in selected - ids if _state(history, id) != "applied")
+    if missing:
         raise MigrationOrderError(
-            f"This database has {newer[-1]!r}, which is not in the list and is newer than what the "
-            "list has in common with it"
+            f"{', '.join(missing)}: required by another migration, but it is neither in the code "
+            "nor applied"
         )
-    return tuple(pending)
 
 
-def _confirmed(pending: tuple[Migration, ...], confirmed: set[str]) -> tuple[Migration, ...]:
-    missing = [m.id for m in pending if m.destructive and m.id not in confirmed]
+def _check_confirmed(steps: Mapping[str, Sequence[Step]], confirmed: set[str]) -> None:
+    missing = [
+        id
+        for id, found in steps.items()
+        if id not in confirmed and any(s.destructive for s in found)
+    ]
     if missing:
         raise UnconfirmedMigrationError(
-            f"These migrations remove data or indexes: {', '.join(missing)}. Pass their ids in "
-            "`confirm`; nothing was run"
+            f"This removes data or indexes: {', '.join(missing)}. Confirm it by its id; nothing "
+            "was run"
         )
-    return pending
 
 
 # ---------------------------------------------------------------------------------- lock
@@ -289,6 +312,14 @@ async def _heartbeat(scope: Scope, owner: str) -> None:
         if not result.matched_count:
             return
         renewed = started
+
+
+async def _locked[T](scope: Scope, work: Callable[[], Coroutine[Any, Any, T]]) -> T:
+    owner = await _acquire(scope)
+    try:
+        return await _with_heartbeat(scope, owner, work())
+    finally:
+        await durable(scope, LOCK).delete_one({"_id": _LOCK_ID, "owner": owner})
 
 
 async def _with_heartbeat[T](scope: Scope, owner: str, work: Coroutine[Any, Any, T]) -> T:

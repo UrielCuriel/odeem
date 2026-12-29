@@ -10,15 +10,20 @@ from databases import _database
 from odeem import Attr, Index, Model, OdeemContext, transaction
 from odeem.errors import NoActiveContextError, TransactionError
 from odeem_migrations import (
+    TODO,
+    AddField,
     ChangedMigrationError,
     DropField,
     DropIndex,
     DuplicateValuesError,
     IndexConflictError,
     InvalidMigrationError,
+    IrreversibleMigrationError,
     Migration,
     MigrationLockedError,
     MigrationOrderError,
+    Rename,
+    Run,
     StillPendingError,
     Transform,
     UnconfirmedMigrationError,
@@ -26,6 +31,7 @@ from odeem_migrations import (
     create_indexes,
     inspect_migrations,
     migrate,
+    revert,
 )
 from pymongo.monitoring import CommandListener
 
@@ -81,6 +87,10 @@ async def anywhere(request: pytest.FixtureRequest) -> AsyncIterator[OdeemContext
         lambda: Transform("products", NO_CENTS, ["a.b"], to_cents),
         lambda: transform(batch=0),
         lambda: DropField("products", "_id"),
+        lambda: DropField("products", "tags.*.name"),
+        lambda: AddField("products", "stock", TODO),
+        lambda: Update("products", {"a": TODO}, {"b": 1}),
+        lambda: Migration("0001", CENTS, requires="0000"),
     ],
 )
 def test_invalid_declarations(build: Callable[[], object]) -> None:
@@ -107,8 +117,8 @@ async def test_needs_a_context_and_no_transaction(db: OdeemContext) -> None:
 async def test_runs_once(anywhere: OdeemContext, step: Update | Transform) -> None:
     await seed(anywhere)
     migrations = [Migration("0001", step)]
-    plan = await inspect_migrations(migrations, using=anywhere)
-    assert [(p.started, [s.count for s in p.steps]) for p in plan.pending] == [(False, [25])]
+    plan = await inspect_migrations(migrations, count=True, using=anywhere)
+    assert [(p.state, p.counts) for p in plan.pending] == [("pending", (25,))]
     assert await anywhere.database.list_collection_names() == ["products"]
 
     [applied] = await migrate(migrations, using=anywhere)
@@ -116,7 +126,8 @@ async def test_runs_once(anywhere: OdeemContext, step: Update | Transform) -> No
     await assert_migrated(anywhere)
     assert await migrate(migrations, using=anywhere) == ()
     plan = await inspect_migrations(migrations, using=anywhere)
-    assert (plan.applied, plan.pending, plan.unknown) == (("0001",), (), ())
+    assert plan.migrations[0].state == "applied" and plan.migrations[0].finished_at
+    assert (plan.pending, plan.unknown) == ((), ())
 
 
 async def test_empty_database(db: OdeemContext) -> None:
@@ -145,8 +156,8 @@ async def test_resumes_after_stopping_halfway(anywhere: OdeemContext, cancel: bo
         assert caught.value.__notes__ == ["In migration '0001', step 1: Transform('products')"]
 
     migrations = [Migration("0001", transform())]
-    [pending] = (await inspect_migrations(migrations, using=anywhere)).pending
-    assert (pending.started, pending.steps[0].count) == (True, 15)
+    [pending] = (await inspect_migrations(migrations, count=True, using=anywhere)).pending
+    assert (pending.state, pending.counts) == ("started", (15,))
     [applied] = await migrate(migrations, using=anywhere)
     assert applied.changed == (15,)
     await assert_migrated(anywhere)
@@ -244,29 +255,138 @@ async def test_drop_field_keeps_what_was_not_copied(db: OdeemContext) -> None:
     assert await products(db) == [{"_id": 1, "price_cents": 100}, {"_id": 2, "price": 2}]
 
 
-# ------------------------------------------------------------------------------- historial
+# --------------------------------------------------------------------------- otros pasos
 
 
-async def names(db: OdeemContext, migrations: Iterable[Migration]) -> list[str]:
-    return [a.id for a in await migrate(migrations, using=db)]
+async def test_add_field_and_undo(db: OdeemContext) -> None:
+    people = db.database["people"]
+    before = [
+        {"_id": 1, "a": {"x": 1}},
+        {"_id": 2, "a": None},
+        {"_id": 3},
+        {"_id": 4, "a": {"c": 9}},
+    ]
+    await people.insert_many(before)
+    migration = Migration("0001", AddField("people", "a.c", 0), AddField("people", "n", "$x"))
+    assert (await migrate([migration], using=db))[0].changed == (1, 4)
+    assert await people.find_one({"_id": 1}) == {"_id": 1, "a": {"x": 1, "c": 0}, "n": "$x"}
+    assert await people.find_one({"_id": 2}) == {"_id": 2, "a": None, "n": "$x"}
+    with pytest.raises(UnconfirmedMigrationError):
+        await revert([migration], "0001", using=db)
+    await revert([migration], "0001", confirm=["0001"], using=db)
+    assert await people.find_one({"_id": 1}) == {"_id": 1, "a": {"x": 1}}
 
 
-async def test_history_order(db: OdeemContext) -> None:
-    one, two, three, four = (Migration(f"000{i}", CENTS) for i in range(1, 5))
-    assert await names(db, [one, two]) == ["0001", "0002"]
-    with pytest.raises(MigrationOrderError, match="'0003' goes before '0002'"):
-        await migrate([one, three, two], using=db)
-    with pytest.raises(MigrationOrderError, match="'0002'"):
-        await migrate([one, three], using=db)
-    # El código anterior no tiene nada que hacer, así que se puede volver a desplegar.
-    assert await names(db, [one]) == []
-    assert (await inspect_migrations([one], using=db)).unknown == ("0002",)
-    # Las antiguas se pueden borrar del código.
-    assert await names(db, [two, three]) == ["0003"]
-    with pytest.raises(MigrationOrderError):
-        await migrate([four], using=db)
-    with pytest.raises(InvalidMigrationError):
-        await migrate([one, one], using=db)
+async def test_rename_and_undo(db: OdeemContext) -> None:
+    await seed(db)
+    migration = Migration("0001", Rename("products", "price", "cost"))
+    await migrate([migration], using=db)
+    assert (await products(db))[3] == {"_id": 3, "cost": 3}
+    assert (await revert([migration], "0001", using=db)).changed == (25,)
+    assert (await products(db))[3] == {"_id": 3, "price": 3}
+
+
+async def test_rename_does_not_overwrite(db: OdeemContext) -> None:
+    await db.database["products"].insert_many([{"_id": 1, "a": 1, "b": 2}, {"_id": 2, "a": 1}])
+    with pytest.raises(StillPendingError, match="both 'a' and 'b'"):
+        await migrate([Migration("0001", Rename("products", "a", "b"))], using=db)
+    assert await products(db) == [{"_id": 1, "a": 1, "b": 2}, {"_id": 2, "b": 1}]
+
+
+async def test_run_with_two_collections(db: OdeemContext) -> None:
+    await seed(db, 3)
+    left = 0
+
+    async def pending(database: Any) -> int:
+        return await database["products"].count_documents({"stock": {"$exists": False}})
+
+    async def copy(database: Any) -> None:
+        async for product in database["products"].find({"stock": {"$exists": False}}).skip(left):
+            stock = await database["stock"].count_documents({"product": product["_id"]})
+            await database["products"].update_one(
+                {"_id": product["_id"]}, {"$set": {"stock": stock}}
+            )
+
+    await db.database["stock"].insert_many([{"product": 1}, {"product": 1}])
+    left = 1
+    with pytest.raises(StillPendingError, match="copy"):
+        await migrate([Migration("0001", Run(copy, pending))], using=db)
+    left = 0
+    assert (await migrate([Migration("0001", Run(copy, pending))], using=db))[0].changed == (1,)
+    assert [p["stock"] for p in await products(db)] == [0, 2, 0]
+
+
+# ------------------------------------------------------------ independencia e historial
+
+
+async def names(db: OdeemContext, migrations: Iterable[Migration], **options: Any) -> list[str]:
+    return [a.id for a in await migrate(migrations, using=db, **options)]
+
+
+def add(id: str, *requires: str) -> Migration:
+    return Migration(id, AddField("products", f"f{id}", 0), requires=requires)
+
+
+async def test_apply_and_revert_one_alone(db: OdeemContext) -> None:
+    await seed(db, 1)
+    migrations = [add("1"), add("2"), add("3", "1"), add("4", "3")]
+    assert await names(db, migrations, only=["2"]) == ["2"]
+    assert await products(db) == [{"_id": 0, "price": 0, "f2": 0}]
+    assert await names(db, migrations, only=["3"]) == ["1", "3"]
+    # Revertir no depende del orden en que se aplicaron, sólo de quién la necesita.
+    with pytest.raises(MigrationOrderError, match="revert first 3"):
+        await revert(migrations, "1", confirm=["1"], using=db)
+    await revert(migrations, "2", confirm=["2"], using=db)
+    assert await products(db) == [{"_id": 0, "price": 0, "f1": 0, "f3": 0}]
+    with pytest.raises(MigrationOrderError, match="not applied"):
+        await revert(migrations, "2", confirm=["2"], using=db)
+    assert await names(db, migrations) == ["2", "4"]
+
+
+async def test_requires_sets_the_order(db: OdeemContext) -> None:
+    assert await names(db, [add("1", "2"), add("2")]) == ["2", "1"]
+    with pytest.raises(InvalidMigrationError, match="requires itself"):
+        await migrate([add("1", "2"), add("2", "1")], using=db)
+    with pytest.raises(InvalidMigrationError, match="same id"):
+        await migrate([add("1"), add("1")], using=db)
+    with pytest.raises(InvalidMigrationError, match="no migration 9"):
+        await migrate([add("1")], only=["9"], using=db)
+    with pytest.raises(MigrationOrderError, match="9: required"):
+        await migrate([add("5", "9")], using=db)
+    # Un archivo antiguo se puede borrar cuando ya se aplicó.
+    assert await names(db, [add("3", "2")]) == ["3"]
+    assert (await inspect_migrations([add("3", "2")], using=db)).unknown == ("2", "1")
+
+
+async def test_revert_continues_after_stopping(db: OdeemContext) -> None:
+    await seed(db)
+    failing = True
+
+    def back(document: dict[str, Any]) -> dict[str, Any]:
+        if failing and document["_id"] == 15:
+            raise RuntimeError("boom")
+        return {"price": document["price"] / 100}
+
+    down = Transform("products", {"price": {"$type": "int"}}, ["price"], back, batch=10)
+    up = Update("products", {"price": {"$type": "double"}}, {"price": {"$toInt": "$price"}})
+    await db.database["products"].update_many({}, [{"$set": {"price": {"$toDouble": "$price"}}}])
+    migrations = [Migration("0001", up, down=[down])]
+    await migrate(migrations, using=db)
+    with pytest.raises(RuntimeError):
+        await revert(migrations, "0001", using=db)
+    [status] = (await inspect_migrations(migrations, count=True, using=db)).pending
+    assert (status.state, status.counts) == ("reverting", (15,))
+    with pytest.raises(MigrationOrderError, match="finish reverting"):
+        await migrate(migrations, using=db)
+    failing = False
+    assert (await revert(migrations, "0001", using=db)).changed == (15,)
+    assert [p["price"] for p in await products(db)] == [i / 100 for i in range(25)]
+
+
+async def test_irreversible(db: OdeemContext) -> None:
+    await migrate([Migration("0001", CENTS)], using=db)
+    with pytest.raises(IrreversibleMigrationError):
+        await revert([Migration("0001", CENTS)], "0001", using=db)
 
 
 async def test_finished_migrations_are_not_edited(db: OdeemContext) -> None:

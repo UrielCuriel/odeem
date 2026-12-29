@@ -1,7 +1,7 @@
 [project]
 name = "odeem-migrations"
 version = "0.1.0a1"
-description = "Resumable data migrations and explicit index creation, on top of Odeem"
+description = "Data migrations for MongoDB that can stop, continue and be reverted, on top of Odeem"
 readme = "README.md"
 requires-python = ">=3.14"
 license = "Apache-2.0"
@@ -20,8 +20,12 @@ classifiers = [
 # It uses modules of `odeem` that may change between minor versions, so the range is narrow.
 dependencies = [
     "odeem>=0.1.0a2,<0.2",
+    "pydantic>=2.12.5,<3",
     "pymongo>=4.15.2,<5",
 ]
+
+[project.scripts]
+odeem-migrations = "odeem_migrations.cli:main"
 
 [project.urls]
 Repository = "https://github.com/UrielCuriel/odeem"

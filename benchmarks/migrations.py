@@ -11,14 +11,21 @@ from collections.abc import Awaitable, Callable
 from statistics import median
 from typing import Any
 
-from odeem import OdeemContext
-from odeem_migrations import Migration, Transform, Update, inspect_migrations, migrate
+from odeem import Attr, Model, OdeemContext
+from odeem_migrations import Migration, Transform, Update, check_documents, migrate
 from pymongo import AsyncMongoClient, UpdateOne, WriteConcern
 
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 100_000
 ROUNDS = 3
 PENDING = {"price_cents": {"$exists": False}}
 CENTS = {"price_cents": {"$multiply": ["$price", 100]}}
+
+
+class Product(Model, collection="products"):
+    id: Attr[int]
+    price: Attr[int]
+    text: Attr[str]
+    price_cents: Attr[int]
 
 
 def to_cents(document: dict[str, Any]) -> dict[str, Any]:
@@ -74,8 +81,8 @@ async def main() -> None:
             print(f"{name:20} {median(found):6.2f} {min(found):6.2f} {max(found):6.2f}")
 
         started = time.perf_counter()
-        await inspect_migrations([*transform, *update], using=db)
-        print(f"inspect_migrations   {time.perf_counter() - started:6.2f}")
+        await check_documents([Product], using=db)
+        print(f"check_documents      {time.perf_counter() - started:6.2f}")
         idle = []
         for _ in range(200):
             started = time.perf_counter()

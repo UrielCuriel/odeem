@@ -1,47 +1,60 @@
 # odeem-migrations
 
-Data migrations that can stop at any point and continue, and explicit index creation, on top of
-[Odeem](https://github.com/UrielCuriel/odeem/tree/main/packages/odeem). It is an alpha, like Odeem itself.
+Data migrations for MongoDB, on top of [Odeem](https://github.com/UrielCuriel/odeem/tree/main/packages/odeem). Each one
+is a file that is applied, continued and reverted on its own. It is an alpha, like Odeem itself.
 
 ```bash
 pip install --pre odeem-migrations
 ```
 
-```python
-from odeem_migrations import (
-    DropField,
-    Migration,
-    Update,
-    create_indexes,
-    inspect_migrations,
-    migrate,
-)
-
-MIGRATIONS = (
-    Migration(
-        "0001_price_cents",
-        Update(
-            "products",
-            pending={"price_cents": {"$exists": False}},
-            set={"price_cents": {"$toLong": {"$round": {"$multiply": ["$price", 100]}}}},
-        ),
-    ),
-    Migration(
-        "0002_drop_price",
-        DropField("products", "price", requires={"price_cents": {"$exists": True}}),
-    ),
-)
-
-async with db:
-    plan = await inspect_migrations(MIGRATIONS)  # only reads
-    await migrate(MIGRATIONS, confirm=["0002_drop_price"])
-    await create_indexes(await Product.inspect_indexes())
+```toml
+# pyproject.toml
+[tool.odeem-migrations]
+database = "shop"
+models = ["shop.models"]
 ```
 
-- `pending` tells which documents are left. A run that dies halfway only has to be repeated, without transactions or
-  saved positions, also on a standalone server.
-- `Update` runs inside MongoDB. `Transform` runs a Python function and never overwrites a concurrent change.
-- Whatever removes data or an index needs its migration to be named in `confirm`.
-- A lock lets only one process migrate a database. It expires if that process dies.
-- Nothing runs on import, on connection or on the first query, and no index is created or removed unless you ask.
-- There is no automatic way back: undoing a migration is another migration.
+```bash
+export MONGODB_URL=mongodb://localhost:27017
+
+odeem-migrations check                       # which documents the models cannot read, and why
+odeem-migrations new price_in_cents --from-models   # draft what changed in the models
+odeem-migrations up 0002_price_in_cents --dry-run   # what it would change
+odeem-migrations up 0002_price_in_cents      # apply only that one; without an id, all
+odeem-migrations down 0002_price_in_cents    # revert only that one
+odeem-migrations status
+odeem-migrations indexes --create            # create the declared indexes that are missing
+```
+
+```python
+# migrations/0002_price_in_cents.py
+"""Store prices as whole cents."""
+
+from odeem_migrations import Update
+
+requires = []
+
+up = [
+    Update(
+        "products",
+        pending={"price": {"$type": "double"}},
+        set={"price": {"$toInt": {"$round": {"$multiply": ["$price", 100]}}}},
+    )
+]
+down = [
+    Update(
+        "products",
+        pending={"price": {"$type": "int"}},
+        set={"price": {"$divide": [{"$toDouble": "$price"}, 100]}},
+    )
+]
+```
+
+- `pending` tells which documents are left, so a run that dies halfway only has to be repeated. It needs no
+  transactions, and works on a standalone server.
+- Steps: `AddField`, `Rename`, `Update`, `Transform` (a Python function), `Run` (your own code, for several
+  collections), `DropField` and `DropIndex`.
+- What removes data or an index needs `--confirm` with the id of the migration.
+- Only one process migrates a database at a time.
+- Everything is also a Python function: `migrate()`, `revert()`, `inspect_migrations()`, `check_documents()`.
+- Nothing runs on import, on connection or on the first query.

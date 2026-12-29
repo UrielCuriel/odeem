@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -12,6 +12,7 @@ from bson.raw_bson import RawBSONDocument
 from odeem.context import CODEC, Document, Scope
 from pymongo import ReadPreference, UpdateOne
 from pymongo.asynchronous.collection import AsyncCollection
+from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.write_concern import WriteConcern
 
 from .errors import IndexConflictError, InvalidMigrationError, StillPendingError
@@ -29,16 +30,30 @@ def durable(scope: Scope, name: str) -> AsyncCollection[Document]:
     )
 
 
-@dataclass(frozen=True, slots=True)
-class Step(ABC):
-    """One change to one collection. Running it again when nothing is pending does nothing."""
+class _Todo:
+    """What a draft leaves for a person to decide. See `TODO`."""
 
-    collection: str
+    def __repr__(self) -> str:
+        return "TODO"
+
+
+TODO: Any = _Todo()
+"""Placeholder of a draft. A migration that still has it does not load."""
+
+
+class Step(ABC):
+    """One change to the database. Running it again when nothing is pending does nothing."""
+
+    __slots__ = ()
     destructive: ClassVar[bool] = False
     """It removes something that cannot be recovered, so it needs confirmation."""
 
     def __str__(self) -> str:
-        return f"{type(self).__name__}({self.collection!r})"
+        return f"{type(self).__name__}({getattr(self, 'collection', '')!r})"
+
+    def inverse(self) -> Step | None:
+        """The step that undoes this one, if it can be known without asking its author."""
+        return None
 
     @abstractmethod
     def signature(self) -> Document:
@@ -61,6 +76,7 @@ class Update(Step):
     set, a document must no longer match `pending`; this is checked before writing anything.
     """
 
+    collection: str
     pending: Mapping[str, Any]
     set: Mapping[str, Any]
 
@@ -68,7 +84,8 @@ class Update(Step):
         _check_pending(self, self.pending)
         if not self.set or any(name.startswith("$") for name in self.set):
             raise InvalidMigrationError(f"{self}: `set` needs field names and their expressions")
-        if _mentions_remove(self.set):
+        _check_todo(self, self.set)
+        if _mentions(self.set, "$$REMOVE"):
             raise InvalidMigrationError(f"{self}: use DropField to remove a field")
 
     def signature(self) -> Document:
@@ -102,6 +119,7 @@ class Transform(Step):
     read and computed again instead of being overwritten.
     """
 
+    collection: str
     pending: Mapping[str, Any]
     fields: Sequence[str]
     apply: Callable[[Document], Mapping[str, Any]]
@@ -113,6 +131,8 @@ class Transform(Step):
             raise InvalidMigrationError(f"{self}: `fields` is a list of field names")
         for name in self.fields:
             _check_field(self, name)
+            if "." in name:
+                raise InvalidMigrationError(f"{self}: declare the whole {name.split('.')[0]!r}")
         if self.batch < 1:
             raise InvalidMigrationError(f"{self}: `batch` must be positive")
 
@@ -122,7 +142,7 @@ class Transform(Step):
             "collection": self.collection,
             "pending": self.pending,
             "fields": list(self.fields),
-            "apply": getattr(self.apply, "__qualname__", type(self.apply).__qualname__),
+            "apply": _name(self.apply),
         }
 
     async def count(self, scope: Scope) -> int:
@@ -200,6 +220,126 @@ class Transform(Step):
 
 
 @dataclass(frozen=True, slots=True)
+class AddField(Step):
+    """Gives a value to the documents that lack a field. Undoing it removes the field.
+
+    In a path such as `"author.city"`, the documents without an `author` are left as they are.
+    """
+
+    collection: str
+    field: str
+    value: Any
+
+    def __post_init__(self) -> None:
+        _check_field(self, self.field)
+        _check_todo(self, self.value)
+
+    @property
+    def pending(self) -> Document:
+        """Documents without the field."""
+        missing: Document = {self.field: {"$exists": False}}
+        parent = self.field.rpartition(".")[0]
+        return {parent: {"$type": "object"}, **missing} if parent else missing
+
+    def signature(self) -> Document:
+        return {
+            "kind": "add_field",
+            "collection": self.collection,
+            "field": self.field,
+            "value": self.value,
+        }
+
+    def inverse(self) -> Step:
+        return DropField(self.collection, self.field)
+
+    async def count(self, scope: Scope) -> int:
+        return await scope.collection(self.collection).count_documents(self.pending)
+
+    async def run(self, scope: Scope) -> int:
+        change = {"$set": {self.field: self.value}}
+        result = await durable(scope, self.collection).update_many(self.pending, change)
+        return result.modified_count
+
+
+@dataclass(frozen=True, slots=True)
+class Rename(Step):
+    """Renames a field. Undoing it gives the old name back.
+
+    The code that uses the old name stops finding the field, so to deploy without stopping copy it
+    with `Update` and remove the old one later.
+    """
+
+    collection: str
+    old: str
+    new: str
+
+    def __post_init__(self) -> None:
+        _check_field(self, self.old)
+        _check_field(self, self.new)
+
+    @property
+    def pending(self) -> Document:
+        """Documents that still have the old name."""
+        return {self.old: {"$exists": True}}
+
+    def signature(self) -> Document:
+        return {
+            "kind": "rename",
+            "collection": self.collection,
+            "old": self.old,
+            "new": self.new,
+        }
+
+    def inverse(self) -> Step:
+        return Rename(self.collection, self.new, self.old)
+
+    async def count(self, scope: Scope) -> int:
+        return await scope.collection(self.collection).count_documents(self.pending)
+
+    async def run(self, scope: Scope) -> int:
+        collection = durable(scope, self.collection)
+        # `$rename` would replace the new field without a warning.
+        free = {**self.pending, self.new: {"$exists": False}}
+        result = await collection.update_many(free, {"$rename": {self.old: self.new}})
+        if await _any(collection, [{"$match": self.pending}]):
+            raise StillPendingError(
+                f"{self}: some documents have both {self.old!r} and {self.new!r}; they were not "
+                "changed"
+            )
+        return result.modified_count
+
+
+@dataclass(frozen=True, slots=True)
+class Run(Step):
+    """Calls your own code, for what the other steps cannot do, such as using two collections.
+
+    Both functions are asynchronous and receive the PyMongo database. `pending` returns how much is
+    left, so that a run that stopped can continue; `apply` must leave nothing.
+    """
+
+    apply: Callable[[AsyncDatabase[Document]], Awaitable[object]]
+    pending: Callable[[AsyncDatabase[Document]], Awaitable[int]]
+
+    def __str__(self) -> str:
+        return f"Run({_name(self.apply)})"
+
+    def signature(self) -> Document:
+        return {"kind": "run", "apply": _name(self.apply), "pending": _name(self.pending)}
+
+    async def count(self, scope: Scope) -> int:
+        return await self.pending(_database(scope))
+
+    async def run(self, scope: Scope) -> int:
+        database = _database(scope)
+        before = await self.pending(database)
+        if before:
+            await self.apply(database)
+            if await self.pending(database):
+                raise StillPendingError(f"{self}: `pending` still finds something after `apply`")
+        return before
+
+
+@dataclass(frozen=True, slots=True)
 class DropField(Step):
     """Removes a field from every document. MongoDB cannot recover it.
 
@@ -207,6 +347,7 @@ class DropField(Step):
     documents that do not match it, and the step fails instead of losing their value.
     """
 
+    collection: str
     field: str
     requires: Mapping[str, Any] | None = None
     destructive: ClassVar[bool] = True
@@ -246,6 +387,7 @@ class DropField(Step):
 class DropIndex(Step):
     """Removes an index, if its name still belongs to the expected keys."""
 
+    collection: str
     name: str
     keys: Sequence[tuple[str, int | str]]
     destructive: ClassVar[bool] = True
@@ -283,22 +425,43 @@ async def _any(collection: AsyncCollection[Document], pipeline: list[Mapping[str
     return bool(found)
 
 
+def _database(scope: Scope) -> AsyncDatabase[Document]:
+    return scope.context.database.with_options(
+        codec_options=CODEC,
+        read_preference=ReadPreference.PRIMARY,
+        write_concern=WriteConcern("majority"),
+    )
+
+
+def _name(function: Any) -> str:
+    name: str = getattr(function, "__qualname__", type(function).__qualname__)
+    return name
+
+
 def _check_pending(step: Step, pending: Mapping[str, Any]) -> None:
     if not pending:
         raise InvalidMigrationError(
             f"{step}: `pending` must tell the documents that are left from those already done"
         )
+    _check_todo(step, pending)
 
 
-def _check_field(step: Step, name: str) -> None:
-    if not name or name == "_id" or name.startswith("$") or "." in name:
-        raise InvalidMigrationError(f"{step}: {name!r} is not a top-level field it can change")
+def _check_field(step: Step, path: str) -> None:
+    _check_todo(step, path)
+    names = path.split(".")
+    if not all(names) or names[0] == "_id" or any(n.startswith("$") or n == "*" for n in names):
+        raise InvalidMigrationError(f"{step}: {path!r} is not a field it can change")
 
 
-def _mentions_remove(value: Any) -> bool:
+def _check_todo(step: Step, value: Any) -> None:
+    if _mentions(value, TODO):
+        raise InvalidMigrationError(f"{step}: this draft still has a TODO; decide its value")
+
+
+def _mentions(value: Any, target: Any) -> bool:
     if isinstance(value, Mapping):
         # `$literal` holds data, not expressions.
-        return any(_mentions_remove(v) for k, v in value.items() if k != "$literal")
+        return any(_mentions(v, target) for k, v in value.items() if k != "$literal")
     if isinstance(value, (list, tuple)):
-        return any(_mentions_remove(v) for v in value)
-    return bool(value == "$$REMOVE")
+        return any(_mentions(v, target) for v in value)
+    return bool(value == target)

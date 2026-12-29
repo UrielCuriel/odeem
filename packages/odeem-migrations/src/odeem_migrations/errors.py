@@ -16,11 +16,15 @@ class ChangedMigrationError(MigrationError):
 
 
 class MigrationOrderError(MigrationError):
-    """The list of migrations does not continue what this database already has."""
+    """A migration depends on another one in a way that prevents running or reverting it."""
 
 
 class UnconfirmedMigrationError(MigrationError):
     """A pending migration removes something and nobody confirmed it."""
+
+
+class IrreversibleMigrationError(MigrationError):
+    """A migration cannot be reverted because it does not say how."""
 
 
 class MigrationLockedError(MigrationError):

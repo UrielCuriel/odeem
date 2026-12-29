@@ -19,7 +19,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem/src/odeem/codec.py` | BSON encoding |
 | `packages/odeem/tests/` | Tests; `smoke.py` checks an installed package |
 | `packages/odeem-filters/` | Separate package: the JSON document a client may filter and sort with |
-| `packages/odeem-migrations/` | Separate package: resumable data migrations and index creation |
+| `packages/odeem-migrations/` | Separate package: data migrations as files, their command and index creation |
 | `packages/odeem-adapters/` | Separate package: one module and one extra per framework, such as `fastapi` |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |
 | `scripts/release.py` | Version and changelog, derived from pull request labels |

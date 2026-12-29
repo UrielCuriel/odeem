@@ -405,12 +405,14 @@ version = "0.1.0a1"
 source = { editable = "packages/odeem-migrations" }
 dependencies = [
     { name = "odeem" },
+    { name = "pydantic" },
     { name = "pymongo" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "odeem", editable = "packages/odeem" },
+    { name = "pydantic", specifier = ">=2.12.5,<3" },
     { name = "pymongo", specifier = ">=4.15.2,<5" },
 ]
 
