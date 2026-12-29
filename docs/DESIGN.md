@@ -160,7 +160,7 @@ Las versiones de uv, su backend y las herramientas de CI se fijarán al iniciali
 | `odeem` | `odeem` | Núcleo, contratos, contexto y MongoDB | P0–P4 |
 | `odeem-filters` | `odeem_filters` | Filtros externos, sin framework ([ADR-0013](adr/0013-filtros-externos.md)) | P5 |
 | `odeem-adapters` | `odeem_adapters` | Un módulo y un extra por framework, como `[fastapi]` ([ADR-0014](adr/0014-adaptadores-de-frameworks.md)) | P5 |
-| `odeem-migrations` | `odeem_migrations` | Migraciones de datos, seeds y su comando ([ADR-0018](adr/0018-migraciones.md)) | P6 |
+| `odeem-migrations` | `odeem_migrations` | Migraciones de datos, seeds y su comando ([design doc](design-docs/migraciones.md)) | P6 |
 | `odeem-codegen` | `odeem_codegen` | Generación estática optativa | P6, condicionado a resultados P0 |
 
 Las extensiones dependen del núcleo, no al revés; se prohíben ciclos. Una extensión puede evolucionar y publicar versiones independientemente del núcleo, declarando los rangos de compatibilidad correspondientes. Sus nombres de distribución y disponibilidad en PyPI se comprobarán antes de publicar.
@@ -547,7 +547,7 @@ Implementado en P3: [ADR-0010](adr/0010-guardado-por-instancia-y-revision.md).
 
 Campos como `created_at` y `updated_at` se materializan o actualizan en caminos compilados que correspondan a su semántica. Documentar inserción, upsert, update, replace y escritura bulk; los caminos no compatibles deben rechazarse o anunciar limitaciones antes de ejecutar. Usar una política consistente de UTC y precisión BSON.
 
-Escritura en bloque: [ADR-0015](adr/0015-escrituras-en-bloque.md), aceptado.
+Escritura en bloque: [design doc](design-docs/escrituras-en-bloque.md), aceptado.
 
 Los hooks arbitrarios no se equiparan a reglas declarativas. Un hook registra qué operaciones cubre y si se ejecuta por documento o comando. No asumir que un hook aplicado a una instancia puede ejecutarse para cada documento de un bulk. El modo raw explicita que no conserva automáticamente hooks, fechas, revisiones o validación del documento completo.
 
@@ -718,9 +718,12 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.
 - Paginación estable: implementada en P4 con cursor y desempate por identidad ([ADR-0012](adr/0012-paginacion-por-cursor.md), aceptado).
-- Herencia de modelos en una colección: [ADR-0017](adr/0017-herencia-en-una-coleccion.md), aceptado.
-- Uniones discriminadas de submodelos: [ADR-0016](adr/0016-uniones-discriminadas.md), aceptado.
+- Herencia de modelos en una colección: [design doc](design-docs/herencia-en-una-coleccion.md), aceptado.
+- Uniones discriminadas de submodelos: [design doc](design-docs/uniones-discriminadas.md), aceptado.
 - Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, aplicada en 0.1.0a1 a README, mensajes de error y docstrings. Los documentos de diseño siguen en español.
+
+Cada función nueva se diseña en [`docs/design-docs/`](design-docs/index.md) y se aprueba antes de escribir código. Los ADR
+son sólo para decisiones de arquitectura.
 
 ADRs prioritarios:
 
@@ -733,9 +736,6 @@ ADRs prioritarios:
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
 - ADR-0013 — Filtros externos (aceptado).
 - ADR-0014 — Adaptadores para frameworks (aceptado).
-- ADR-0015 — Escrituras en bloque (aceptado).
-- ADR-0016 — Uniones discriminadas de submodelos (aceptado).
-- ADR-0017 — Herencia en una misma colección (aceptado).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas

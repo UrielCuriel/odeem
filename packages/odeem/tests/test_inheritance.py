@@ -1,4 +1,4 @@
-"""Varios modelos en una misma colección (ADR-0017)."""
+"""Varios modelos en una misma colección (docs/design-docs/herencia-en-una-coleccion.md)."""
 
 import json
 from datetime import UTC, datetime

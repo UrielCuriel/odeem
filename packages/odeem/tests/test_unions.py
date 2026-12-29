@@ -1,4 +1,4 @@
-"""Uniones discriminadas de submodelos (ADR-0016)."""
+"""Uniones discriminadas de submodelos (docs/design-docs/uniones-discriminadas.md)."""
 
 import json
 from datetime import UTC, datetime

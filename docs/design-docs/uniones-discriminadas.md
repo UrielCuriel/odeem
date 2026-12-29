@@ -1,7 +1,17 @@
-# ADR-0016 — Uniones discriminadas de submodelos
+---
+title: Uniones discriminadas de submodelos
+description: Campos que contienen uno de varios submodelos
+author: Claude, para Uriel
+created: 2026-12-28
+updated: 2026-12-29
+status: Implemented
+tags:
+  - metadata
+---
 
-- Estado: aceptado por Uriel (2026-12-29)
-- Fecha: 2026-12-28
+# Uniones discriminadas de submodelos
+
+- Aprobado por Uriel (2026-12-29)
 - Evidencia: `packages/odeem/tests/test_unions.py`, contra MongoDB 8, y el caso S08 de `research/p0/typing/cases/attr.py`
 
 ## Decisión

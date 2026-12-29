@@ -1,8 +1,18 @@
-# ADR-0018 — Migraciones de datos y seeds
+---
+title: Migraciones de datos y seeds
+description: Migraciones de datos y seeds, en el paquete odeem-migrations
+author: Claude, para Uriel
+created: 2026-12-28
+updated: 2026-12-29
+status: In Review
+tags:
+  - migraciones
+---
+
+# Migraciones de datos y seeds
 
 - Estado: migraciones aceptadas por Uriel (2026-12-28). Los seeds los pidió después (2026-12-29); su diseño está
   pendiente de su aprobación
-- Fecha: 2026-12-28
 - Evidencia: `packages/odeem-migrations/tests/`, contra MongoDB 6 y 8, en replica set y en servidor suelto; coste con
   `benchmarks/migrations.py`
 
@@ -95,7 +105,7 @@ nada. `Transform` lo comprueba con el primer documento, y después de cada lote.
 ### Índices
 
 Siguen declarados en el modelo. `indexes --create` crea los que faltan según
-[ADR-0006](0006-indices-declarados-e-inspeccion.md), y nunca cambia ni borra. Se ejecuta después de migrar, porque uno
+[ADR-0006](../adr/0006-indices-declarados-e-inspeccion.md), y nunca cambia ni borra. Se ejecuta después de migrar, porque uno
 único puede necesitar los datos ya corregidos. MongoDB
 [bloquea la colección sólo al principio y al final](https://www.mongodb.com/docs/manual/core/index-creation/).
 
@@ -167,7 +177,7 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - `AddField`, `Rename` y `DropField` no entran en listas: ahí se usa `Transform`.
 - Lo que el código antiguo escriba después no se migra. Se puede ver con `check`.
 - Una migración no conoce los modelos: sólo sube `Revision()` si se le da el campo. Nunca cambia `UpdatedAt()`.
-- Con varios modelos en una colección ([ADR-0017](0017-herencia-en-una-coleccion.md)), `check` valida cada documento con el
+- Con varios modelos en una colección ([su design doc](herencia-en-una-coleccion.md)), `check` valida cada documento con el
   modelo de su tipo, y el borrador limita los pasos a los tipos que cambian. Cada `Seed` es de un solo tipo.
 - Hace falta `odeem` 0.1.0a3, que trae `Kind()` y `save_many()`.
 - Quitar un documento de un seed no lo borra de la base.

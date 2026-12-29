@@ -199,7 +199,7 @@ Según la documentación de cada proyecto; no se probaron. "—" significa que n
 
 | | Beanie 2 | Beanie 3 | ODMantic | MongoEngine | LightODM | Mongoz | Odeem (propuesto) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Herencia | sí | sí | [no](https://github.com/art049/odmantic/issues/395) | sí | — | sí | después de R0: [ADR-0017](../adr/0017-herencia-en-una-coleccion.md) |
+| Herencia | sí | sí | [no](https://github.com/art049/odmantic/issues/395) | sí | — | sí | después de R0: [design doc](../design-docs/herencia-en-una-coleccion.md) |
 | Migraciones | sí | sí | — | guía manual | — | — | P6 |
 | Hooks o señales | sí | sí | [no](https://github.com/art049/odmantic/issues/175) | sí | — | sí | por definir |
 | Borrado lógico | sí | sí | — | — | — | — | no previsto |

@@ -26,7 +26,11 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `docs/guide/` | User guide, in English; `test_guide.py` runs its examples |
 | `docs/` | Design, decisions and research, in Spanish |
 
-Read `docs/adr/` before changing an area it covers. If the task contradicts an accepted decision, stop and say so
+A new feature starts with a design doc in `docs/design-docs/`, in a pull request of its own. **Do not write its code until a
+maintainer approves the design.** An ADR in `docs/adr/` is only for an architecture decision: one that affects the whole
+project and is hard to reverse. A feature is not one.
+
+Read both folders before changing an area they cover. If the task contradicts an accepted decision, stop and say so
 instead of working around it.
 
 ## Rules the code must keep

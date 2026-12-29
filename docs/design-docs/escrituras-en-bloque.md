@@ -1,7 +1,17 @@
-# ADR-0015 — Escrituras en bloque
+---
+title: Escrituras en bloque
+description: "insert_many() y save_many(): muchas escrituras en un envío"
+author: Claude, para Uriel
+created: 2026-12-28
+updated: 2026-12-29
+status: Implemented
+tags:
+  - escrituras
+---
 
-- Estado: aceptado por Uriel (2026-12-29)
-- Fecha: 2026-12-28
+# Escrituras en bloque
+
+- Aprobado por Uriel (2026-12-29)
 - Evidencia: `packages/odeem/tests/test_bulk.py`, contra MongoDB 6, 7 y 8
 
 ## Decisión
@@ -20,7 +30,7 @@ await Note.save_many(notes)   # cuántas tenían cambios
 - Los valores internos que se pasan por nombre valen para todos los contratos.
 - Valida todos los documentos antes de enviar ninguno.
 
-**`save_many()`** hace con muchas entidades lo mismo que `save()` con una ([ADR-0010](0010-guardado-por-instancia-y-revision.md)):
+**`save_many()`** hace con muchas entidades lo mismo que `save()` con una ([ADR-0010](../adr/0010-guardado-por-instancia-y-revision.md)):
 envía sólo lo que cambió, comprueba la revisión y nunca hace upsert.
 
 - Valida todas las entidades antes de enviar ninguna.

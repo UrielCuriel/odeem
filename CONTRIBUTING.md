@@ -9,6 +9,9 @@ Use the issue forms: a bug needs an example that someone else can run. Report vu
 Code, public documentation and error messages are in English. Contributions must be your own work, or work you
 may submit under [Apache-2.0](LICENSE).
 
+A new feature needs an approved design before any code. Open a pull request with only its design doc, as
+[docs/design-docs/index.md](docs/design-docs/index.md) explains (Spanish).
+
 ## Setup
 
 You need [uv](https://docs.astral.sh/uv/) and Docker.

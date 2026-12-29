@@ -1,7 +1,17 @@
-# ADR-0017 — Herencia en una misma colección
+---
+title: Herencia en una misma colección
+description: Varios modelos en una misma colección, con Kind()
+author: Claude, para Uriel
+created: 2026-12-28
+updated: 2026-12-29
+status: Implemented
+tags:
+  - metadata
+---
 
-- Estado: aceptado por Uriel (2026-12-29)
-- Fecha: 2026-12-28
+# Herencia en una misma colección
+
+- Aprobado por Uriel (2026-12-29)
 - Evidencia: `packages/odeem/tests/test_inheritance.py`, contra MongoDB 8, y el caso S09 de
   `research/p0/typing/cases/attr.py`
 
