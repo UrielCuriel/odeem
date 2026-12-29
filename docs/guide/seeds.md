@@ -114,6 +114,8 @@ async with db:
 - A document is recognised by its `id`. If the `id` is generated, `key` says which fields identify it. Without that, the
   seed fails, because it would add the document again each time.
 
+When several models share a collection with `Kind()`, write a `Seed` for each kind, not for their base.
+
 `documents` may also be a function that returns them, for example to create many. It is only called when the seed runs.
 
 Everything is validated before writing anything. Removing a document from a seed does not remove it from the database.

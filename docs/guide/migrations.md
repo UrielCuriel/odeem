@@ -46,7 +46,8 @@ time. Run it once before changing anything, and commit that file.
 
 A draft has a step for each change that old documents need. It does not guess: a value that only you know is a `TODO`,
 and the file does not load until you replace it. It also cannot tell a rename from a removal, so it says so in a
-comment. What removes data goes in a second file, to be applied later. A new constraint, such as a maximum length, is
+comment. When several models share a collection with `Kind()`, a step only looks for the kinds that changed. What removes
+data goes in a second file, to be applied later. A new constraint, such as a maximum length, is
 not detected; `check` finds the documents that break it.
 
 ## Write a migration

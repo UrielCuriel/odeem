@@ -265,5 +265,6 @@ def test_snapshot_is_json(tmp_path: Path) -> None:
     found: dict[str, Any] = json.loads((tmp_path / "models.json").read_text())
     assert found["collections"]["orders"]["fields"]["lines.*.qty"] == {
         "type": "int",
-        "required": True,
+        "in": [None],
+        "required": [None],
     }

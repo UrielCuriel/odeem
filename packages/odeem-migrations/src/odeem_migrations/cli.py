@@ -21,7 +21,7 @@ from .drafts import draft_migrations, new_migration, new_seed
 from .errors import InvalidMigrationError
 from .indexes import create_indexes
 from .migration import Migration, load_migrations, required_by
-from .models import import_models
+from .models import import_models, without_kinds
 from .runner import MigrationResult, inspect_migrations, migrate, revert
 from .seeds import SeedGroup, load_seeds, seed, select_seeds
 
@@ -226,7 +226,7 @@ async def _check(models: Sequence[type[Model]], sample: int | None) -> int:
 
 async def _indexes(models: Sequence[type[Model]], create: bool) -> int:
     satisfied = True
-    for model in models:
+    for model in without_kinds(models):
         plan = await model.inspect_indexes()
         if create:
             for name in await create_indexes(plan):

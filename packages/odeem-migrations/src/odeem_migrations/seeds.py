@@ -16,6 +16,8 @@ from typing import Any
 from odeem import Contract, FieldRef, Model, OdeemContext, materialize, metadata
 from odeem.codec import decode, encode, same_bson, utc_ms
 from odeem.context import Document, Scope
+from odeem.errors import NotFoundError
+from odeem.meta import kind_condition
 from pymongo.errors import BulkWriteError
 
 from .errors import DuplicateValuesError, InvalidSeedError
@@ -52,6 +54,8 @@ class Seed[M: Model]:
 
         `documents` may be a function, to create them only when the seed runs.
         """
+        if model.__odeem_root__ is not None and model.__odeem_kind__ is None:
+            raise InvalidSeedError(f"{model.__name__}: use one seed for each of its kinds")
         for field in key:
             if not isinstance(field, FieldRef) or field.model is not model or len(field.path) != 1:
                 raise InvalidSeedError(f"{model.__name__}: `key` is a list of its own fields")
@@ -186,8 +190,7 @@ async def _run(scope: Scope, group: SeedGroup, dry_run: bool) -> SeedResult:
                 missing, outdated = await _compare(scope, found, batch)
                 if not dry_run:
                     await _insert(scope, found.model, missing)
-                    for id, item in outdated:
-                        await _update(scope, found.model, id, item)
+                    await _update(scope, found.model, outdated)
                 inserted += len(missing)
                 updated += len(outdated)
                 unchanged += len(batch) - len(missing) - len(outdated)
@@ -266,6 +269,7 @@ async def _compare(
                 for item in batch
             ]
         }
+    query |= kind_condition(model) or {}
     projection = None if found.update else dict.fromkeys(paths, 1)
     stored: dict[tuple[Any, ...], Document] = {}
     collection = durable(scope, model.__odeem_collection__)
@@ -310,10 +314,16 @@ async def _insert(scope: Scope, model: type[Model], documents: list[Document]) -
         ) from None
 
 
-async def _update(scope: Scope, model: type[Any], id: Any, item: _Prepared) -> None:
-    """Change it as the application would, so that its revision and dates are kept right."""
-    identity = decode(model, {"_id": id})["id"]
-    current = await model.find().where(model.id.eq(identity)).one(using=scope.context)
-    for name in item.given:
-        setattr(current, name, getattr(item.entity, name))
-    await current.save(using=scope.context)
+async def _update(scope: Scope, model: type[Any], outdated: list[tuple[Any, _Prepared]]) -> None:
+    """Change them as the application would, so that revisions and dates are kept right."""
+    if not outdated:
+        return
+    items = {decode(model, {"_id": id})["id"]: item for id, item in outdated}
+    found = await model.find().where(model.id.in_(items)).to_list(using=scope.context)
+    for entity in found:
+        item = items[entity.id]
+        for name in item.given:
+            setattr(entity, name, getattr(item.entity, name))
+    if len(found) < len(items):
+        raise NotFoundError(f"{model.__name__}: a document was removed while the seed was running")
+    await model.save_many(found, using=scope.context)

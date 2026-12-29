@@ -143,8 +143,9 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 
 - `Transform` cuesta 1,9 veces más. Casi todo es la condición que evita pisar un cambio simultáneo: MongoDB pasa de unos
   28 a 52 µs por documento.
-- Un seed de 10 000 documentos tarda 0,16 s en añadirlos, frente a 0,03 s de `insert_many` sin validar, y 0,11 s cuando ya
-  existen. Actualizar cuesta unos 2 ms por documento cambiado, porque cada uno se guarda con `save()`.
+- Un seed de 10 000 documentos tarda 0,14 s en añadirlos, frente a 0,03 s de `insert_many` sin validar, y 0,10 s cuando ya
+  existen. Actualizarlos todos tarda 0,74 s desde MongoDB 8, y 12,8 s en MongoDB 6, donde `save_many()` los envía de uno
+  en uno.
 - Sin nada pendiente, `migrate()` es una sola lectura: 0,4 ms.
 - Quien no instale el paquete no paga nada: el núcleo no cambia.
 
@@ -155,4 +156,7 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - `AddField`, `Rename` y `DropField` no entran en listas: ahí se usa `Transform`.
 - Lo que el código antiguo escriba después no se migra. Se puede ver con `check`.
 - Una migración no sube `Revision()` ni cambia `UpdatedAt()`.
+- Con varios modelos en una colección ([ADR-0017](0017-herencia-en-una-coleccion.md)), `check` valida cada documento con el
+  modelo de su tipo, y el borrador limita los pasos a los tipos que cambian. Cada `Seed` es de un solo tipo.
+- Hace falta `odeem` 0.1.0a3, que trae `Kind()` y `save_many()`.
 - Quitar un documento de un seed no lo borra de la base.

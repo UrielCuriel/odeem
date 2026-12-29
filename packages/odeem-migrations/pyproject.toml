@@ -19,7 +19,7 @@ classifiers = [
 ]
 # It uses modules of `odeem` that may change between minor versions, so the range is narrow.
 dependencies = [
-    "odeem>=0.1.0a2,<0.2",
+    "odeem>=0.1.0a3,<0.2",
     "pydantic>=2.12.5,<3",
     "pymongo>=4.15.2,<5",
 ]

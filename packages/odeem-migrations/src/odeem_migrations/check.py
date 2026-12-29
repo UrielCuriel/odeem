@@ -6,9 +6,11 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from odeem import Model, OdeemContext
+from odeem import Model, OdeemContext, metadata
 from odeem.codec import decode, unknown_paths
 from odeem.context import Document, operation
+from odeem.errors import UnknownKindError
+from odeem.meta import model_of
 from pydantic import ValidationError
 from pymongo.asynchronous.command_cursor import AsyncCommandCursor
 from pymongo.asynchronous.cursor import AsyncCursor
@@ -50,6 +52,9 @@ async def check_documents(
                 cursor = await collection.aggregate(
                     [{"$sample": {"size": sample}}], session=scope.session
                 )
+            root = candidates[0].__odeem_root__ if candidates else None
+            kind = metadata(root).kind_field if root else None
+            kind_name = kind.name if kind else ""
             documents = unreadable = 0
             problems: Counter[tuple[str, str]] = Counter()
             unknown: Counter[str] = Counter()
@@ -57,7 +62,13 @@ async def check_documents(
                 async for document in cursor:
                     documents += 1
                     errors: dict[tuple[str, str], None] = {}
-                    for model in candidates:
+                    try:
+                        # With `Kind()` the document says which model it is of.
+                        fitting = [model_of(root, document)] if root else candidates
+                    except UnknownKindError:
+                        fitting = []
+                        errors[kind_name, "unknown_kind"] = None
+                    for model in fitting:
                         try:
                             model.model_validate(decode(model, document))
                         except ValidationError as error:

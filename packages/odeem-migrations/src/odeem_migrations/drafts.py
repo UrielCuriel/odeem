@@ -115,12 +115,12 @@ def draft_migrations(
 
 def _compare(old: Mapping[str, Any], new: Mapping[str, Any]) -> _Changes:
     changes = _Changes()
-    for name in old.keys() - new.keys():
+    for name in sorted(old.keys() - new.keys()):
         changes.notes.append(
             f"No model uses the collection {name!r} any more. It is left as it is."
         )
     for name in sorted(old.keys() & new.keys()):
-        _compare_fields(changes, name, old[name]["fields"], new[name]["fields"])
+        _compare_fields(changes, name, old[name], new[name])
         before, after = old[name]["indexes"], new[name]["indexes"]
         for index, spec in before.items():
             if after.get(index) != spec:
@@ -130,34 +130,60 @@ def _compare(old: Mapping[str, Any], new: Mapping[str, Any]) -> _Changes:
 
 
 def _compare_fields(
-    changes: _Changes, name: str, old: Mapping[str, Any], new: Mapping[str, Any]
+    changes: _Changes, name: str, before: Mapping[str, Any], after: Mapping[str, Any]
 ) -> None:
+    old, new = before["fields"], after["fields"]
+    # The kinds that already have documents. A new one has none to migrate.
+    kinds = set(before["kinds"])
+    if (before["kind"] is None) != (after["kind"] is None):
+        # Any stored document may become of any kind, or stop having one.
+        every = after["kinds"] if after["kind"] else before["kinds"]
+        old, new = _spread(old, every), _spread(new, every)
+        kinds = set(every)
+    if gone := sorted(kinds - set(after["kinds"]) - {None}, key=repr):
+        if after["kind"]:
+            names = ", ".join(map(repr, gone))
+            changes.notes.append(f"No model is of the kind {names} any more, in {name!r}.")
+
     def inside(path: str, found: set[str]) -> bool:
         """An embedded document that appears or disappears brings its fields with it."""
         parts = path.split(".")
         return any(".".join(parts[:i]) in found for i in range(1, len(parts)))
 
-    added = {path for path in new.keys() - old.keys()}
-    removed = {path for path in old.keys() - new.keys()}
+    def step(path: str, needed: set[Any]) -> str:
+        """Give a value to a field in the documents of some kinds."""
+        if "*" in path:
+            return _transform(name, path)
+        if needed == kinds:
+            return f"AddField({name!r}, {path!r}, TODO)"
+        some = sorted(needed, key=repr)
+        only = {after["kind"] or before["kind"]: some[0] if len(some) == 1 else {"$in": some}}
+        pending = {**only, path: {"$exists": False}}
+        return f"Update({name!r}, pending={pending!r}, set={{{path!r}: TODO}})"
+
+    added = set(new.keys() - old.keys())
+    removed = set(old.keys() - new.keys())
     changed = {p for p in old.keys() & new.keys() if old[p]["type"] != new[p]["type"]}
-    for path in sorted(p for p in added if not inside(p, added | changed)):
-        for other in sorted(removed):
+    needs = {
+        path: kinds & set(field["required"]) - set(old[path]["required"] if path in old else ())
+        for path, field in new.items()
+    }
+    # The kind goes first, because the other steps may look for it.
+    for path in sorted(new, key=lambda p: (p != after["kind"], p)):
+        if inside(path, added | changed):
+            continue
+        for other in sorted(removed) if path in added else ():
             if old[other]["type"] == new[path]["type"] and _parent(other) == _parent(path):
                 changes.notes.append(
                     f"If {other!r} is now {path!r}, use Rename({name!r}, {other!r}, {path!r}) "
                     "instead of adding one and removing the other."
                 )
-        if not new[path]["required"]:
-            continue
-        if "*" in path:
-            changes.expand.append(_transform(name, path))
-        else:
-            changes.expand.append(f"AddField({name!r}, {path!r}, TODO)")
+        if needs[path]:
+            changes.expand.append(step(path, needs[path]))
     for path in sorted(p for p in changed if not inside(p, changed)):
-        types = f"{path!r} was {old[path]['type']} and is {new[path]['type']}."
         if set(old[path]["type"].split(" | ")) <= set(new[path]["type"].split(" | ")):
             continue  # It accepts everything that it did.
-        changes.notes.append(types)
+        changes.notes.append(f"{path!r} was {old[path]['type']} and is {new[path]['type']}.")
         stored, wanted = _stored(old[path]["type"]), _stored(new[path]["type"])
         # Only a type that changes in MongoDB too tells apart the documents that are left.
         if "*" in path or not stored or not wanted or set(stored) & set(wanted):
@@ -170,6 +196,26 @@ def _compare_fields(
             changes.remove.append(_transform(name, path))
         else:
             changes.remove.append(f"DropField({name!r}, {path!r})")
+    for path in sorted(p for p in old.keys() & new.keys() if not inside(p, changed)):
+        lost = sorted(
+            kinds & set(after["kinds"]) & (set(old[path]["in"]) - set(new[path]["in"])), key=repr
+        )
+        if lost and after["kind"]:
+            changes.notes.append(
+                f"{path!r} is no longer in the kind {', '.join(map(repr, lost))} of {name!r}. "
+                "Other kinds have it, so it is left as it is."
+            )
+
+
+def _spread(fields: Mapping[str, Any], kinds: list[Any]) -> dict[str, Any]:
+    """Say of every kind what was said of a collection without them."""
+    return {
+        path: {
+            "type": field["type"],
+            **{k: kinds if None in field[k] else field[k] for k in ("in", "required")},
+        }
+        for path, field in fields.items()
+    }
 
 
 def _stored(description: str) -> list[str]:
