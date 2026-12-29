@@ -18,14 +18,18 @@ Cada función empieza aquí. El orden es siempre el mismo:
 3. El pull request con el código lo pasa a `Implemented`.
 
 El diseño general está en [DESIGN.md](../DESIGN.md). Las decisiones de arquitectura, que afectan a todo el proyecto y son
-difíciles de revertir, van en [`docs/adr/`](../adr/).
+difíciles de revertir, van en [`docs/adr/`](../adr/index.md).
 
 | Design doc | Estado |
 | --- | --- |
+| [Contratos y creación](contratos-y-creacion.md) | Implemented |
+| [Índices declarados e inspección](indices.md) | Implemented |
+| [Guardado por instancia y revisión](guardado-y-revision.md) | Implemented |
+| [Referencias explícitas](referencias.md) | Implemented |
+| [Paginación por cursor](paginacion.md) | Implemented |
+| [Filtros externos](filtros-externos.md) | Implemented |
+| [Adaptadores para frameworks](adaptadores.md) | Implemented |
 | [Escrituras en bloque](escrituras-en-bloque.md) | Implemented |
 | [Uniones discriminadas de submodelos](uniones-discriminadas.md) | Implemented |
 | [Herencia en una misma colección](herencia-en-una-coleccion.md) | Implemented |
 | [Migraciones de datos y seeds](migraciones.md) | In Review: falta aprobar los seeds |
-
-Los ADR 0003, 0006 y 0010 a 0014 también describen funciones. Son anteriores a esta regla y ya están aceptados, así que
-se quedan donde están y no se modifican. Lo que cambie en ellas se diseña aquí.

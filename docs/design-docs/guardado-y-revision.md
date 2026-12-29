@@ -1,6 +1,17 @@
-# ADR-0010 — Guardado por instancia y revisión
+---
+title: Guardado por instancia y revisión
+description: "save(), replace() y control de concurrencia con Revision()"
+author: Claude, para Uriel
+created: 2026-12-25
+updated: 2026-12-29
+status: Implemented
+tags:
+  - escrituras
+---
 
-- Estado: aceptado por Uriel (2026-12-25)
+# Guardado por instancia y revisión
+
+- Aprobado por Uriel (2026-12-25)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_save.py`, contra MongoDB real (A05 y A06)
 
@@ -40,7 +51,7 @@ por ejemplo dentro de los elementos de una lista. `replace(drop_unknown=True)` l
 
 Con `low <= high`, una escritura puede subir `low` mientras otra baja `high`. Cada una es válida por separado y
 juntas rompen la regla. Por eso `save()` rechaza un modelo con `@model_validator` que no tenga `Revision()`.
-Es el mismo criterio de [ADR-0003](0003-contratos-y-creacion.md) para `update()`.
+Es el mismo criterio que siguen los [contratos](contratos-y-creacion.md) para `update()`.
 
 ## Alternativas
 

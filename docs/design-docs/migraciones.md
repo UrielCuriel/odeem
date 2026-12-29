@@ -104,8 +104,8 @@ nada. `Transform` lo comprueba con el primer documento, y después de cada lote.
 
 ### Índices
 
-Siguen declarados en el modelo. `indexes --create` crea los que faltan según
-[ADR-0006](../adr/0006-indices-declarados-e-inspeccion.md), y nunca cambia ni borra. Se ejecuta después de migrar, porque uno
+Siguen declarados en el modelo. `indexes --create` crea los que faltan según el
+[diseño de los índices](indices.md), y nunca cambia ni borra. Se ejecuta después de migrar, porque uno
 único puede necesitar los datos ya corregidos. MongoDB
 [bloquea la colección sólo al principio y al final](https://www.mongodb.com/docs/manual/core/index-creation/).
 

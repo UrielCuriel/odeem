@@ -1,6 +1,17 @@
-# ADR-0013 — Filtros externos
+---
+title: Filtros externos
+description: "Documento JSON con el que un cliente filtra y ordena"
+author: Claude, para Uriel
+created: 2026-12-28
+updated: 2026-12-29
+status: Implemented
+tags:
+  - integraciones
+---
 
-- Estado: aceptado por Uriel (2026-12-28)
+# Filtros externos
+
+- Aprobado por Uriel (2026-12-28)
 - Fecha: 2026-12-28
 - Evidencia: `packages/odeem-filters/tests/test_filters.py`, contra MongoDB 8 (A16 y A17)
 

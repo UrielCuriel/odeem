@@ -1,6 +1,17 @@
-# ADR-0014 — Adaptadores para frameworks
+---
+title: Adaptadores para frameworks
+description: "odeem-adapters, un módulo y un extra por framework"
+author: Claude, para Uriel
+created: 2026-12-28
+updated: 2026-12-29
+status: Implemented
+tags:
+  - integraciones
+---
 
-- Estado: aceptado por Uriel (2026-12-28)
+# Adaptadores para frameworks
+
+- Aprobado por Uriel (2026-12-28)
 - Fecha: 2026-12-28
 - Evidencia: `packages/odeem-adapters/tests/test_fastapi_adapter.py`, contra MongoDB 8 y FastAPI 0.118, 0.140 y 0.168
 

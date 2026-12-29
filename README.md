@@ -13,6 +13,6 @@ pip install --pre odeem
 - [odeem-migrations](packages/odeem-migrations/README.md): data migrations and seeds as files, with a command to run them
 - [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)
 - Design documents, in Spanish: [reference](docs/REFERENCE.md), [design](docs/DESIGN.md),
-  [decisions](docs/adr) and [comparison with other ODMs](docs/research/R0-COMPARATIVA.md)
+  [feature designs](docs/design-docs/index.md), [architecture decisions](docs/adr/index.md) and [comparison with other ODMs](docs/research/R0-COMPARATIVA.md)
 
 Licensed under [Apache-2.0](LICENSE).

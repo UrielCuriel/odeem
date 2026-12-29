@@ -22,7 +22,7 @@ No buscar demostrar a priori que Odeem gana. Si otra solución satisface los cas
 2. **R1 — Spike de tipado:** selector de campos, operadores y modelos Pydantic offline.
 3. **R2 — Spike de contratos y creación:** clase declarada y forma dinámica, validación, FastAPI y ciclo de vida.
 4. **R3 — Spike de contexto:** ámbito, using explícito, sesiones, tareas y streaming.
-5. **R4 — Decisión:** ADRs y registro Go/No-Go; sólo entonces P1.
+5. **R4 — Decisión:** ADRs, design docs y registro Go/No-Go; sólo entonces P1.
 
 Las pruebas pueden vivir en un área aislada de investigación. No crear paquetes vacíos, núcleo de producción, workflows de release ni publicar distribuciones durante esta etapa. Mantener entorno reproducible mediante uv cuando se ejecuten los experimentos.
 
@@ -129,4 +129,4 @@ Limitación, alternativa o costo de extensión:
 Decisión:
 ```
 
-La investigación deberá producir una tabla comparativa con evidencia comprobable, matriz de tipado, resultados de contratos y contexto, ADRs de selector/contratos/creación/contexto y una decisión explícita. No se presupone que el proyecto vaya a continuar ni que las APIs ilustrativas sean implementables.
+La investigación deberá producir una tabla comparativa con evidencia comprobable, matriz de tipado, resultados de contratos y contexto, ADRs de selector y contexto, diseño de contratos y creación y una decisión explícita. No se presupone que el proyecto vaya a continuar ni que las APIs ilustrativas sean implementables.

@@ -1,6 +1,17 @@
-# ADR-0006 — Índices declarados e inspección
+---
+title: Índices declarados e inspección
+description: "Índices declarados en el modelo y comparación de sólo lectura con MongoDB"
+author: Claude, para Uriel
+created: 2026-12-25
+updated: 2026-12-29
+status: Implemented
+tags:
+  - indices
+---
 
-- Estado: aceptado por Uriel (2026-12-28)
+# Índices declarados e inspección
+
+- Aprobado por Uriel (2026-12-28)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_indexes.py`, contra MongoDB 6 y 8 (A10 y A27)
 

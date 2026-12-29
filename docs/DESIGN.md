@@ -15,7 +15,7 @@ language: es
 
 Este documento propone la implementación inicial de Odeem, una biblioteca OSS de persistencia y contratos para MongoDB y Python moderno. Complementa [REFERENCE.md](REFERENCE.md), que define propósito, principios y límites. Línea base 0.4.0-draft; los documentos pueden avanzar independientemente y no son versiones de paquetes. [RESEARCH.md](RESEARCH.md) define la investigación y gate previos a P1.
 
-Los requisitos expresados como **DEBE** son criterios de aceptación del diseño; **DEBERÍA** señala una preferencia justificadamente revisable; **PUEDE** señala una extensión optativa. Los ejemplos de API son propuestas y no interfaces implementadas. Las decisiones de arquitectura se registrarán mediante ADRs; los resultados de prototipos deberán preceder la estabilización de firmas.
+Los requisitos expresados como **DEBE** son criterios de aceptación del diseño; **DEBERÍA** señala una preferencia justificadamente revisable; **PUEDE** señala una extensión optativa. Los ejemplos de API son propuestas y no interfaces implementadas. Las decisiones de arquitectura se registrarán mediante ADRs y las funciones en [design docs](design-docs/index.md); los resultados de prototipos deberán preceder la estabilización de firmas.
 
 ## 1. Context y problema
 
@@ -102,7 +102,8 @@ odeem/
   docs/
     REFERENCE.md
     DESIGN.md
-    adr/
+    adr/                   # decisiones de arquitectura
+    design-docs/           # diseño de cada función
   .github/workflows/       # CI y release, cuando se implementen
   LICENSE
   README.md
@@ -158,8 +159,8 @@ Las versiones de uv, su backend y las herramientas de CI se fijarán al iniciali
 | Distribución propuesta | Módulo de importación | Alcance | Hito |
 | --- | --- | --- | --- |
 | `odeem` | `odeem` | Núcleo, contratos, contexto y MongoDB | P0–P4 |
-| `odeem-filters` | `odeem_filters` | Filtros externos, sin framework ([ADR-0013](adr/0013-filtros-externos.md)) | P5 |
-| `odeem-adapters` | `odeem_adapters` | Un módulo y un extra por framework, como `[fastapi]` ([ADR-0014](adr/0014-adaptadores-de-frameworks.md)) | P5 |
+| `odeem-filters` | `odeem_filters` | Filtros externos, sin framework ([design doc](design-docs/filtros-externos.md)) | P5 |
+| `odeem-adapters` | `odeem_adapters` | Un módulo y un extra por framework, como `[fastapi]` ([design doc](design-docs/adaptadores.md)) | P5 |
 | `odeem-migrations` | `odeem_migrations` | Migraciones de datos, seeds y su comando ([design doc](design-docs/migraciones.md)) | P6 |
 | `odeem-codegen` | `odeem_codegen` | Generación estática optativa | P6, condicionado a resultados P0 |
 
@@ -331,8 +332,8 @@ async def get_note(note_id: str):
 
 Ejemplo orientativo: el adaptador debe demostrar que OpenAPI, validación, proyección y serialización tienen semántica coherente. Usar contratos declarados en anotaciones estáticas. El lifespan administra recursos, no activa por sí solo el contexto de los endpoints. Validar activación por petición, streaming y cleanup.
 
-Filtros implementados en P5, en el paquete `odeem-filters`: [ADR-0013](adr/0013-filtros-externos.md), aceptado. Los adaptadores
-están en `odeem-adapters`: [ADR-0014](adr/0014-adaptadores-de-frameworks.md), aceptado. La documentación
+Filtros implementados en P5, en el paquete `odeem-filters`: [design doc](design-docs/filtros-externos.md). Los adaptadores están en
+`odeem-adapters`: [design doc](design-docs/adaptadores.md). La documentación
 para usuarios son los docstrings y la [guía](guide/README.md), en inglés, cuyos ejemplos ejecuta la suite. No hay
 generador ni sitio web en este repositorio: la página pública irá en otro.
 
@@ -508,7 +509,7 @@ class Membership(Model):
     role: Attr[str]
 ```
 
-Implementado en P4: [ADR-0011](adr/0011-referencias-explicitas.md), aceptado.
+Implementado en P4: [design doc](design-docs/referencias.md).
 
 `Ref[T]` almacena exclusivamente el identificador compatible del modelo referenciado (p. ej., ObjectId o string); no un DBRef por defecto. La carga es explícita, por consulta agrupada con `$in` o mediante `$lookup` compatible con la topología y el contexto. Las referencias no se transforman en objetos de un tipo diferente según opciones de consulta. Una vista expandida declara un contrato de resultado distinto.
 
@@ -541,7 +542,7 @@ Una creación debe usar inserción explícita con un contrato apto o entidad com
 
 Cambios disjuntos a escala de ruta BSON no se pisan si el operador no reemplaza su ancestro. Para la escritura sobre la misma ruta, Odeem no promete detección por defecto: una revisión optimista configurable compara la revisión esperada y la incrementa atómicamente. Un fallo por versión devuelve un conflicto explícito; no reintentar automáticamente transformaciones de negocio. Revisión y updates por filtro siguen un contrato coherente.
 
-Implementado en P3: [ADR-0010](adr/0010-guardado-por-instancia-y-revision.md).
+Implementado en P3: [design doc](design-docs/guardado-y-revision.md).
 
 ### 10.3 Valores administrados y eventos
 
@@ -577,7 +578,7 @@ El modo crudo no estará accesible directamente desde filtros HTTP ni aceptará 
 
 Cada índice tiene nombre, claves ordenadas y opciones relevantes (unique, partialFilterExpression, sparse, TTL, collation, etc. según soporte). Detectar identidades y conflictos tanto por nombre como por claves/opciones; no eliminar declaraciones distintas por compartir claves. MongoDB puede limitar combinaciones; el inspector las reporta en lugar de inventar compatibilidad.
 
-Implementado en P4: [ADR-0006](adr/0006-indices-declarados-e-inspeccion.md), aceptado. La API es `Note.inspect_indexes()`.
+Implementado en P4: [design doc](design-docs/indices.md). La API es `Note.inspect_indexes()`.
 
 El inspector produce un plan de sólo lectura: ausentes, equivalentes, diferentes, adicionales, conflictos y opciones no comparables. Distinguir índices gestionados de índices externos. No crear, ocultar o eliminar índices automáticamente al importar, activar un contexto o ejecutar la primera consulta. Inspección real y eventual aplicación requieren un ámbito activo.
 
@@ -675,7 +676,7 @@ Diagnósticos: tipo de excepción y código estable, operación, modelo y ruta; 
 | P3 — Estado y concurrencia | Diff parcial por instancia, revisión y replace explícito | A05–A06; casos concurrentes y anidados |
 | P4 — Esquema y consultas | Índices e inspección, referencias, conteo y paginación | A10, A15, A18, A27 |
 | P5 — Integraciones | Filtros tipados, adaptador FastAPI, herramientas de documentación | A16–A17; pruebas de política y OpenAPI |
-| P6 — Extensiones | Migraciones, agregaciones ampliadas y posible generador optativo | ADRs por extensión, requisitos y compatibilidad propias |
+| P6 — Extensiones | Migraciones, agregaciones ampliadas y posible generador optativo | Design doc por extensión, requisitos y compatibilidad propias |
 
 ### Primera publicación
 
@@ -706,18 +707,18 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 | Divergencia entre BSON y JSON | Alta | Codec separado y pruebas con servidor real |
 | Dependencias cambiantes | Media | APIs públicas, matriz CI, versiones y releases documentados |
 | Contexto heredado o expirado | Alta | Scope por activación, restauración, verificación de vigencia, cierre estructurado y pruebas async |
-| Crecimiento hacia plataforma | Media | Revisar scope de cada extensión mediante ADR |
+| Crecimiento hacia plataforma | Media | Revisar scope de cada extensión en su design doc |
 | Generador opcional se vuelve indispensable | Media | Ejecutar suite y ejemplos sin generación en CI |
 | Rendimiento insuficiente | Desconocida | Baselines representativos antes de optimizaciones |
 | Nombre/licencia y mantenimiento | Media | Validar publicación, titularidad, avisos y responsables |
 
 ### Semántica pendiente antes de estabilizar APIs
 
-- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico. `save()` y `replace()` rechazan borrar campos no conocidos ([ADR-0010](adr/0010-guardado-por-instancia-y-revision.md)).
+- Lectura de documentos desconocidos/inválidos: estudiar compatibilidad, modo estricto y diagnóstico. `save()` y `replace()` rechazan borrar campos no conocidos ([guardado por instancia y revisión](design-docs/guardado-y-revision.md)).
 - Codec: Decimal128, UUID y representación, datetimes naive frente a UTC, precisión y tipos desconocidos.
 - UniqueIndex sobre texto: normalización y collation explícitas; EmailStr no implica unicidad case-insensitive.
 - Read/write concern, read preference y timeout por contexto/operación.
-- Paginación estable: implementada en P4 con cursor y desempate por identidad ([ADR-0012](adr/0012-paginacion-por-cursor.md), aceptado).
+- Paginación estable: implementada en P4 con cursor y desempate por identidad ([design doc](design-docs/paginacion.md)).
 - Herencia de modelos en una colección: [design doc](design-docs/herencia-en-una-coleccion.md), aceptado.
 - Uniones discriminadas de submodelos: [design doc](design-docs/uniones-discriminadas.md), aceptado.
 - Política de idioma: propuesta de documentación pública en inglés antes del release y discusiones español/inglés, aplicada en 0.1.0a1 a README, mensajes de error y docstrings. Los documentos de diseño siguen en español.
@@ -725,18 +726,12 @@ Antes de publicar: nombre confirmado, LICENSE y NOTICE cuando corresponda, polí
 Cada función nueva se diseña en [`docs/design-docs/`](design-docs/index.md) y se aprueba antes de escribir código. Los ADR
 son sólo para decisiones de arquitectura.
 
-ADRs prioritarios:
+Los aceptados están en [`docs/adr/`](adr/index.md). Quedan por escribir los de estas decisiones, si se confirman:
 
-- ADR-0001 — Modelo de metadatos y ciclo de resolución.
-- ADR-0002 — Selector de campos y compatibilidad de verificadores.
-- ADR-0003 — Derivación de contratos, nullability y reglas de exposición.
-- ADR-0004 — IR, codec y límites del modo raw.
-- ADR-0005 — Aislamiento con ContextVar, ciclo de vida de ámbitos, sesiones y semántica de concurrencia.
-- ADR-0006 — Índices y política de cambios destructivos.
-- ADR-0007 — Licencia, distribución y política de compatibilidad.
-- ADR-0013 — Filtros externos (aceptado).
-- ADR-0014 — Adaptadores para frameworks (aceptado).
-- ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
+- Modelo de metadatos y ciclo de resolución.
+- IR, codec y límites del modo raw.
+- Workspace uv y límites de distribución, que hoy cubre en parte el
+  [ADR-0007](adr/0007-licencia-distribucion-y-compatibilidad.md).
 
 ## 19. Referencias técnicas públicas
 

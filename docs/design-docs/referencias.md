@@ -1,6 +1,17 @@
-# ADR-0011 — Referencias explícitas
+---
+title: Referencias explícitas
+description: "Ref y load_refs(), sin consultas ocultas"
+author: Claude, para Uriel
+created: 2026-12-25
+updated: 2026-12-29
+status: Implemented
+tags:
+  - consultas
+---
 
-- Estado: aceptado por Uriel (2026-12-28)
+# Referencias explícitas
+
+- Aprobado por Uriel (2026-12-28)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_refs.py`, contra MongoDB 6 y 8 (A15)
 

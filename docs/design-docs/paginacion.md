@@ -1,6 +1,17 @@
-# ADR-0012 — Paginación por cursor
+---
+title: Paginación por cursor
+description: "page(), con orden total y un cursor que viene del cliente"
+author: Claude, para Uriel
+created: 2026-12-25
+updated: 2026-12-29
+status: Implemented
+tags:
+  - consultas
+---
 
-- Estado: aceptado por Uriel (2026-12-28)
+# Paginación por cursor
+
+- Aprobado por Uriel (2026-12-28)
 - Fecha: 2026-12-25
 - Evidencia: `packages/odeem/tests/test_pages.py`, contra MongoDB 6 y 8 (A18)
 

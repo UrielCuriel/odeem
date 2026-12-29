@@ -30,7 +30,7 @@ await Note.save_many(notes)   # cuántas tenían cambios
 - Los valores internos que se pasan por nombre valen para todos los contratos.
 - Valida todos los documentos antes de enviar ninguno.
 
-**`save_many()`** hace con muchas entidades lo mismo que `save()` con una ([ADR-0010](../adr/0010-guardado-por-instancia-y-revision.md)):
+**`save_many()`** hace con muchas entidades lo mismo que `save()` con una ([guardado](guardado-y-revision.md)):
 envía sólo lo que cambió, comprueba la revisión y nunca hace upsert.
 
 - Valida todas las entidades antes de enviar ninguna.

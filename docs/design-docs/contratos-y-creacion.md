@@ -1,6 +1,17 @@
-# ADR-0003 — Contratos y creación
+---
+title: Contratos y creación
+description: "Clases derivadas de un modelo para recibir, devolver y crear datos"
+author: Claude, para Uriel
+created: 2026-12-24
+updated: 2026-12-29
+status: Implemented
+tags:
+  - contratos
+---
 
-- Estado: aceptado por Uriel (2026-12-24)
+# Contratos y creación
+
+- Aprobado por Uriel (2026-12-24)
 - Fecha: 2026-12-24
 - Evidencia: [P0-RESULTS.md](../research/P0-RESULTS.md), R2
 
