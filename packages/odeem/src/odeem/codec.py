@@ -31,10 +31,12 @@ from .meta import (
 )
 from .model import Embedded
 from .refs import Ref
-from .stored import as_stored
+from .stored import as_stored, constant_defaults
 
 type Decoder = Callable[[Any, list[str]], Any]
 """Takes a stored value and the list where fields without one are recorded."""
+
+_NOTHING: frozenset[str] = frozenset()
 
 type _Field = tuple[str, str, Decoder, frozenset[type]]
 """Name, BSON name, decoder, and the stored types that do not need it."""
@@ -117,22 +119,32 @@ def decode(
     Unknown keys are ignored. Writes that would erase them look for them with `unknown_paths`.
     Fields the document lacks, at any depth, are added to `missing`: validating will fill them in.
 
-    `lazy` leaves as they are the values that Pydantic can validate so. See `stored.py`.
+    `lazy` leaves as they are the values that Pydantic can validate so, and does not add to
+    `missing` the fields that are always filled in with the same. See `stored.py`.
     """
-    return decode_fields(_decoders(model, lazy), document, [] if missing is None else missing)
+    missing = [] if missing is None else missing
+    if lazy:
+        return decode_fields(*_lazy_decoders(model), document, missing)
+    return decode_fields(_decoders(model), _NOTHING, document, missing)
 
 
 def decode_fields(
-    decoders: tuple[_Field, ...], document: Mapping[str, Any], missing: list[str]
+    decoders: tuple[_Field, ...],
+    constant: frozenset[str],
+    document: Mapping[str, Any],
+    missing: list[str],
 ) -> dict[str, Any]:
-    """The body of `decode()`, for the fields whose decoders are given."""
+    """The body of `decode()`, for the fields whose decoders are given.
+
+    Those in `constant` are not added to `missing`.
+    """
     result = {
         name: value if type(value := document[bson_name]) in unchanged else decoder(value, missing)
         for name, bson_name, decoder, unchanged in decoders
         if bson_name in document
     }
     if len(result) < len(decoders):
-        missing += [name for name, _, _, _ in decoders if name not in result]
+        missing += [n for n, _, _, _ in decoders if n not in result and n not in constant]
     return result
 
 
@@ -160,6 +172,12 @@ def _decoders(model: type[Embedded], lazy: bool = False) -> tuple[_Field, ...]:
         )
         for f in fields
     )
+
+
+@cache
+def _lazy_decoders(model: type[Embedded]) -> tuple[tuple[_Field, ...], frozenset[str]]:
+    # Together, because this is looked up for every embedded document.
+    return _decoders(model, lazy=True), constant_defaults(model)
 
 
 def _enum_members(tp: Any) -> _Members:
