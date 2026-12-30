@@ -46,7 +46,30 @@ them are tried and, if any fails, `PartialWriteError` is raised:
 - `failed` has the error of each of the others, by position. It is the same one `insert()` or `save()` would give, but
   without the document, which PyMongo includes.
 
-Inside `transaction()`, MongoDB aborts everything on the first error. `written` is then empty.
+Inside `transaction()` there are two cases:
+
+- **MongoDB rejects a document**, for example because of a unique index: it aborts the whole transaction, so `written` is
+  empty.
+- **An entity did not match**, because it was deleted or its revision changed: for MongoDB that is not an error, and the
+  transaction is still open. `written` has the others. They are stored only if the block goes on to commit. If the error
+  leaves the block, as is usual, everything is undone, also in memory. `save()` behaves the same.
+
+**What is known after a failure.** `written` never claims more than what the server answered:
+
+| What happens | What is raised | What is known |
+| --- | --- | --- |
+| Something is invalid | The validation error | Nothing was sent |
+| Some documents are rejected | `PartialWriteError` | Each one is in `written` or in `failed` |
+| Some are rejected and the write concern is not met | `PartialWriteError`, with the `WriteConcernError` as its cause | The same, but what was written could be lost if the primary fails |
+| Only the write concern is not met | The driver's error | Everything was written, but could be lost in the same way |
+| The connection drops or the time runs out | The driver's error | Any part may have been stored |
+
+In the last two the entities in memory keep their previous state. `save_many()` can be repeated: with `Revision()`, what
+was already stored gives a conflict instead of being applied twice. `insert_many()` can be repeated if the identities are
+set before the call: what was already stored gives a duplicate key.
+
+Before MongoDB 8, `save_many()` sends one write per entity and stops at the first one that fails to meet the write
+concern, with the driver's error. The later ones are not sent.
 
 ## Alternatives
 
@@ -61,7 +84,6 @@ Inside `transaction()`, MongoDB aborts everything on the first error. `written` 
 ## Consequences
 
 - `insert_many` and `save_many` become reserved names in a `Model`.
-- If the connection drops, the driver's error is raised. Part may have been stored, and it is not known which.
 - All the entities are in memory at once. There is no splitting into batches: the caller decides it.
 - There is no upsert. It needs to define how the creation and the change combine, so it will have its own design.
 
