@@ -58,14 +58,15 @@ Order.find().where(Order.attempts.matches(Card.last4.eq("4242"), Card.amount.gt(
 
 ## What it matches exactly
 
-**`matches()` always means that an embedded value exists and meets the conditions.** This is what each form compiles to,
-where `c` is `Card.amount.eq(5)`:
+**`matches()` always means that an embedded value exists, has the shape of the model or the variant, and meets the
+conditions.** This is what each form compiles to, where `c` is `Card.amount.eq(5)` and `CARD` is the exact discriminator,
+`{"$eq": "card", "$not": {"$type": "array"}}`, the same one that updates use:
 
 | Field | `matches(c)` |
 | --- | --- |
-| List of a union | `{"p": {"$elemMatch": {"$and": [{"kind": {"$eq": "card"}}, c]}}}` |
-| List of one model | `{"p": {"$elemMatch": {"$and": [c]}}}` |
-| Single union | `{"$and": [{"p.kind": {"$eq": "card"}}, {"p": {"$not": {"$type": "array"}}}, c]}` |
+| List of a union | `{"p": {"$elemMatch": {"$and": [{"kind": CARD}, c]}}}` |
+| List of one model | `{"p": {"$elemMatch": {"$and": [c]}, "$not": {"$elemMatch": {"$type": "array"}}}}` |
+| Single union | `{"$and": [{"p.kind": CARD}, {"p": {"$not": {"$type": "array"}}}, c]}` |
 | Single model | `{"$and": [{"p": {"$type": "object", "$not": {"$type": "array"}}}, c]}` |
 
 The guards are always outside the negation of a condition and inside the negation of `matches()`:
@@ -82,7 +83,8 @@ because it asks for the documents where nothing matches. With a list, an empty o
 field that is missing inside an existing value, such as `Card.note.eq(None)`, matches as with `at()`.
 
 **A nested `matches()` cannot leave its parent.** Inside `$elemMatch`, paths are relative to the item, and the inner one is
-compiled with the same rule. Inside a single value, every path gets the prefix of the parent, guards included.
+compiled with the same rule. Inside a single value, every path gets the prefix of the parent, guards included. A single
+value inside an item has its guards inside the `$elemMatch` of that item.
 
 **Data stored with another shape** never matches; reading it still fails, as today:
 
@@ -92,7 +94,9 @@ compiled with the same rule. Inside a single value, every path gets the prefix o
 | An object | List | No match |
 | A list | Single value | No match. Without the guard, two items could meet one condition each |
 | `null` inside a list | List | That item does not match |
-| A list inside a list | List | No match in a union. In a list of one model, `matches(~c)` can find it, and reading fails |
+| A list inside a list | List of a union | That item does not match |
+| A list inside a list | List of one model | The document does not match, because of the second guard. Without it, `matches(~c)` would find it |
+| Kind `["card"]`, an array | Kind `"card"` | No match. MongoDB would find it with `$eq` alone |
 | Kind `1.0` or `Decimal128("1")` | Kind `1` | Matches, as MongoDB compares them, and it is read as that variant |
 | Kind `true` or `"1"` | Kind `1` | No match, and reading fails |
 
@@ -135,6 +139,9 @@ In a single value there is no gain, only the cost of the guards. With an index o
 documents goes from 1.86 to 2.01 ms with the guard of a single model, and counting them from 0.69 to 1.19 ms, because the
 index alone no longer answers. With a union, counting goes from 1.31 to 1.34 ms once the variant is part of the query.
 
+The guard of a list of one model costs from 0.82 to 0.93 ms in 200 documents found by an index, and nothing measurable in
+a scan of 100 000 documents with lists of 10 items (52 ms).
+
 Compiling the conditions of `matches()` takes about 5 µs in a prototype, without the checks of `where()`. Building and
 compiling the whole query with two `at()` takes 24 µs. Queries that do not use `matches()` would compile as now;
 the implementation has to show it with `benchmarks/run.py`.
@@ -159,6 +166,8 @@ The audit of the pull request recommended yes to both, as a recommendation and n
 - Two variants with the same path and different types, with `eq`, `ne` and `lt`.
 - The tables of "What it matches exactly", row by row and against MongoDB: negation inside and outside, `ne()`, `null`,
   missing, an empty list, and each stored shape.
+- An array as the discriminator, with one value and with several, in a single value, in a list and in a nested
+  `matches()`, with and without negation.
 - `&`, `|` and `~` combined, inside one item and between variants.
 - A nested `matches()` in which the outer item meets one condition and another item meets the inner one: no match.
 - BSON names, nested lists, a base model with `Kind()`, and values that never become operators.
