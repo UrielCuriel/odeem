@@ -101,12 +101,23 @@ class Scope:
             self._undo.pop()()
 
     async def close(self, *, drain: bool) -> None:
-        """Refuse new operations, close cursors and wait for the running ones."""
+        """Refuse new operations, close cursors and wait for the running ones.
+
+        A cursor that fails to close does not prevent the rest; its error is raised at the end.
+        """
         self.active = False
+        errors: list[Exception] = []
         for closer in list(self._closers):
-            await closer()
+            try:
+                await closer()
+            except Exception as error:
+                errors.append(error)
         if drain:
             await self._idle.wait()
+        if errors:
+            if len(errors) > 1:
+                errors[0].add_note(f"{len(errors) - 1} more cursors failed to close")
+            raise errors[0]
 
 
 _active: ContextVar[Scope | None] = ContextVar("odeem.scope", default=None)

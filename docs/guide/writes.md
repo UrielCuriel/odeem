@@ -175,6 +175,9 @@ async with db:
   union.
 - `save()` only works on an entity that came from MongoDB. To create one, use `insert()`.
 - `save()` and `replace()` raise `UnknownFieldsError` rather than erase stored fields that the model does not declare.
+  `save()` only knows about those that were there when the entity was read. If another process adds one later inside a
+  list or a dict that you change, it is erased, unless that write also raised the `Revision()`. Migrations and the raw
+  driver do not raise it.
 
 ## Save many
 

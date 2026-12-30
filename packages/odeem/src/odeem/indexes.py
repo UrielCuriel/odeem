@@ -138,7 +138,11 @@ class IndexPlan:
 
     @property
     def satisfied(self) -> bool:
-        """Every declared index exists. Ignores the additional ones."""
+        """MongoDB lists every declared index with the same definition. Ignores the additional ones.
+
+        It does not mean that they are ready: MongoDB also lists an index that is being built, and
+        a unique one may still fail. Nor does it consider `IndexCheck.unverified`.
+        """
         return not (self.missing or self.different or self.conflicts)
 
 
