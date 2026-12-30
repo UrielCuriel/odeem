@@ -53,6 +53,20 @@ its revision.
 clash with the documents of `View`, which do not have the field. `inspect_indexes()` gives the same from any of the
 classes.
 
+**Two versions of an application in the same collection.** A process only knows the kinds of the classes it has imported,
+so during a deployment the old version finds documents of a kind it does not know:
+
+- Reading through the base fails with `UnknownKindError`, in a list, a page, a stream or `load_refs()`. Leaving the
+  document out would be silent. A contract of the base does not load the class, so it returns it with its kind.
+- `count()`, `update()` and `delete()` of the base also reach it. They depend only on what the base declares, which no
+  subclass can make stricter, and they raise the revision, so an outdated `save()` of the new version fails.
+- The exception is a `@model_validator` in the new subclass that relates inherited fields to its own. The old version
+  does not know it and cannot reject the update.
+
+So a new kind is deployed in two steps: first the class, everywhere; then the code that inserts it. An operation that must
+stay within the kinds a process knows says so: `where(Event.kind.in_(list(metadata(Event).kinds)))`. Odeem does not add
+that condition by itself, because it would leave documents out without a word.
+
 ## Alternatives
 
 - **A hidden field with the class name:** less code, but it ties the data to the name and does not show in the metadata.
