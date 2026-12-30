@@ -20,6 +20,7 @@ from .errors import (
     MigrationError,
     MigrationLockedError,
     MigrationOrderError,
+    SeedWriteError,
     StillPendingError,
     UnconfirmedMigrationError,
 )
@@ -44,7 +45,7 @@ __all__ = [
     "DuplicateValuesError", "IndexConflictError", "InvalidMigrationError", "InvalidSeedError",
     "IrreversibleMigrationError", "Migration", "MigrationError", "MigrationLockedError",
     "MigrationOrderError", "MigrationPlan", "MigrationResult", "MigrationStatus", "Rename", "Run",
-    "Seed", "SeedGroup", "SeedResult", "Step", "StillPendingError", "Transform",
+    "Seed", "SeedGroup", "SeedResult", "SeedWriteError", "Step", "StillPendingError", "Transform",
     "UnconfirmedMigrationError", "Update",
     "check_documents", "create_indexes", "draft_migrations", "inspect_migrations",
     "load_migrations", "load_seeds", "migrate", "new_migration", "new_seed", "revert", "seed",

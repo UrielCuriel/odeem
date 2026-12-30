@@ -33,6 +33,7 @@ from odeem_migrations import AddField, DropField, DropIndex, Rename, Run, Transf
 # Ids that must be applied before, such as "0001_first". Without them it can be applied on its own.
 requires = []
 
+# If the model has Revision(), give its field to each step: revision="revision".
 up = []
 
 # Steps that undo it. AddField and Rename do not need them.
@@ -133,6 +134,8 @@ def _compare_fields(
     changes: _Changes, name: str, before: Mapping[str, Any], after: Mapping[str, Any]
 ) -> None:
     old, new = before["fields"], after["fields"]
+    # So that what was read before the change cannot be saved over it.
+    revision = f", revision={after['revision']!r}" if after["revision"] else ""
     # The kinds that already have documents. A new one has none to migrate.
     kinds = set(before["kinds"])
     if (before["kind"] is None) != (after["kind"] is None):
@@ -153,13 +156,15 @@ def _compare_fields(
     def step(path: str, needed: set[Any]) -> str:
         """Give a value to a field in the documents of some kinds."""
         if "*" in path:
-            return _transform(name, path)
-        if needed == kinds:
+            return _transform(name, path, revision)
+        if path == after["revision"]:
             return f"AddField({name!r}, {path!r}, TODO)"
+        if needed == kinds:
+            return f"AddField({name!r}, {path!r}, TODO{revision})"
         some = sorted(needed, key=repr)
         only = {after["kind"] or before["kind"]: some[0] if len(some) == 1 else {"$in": some}}
         pending = {**only, path: {"$exists": False}}
-        return f"Update({name!r}, pending={pending!r}, set={{{path!r}: TODO}})"
+        return f"Update({name!r}, pending={pending!r}, set={{{path!r}: TODO}}{revision})"
 
     added = set(new.keys() - old.keys())
     removed = set(old.keys() - new.keys())
@@ -174,8 +179,9 @@ def _compare_fields(
             continue
         for other in sorted(removed) if path in added else ():
             if old[other]["type"] == new[path]["type"] and _parent(other) == _parent(path):
+                rename = f"Rename({name!r}, {other!r}, {path!r}{revision})"
                 changes.notes.append(
-                    f"If {other!r} is now {path!r}, use Rename({name!r}, {other!r}, {path!r}) "
+                    f"If {other!r} is now {path!r}, use {rename} "
                     "instead of adding one and removing the other."
                 )
         if needs[path]:
@@ -187,15 +193,17 @@ def _compare_fields(
         stored, wanted = _stored(old[path]["type"]), _stored(new[path]["type"])
         # Only a type that changes in MongoDB too tells apart the documents that are left.
         if "*" in path or not stored or not wanted or set(stored) & set(wanted):
-            changes.expand.append(_transform(name, path))
+            changes.expand.append(_transform(name, path, revision))
         else:
             pending = {path: {"$type": stored if len(stored) > 1 else stored[0]}}
-            changes.expand.append(f"Update({name!r}, pending={pending!r}, set={{{path!r}: TODO}})")
+            changes.expand.append(
+                f"Update({name!r}, pending={pending!r}, set={{{path!r}: TODO}}{revision})"
+            )
     for path in sorted(p for p in removed if not inside(p, removed | changed)):
         if "*" in path:
-            changes.remove.append(_transform(name, path))
+            changes.remove.append(_transform(name, path, revision))
         else:
-            changes.remove.append(f"DropField({name!r}, {path!r})")
+            changes.remove.append(f"DropField({name!r}, {path!r}{revision})")
     for path in sorted(p for p in old.keys() & new.keys() if not inside(p, changed)):
         lost = sorted(
             kinds & set(after["kinds"]) & (set(old[path]["in"]) - set(new[path]["in"])), key=repr
@@ -226,9 +234,9 @@ def _stored(description: str) -> list[str]:
     return [kind for name in names for kind in _BSON[name]]
 
 
-def _transform(name: str, path: str) -> str:
+def _transform(name: str, path: str, revision: str) -> str:
     whole = path.split(".")[0]
-    return f"Transform({name!r}, pending=TODO, fields=[{whole!r}], apply=TODO)  # {path}"
+    return f"Transform({name!r}, pending=TODO, fields=[{whole!r}], apply=TODO{revision})  # {path}"
 
 
 def _parent(path: str) -> str:

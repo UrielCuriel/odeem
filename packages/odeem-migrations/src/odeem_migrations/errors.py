@@ -16,7 +16,7 @@ class InvalidSeedError(MigrationError):
 
 
 class ChangedMigrationError(MigrationError):
-    """A migration was edited after it finished in this database."""
+    """A migration was edited after it started in this database."""
 
 
 class MigrationOrderError(MigrationError):
@@ -41,6 +41,10 @@ class StillPendingError(MigrationError):
 
 class IndexConflictError(MigrationError):
     """An existing index prevents creating the declared one."""
+
+
+class SeedWriteError(MigrationError):
+    """MongoDB rejected some documents of a seed. The others were added."""
 
 
 class DuplicateValuesError(MigrationError):

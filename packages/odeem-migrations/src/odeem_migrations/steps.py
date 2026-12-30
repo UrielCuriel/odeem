@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
@@ -15,9 +17,43 @@ from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
 from pymongo.write_concern import WriteConcern
 
-from .errors import IndexConflictError, InvalidMigrationError, StillPendingError
+from .errors import (
+    IndexConflictError,
+    InvalidMigrationError,
+    MigrationLockedError,
+    StillPendingError,
+)
 
 _MAX_PASSES = 10
+
+
+@dataclass(slots=True)
+class Lease:
+    """The lock while this process has it. Each one that is taken has a higher `token`."""
+
+    owner: str
+    token: int
+    expires: float
+    """In the clock of the event loop."""
+
+
+LEASE: ContextVar[Lease | None] = ContextVar("odeem_migrations_lease", default=None)
+
+
+def lock_lost() -> MigrationLockedError:
+    return MigrationLockedError(
+        "The lock was lost, so the migration stopped; run it again to continue"
+    )
+
+
+def check_lease() -> None:
+    """Fail if the lock may be of another process by now.
+
+    A function that blocks the event loop also stops the renewal, which could not say it.
+    """
+    lease = LEASE.get()
+    if lease is not None and asyncio.get_running_loop().time() >= lease.expires:
+        raise lock_lost()
 
 
 def durable(scope: Scope, name: str) -> AsyncCollection[Document]:
@@ -25,6 +61,7 @@ def durable(scope: Scope, name: str) -> AsyncCollection[Document]:
 
     Otherwise a migration could be recorded as finished without what it wrote.
     """
+    check_lease()
     return scope.collection(name).with_options(
         read_preference=ReadPreference.PRIMARY, write_concern=WriteConcern("majority")
     )
@@ -74,17 +111,22 @@ class Update(Step):
 
     `pending` is a MongoDB filter, and `set` gives an aggregation expression for each field. Once
     set, a document must no longer match `pending`; this is checked before writing anything.
+
+    Here and in the other steps, `revision` names the field of `Revision()`, to raise it. Then a
+    `save()` of what was read before the change fails instead of overwriting it.
     """
 
     collection: str
     pending: Mapping[str, Any]
     set: Mapping[str, Any]
+    revision: str | None = None
 
     def __post_init__(self) -> None:
         _check_pending(self, self.pending)
         if not self.set or any(name.startswith("$") for name in self.set):
             raise InvalidMigrationError(f"{self}: `set` needs field names and their expressions")
         _check_todo(self, self.set)
+        _check_revision(self, self.revision, self.set)
         if _mentions(self.set, "$$REMOVE"):
             raise InvalidMigrationError(f"{self}: use DropField to remove a field")
 
@@ -94,6 +136,7 @@ class Update(Step):
             "collection": self.collection,
             "pending": self.pending,
             "set": self.set,
+            "revision": self.revision,
         }
 
     async def count(self, scope: Scope) -> int:
@@ -101,7 +144,10 @@ class Update(Step):
 
     async def run(self, scope: Scope) -> int:
         collection = durable(scope, self.collection)
-        change = {"$set": self.set}
+        change = {"$set": dict(self.set)}
+        if self.revision:
+            now = {"$ifNull": [f"${self.revision}", 0]}
+            change["$set"][self.revision] = {"$add": [now, 1]}
         if await _any(collection, [{"$match": self.pending}, change, {"$match": self.pending}]):
             raise StillPendingError(
                 f"{self}: some documents would still match `pending` after the change; nothing "
@@ -124,6 +170,7 @@ class Transform(Step):
     fields: Sequence[str]
     apply: Callable[[Document], Mapping[str, Any]]
     batch: int = 1000
+    revision: str | None = None
 
     def __post_init__(self) -> None:
         _check_pending(self, self.pending)
@@ -133,6 +180,7 @@ class Transform(Step):
             _check_field(self, name)
             if "." in name:
                 raise InvalidMigrationError(f"{self}: declare the whole {name.split('.')[0]!r}")
+        _check_revision(self, self.revision, self.fields)
         if self.batch < 1:
             raise InvalidMigrationError(f"{self}: `batch` must be positive")
 
@@ -143,6 +191,7 @@ class Transform(Step):
             "pending": self.pending,
             "fields": list(self.fields),
             "apply": _name(self.apply),
+            "revision": self.revision,
         }
 
     async def count(self, scope: Scope) -> int:
@@ -178,7 +227,9 @@ class Transform(Step):
                         await self._probe(collection, identity, changes)
                     # An absent field is absent in both objects, so it differs from null.
                     unchanged = {"$expr": {"$eq": [current, {"$literal": before}]}}
-                    writes.append(UpdateOne(identity | unchanged, {"$set": changes}))
+                    change = {"$set": changes, **_raise(self.revision)}
+                    writes.append(UpdateOne(identity | unchanged, change))
+                check_lease()  # `apply` may have taken long.
                 result = await collection.bulk_write(writes, ordered=False)
                 done += result.modified_count
                 missed = len(writes) - result.matched_count
@@ -221,7 +272,10 @@ class Transform(Step):
 
 @dataclass(frozen=True, slots=True)
 class AddField(Step):
-    """Gives a value to the documents that lack a field. Undoing it removes the field.
+    """Gives a value to the documents that lack a field.
+
+    Undoing it removes the field from every document, also from those that had it before or got
+    another value later. That is why it needs confirmation.
 
     In a path such as `"author.city"`, the documents without an `author` are left as they are.
     """
@@ -229,10 +283,12 @@ class AddField(Step):
     collection: str
     field: str
     value: Any
+    revision: str | None = None
 
     def __post_init__(self) -> None:
         _check_field(self, self.field)
         _check_todo(self, self.value)
+        _check_revision(self, self.revision, [self.field])
 
     @property
     def pending(self) -> Document:
@@ -247,16 +303,17 @@ class AddField(Step):
             "collection": self.collection,
             "field": self.field,
             "value": self.value,
+            "revision": self.revision,
         }
 
     def inverse(self) -> Step:
-        return DropField(self.collection, self.field)
+        return DropField(self.collection, self.field, revision=self.revision)
 
     async def count(self, scope: Scope) -> int:
         return await scope.collection(self.collection).count_documents(self.pending)
 
     async def run(self, scope: Scope) -> int:
-        change = {"$set": {self.field: self.value}}
+        change = {"$set": {self.field: self.value}, **_raise(self.revision)}
         result = await durable(scope, self.collection).update_many(self.pending, change)
         return result.modified_count
 
@@ -272,10 +329,12 @@ class Rename(Step):
     collection: str
     old: str
     new: str
+    revision: str | None = None
 
     def __post_init__(self) -> None:
         _check_field(self, self.old)
         _check_field(self, self.new)
+        _check_revision(self, self.revision, [self.old, self.new])
 
     @property
     def pending(self) -> Document:
@@ -288,10 +347,11 @@ class Rename(Step):
             "collection": self.collection,
             "old": self.old,
             "new": self.new,
+            "revision": self.revision,
         }
 
     def inverse(self) -> Step:
-        return Rename(self.collection, self.new, self.old)
+        return Rename(self.collection, self.new, self.old, self.revision)
 
     async def count(self, scope: Scope) -> int:
         return await scope.collection(self.collection).count_documents(self.pending)
@@ -300,7 +360,8 @@ class Rename(Step):
         collection = durable(scope, self.collection)
         # `$rename` would replace the new field without a warning.
         free = {**self.pending, self.new: {"$exists": False}}
-        result = await collection.update_many(free, {"$rename": {self.old: self.new}})
+        change = {"$rename": {self.old: self.new}, **_raise(self.revision)}
+        result = await collection.update_many(free, change)
         if await _any(collection, [{"$match": self.pending}]):
             raise StillPendingError(
                 f"{self}: some documents have both {self.old!r} and {self.new!r}; they were not "
@@ -350,10 +411,12 @@ class DropField(Step):
     collection: str
     field: str
     requires: Mapping[str, Any] | None = None
+    revision: str | None = None
     destructive: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
         _check_field(self, self.field)
+        _check_revision(self, self.revision, [self.field])
 
     @property
     def pending(self) -> Document:
@@ -366,6 +429,7 @@ class DropField(Step):
             "collection": self.collection,
             "field": self.field,
             "requires": self.requires,
+            "revision": self.revision,
         }
 
     async def count(self, scope: Scope) -> int:
@@ -374,7 +438,9 @@ class DropField(Step):
     async def run(self, scope: Scope) -> int:
         collection = durable(scope, self.collection)
         ready = {"$and": [self.pending, self.requires]} if self.requires else self.pending
-        result = await collection.update_many(ready, {"$unset": {self.field: ""}})
+        result = await collection.update_many(
+            ready, {"$unset": {self.field: ""}, **_raise(self.revision)}
+        )
         if self.requires and await _any(collection, [{"$match": self.pending}]):
             raise StillPendingError(
                 f"{self}: some documents still have {self.field!r} and do not match `requires`; "
@@ -451,6 +517,18 @@ def _check_field(step: Step, path: str) -> None:
     names = path.split(".")
     if not all(names) or names[0] == "_id" or any(n.startswith("$") or n == "*" for n in names):
         raise InvalidMigrationError(f"{step}: {path!r} is not a field it can change")
+
+
+def _raise(revision: str | None) -> Document:
+    return {"$inc": {revision: 1}} if revision else {}
+
+
+def _check_revision(step: Step, revision: str | None, changed: Iterable[str]) -> None:
+    if revision is None:
+        return
+    _check_field(step, revision)
+    if "." in revision or revision in {path.split(".")[0] for path in changed}:
+        raise InvalidMigrationError(f"{step}: {revision!r} cannot be its `revision`")
 
 
 def _check_todo(step: Step, value: Any) -> None:

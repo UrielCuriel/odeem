@@ -60,8 +60,12 @@ class Migration:
 
     @property
     def digest(self) -> str:
-        """Hash of the steps. For a function it covers only its name, not its code."""
-        steps = {"steps": [step.signature() for step in self.steps]}
+        """Hash of everything it declares. For a function it covers only its name, not its code."""
+        steps = {
+            "steps": [step.signature() for step in self.steps],
+            "requires": list(self.requires),
+            "down": None if self.down is None else [step.signature() for step in self.down],
+        }
         return sha256(encode(steps, codec_options=CODEC)).hexdigest()
 
 

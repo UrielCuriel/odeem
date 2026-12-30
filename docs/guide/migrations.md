@@ -94,7 +94,8 @@ down = [
 what lets a stopped migration continue without repeating anything, so a step that breaks the rule fails.
 
 Name collections and fields as they are stored, and do not import your models: a migration must keep its meaning when
-they change. Once applied, do not edit its steps.
+they change. Once it starts in a database, do not edit it: a different one under the same id is refused. See
+[If something goes wrong](#if-something-goes-wrong).
 
 ## From Python
 
@@ -173,15 +174,33 @@ meantime, the document is computed again instead of being overwritten.
 ## If something goes wrong
 
 - **It stops halfway:** run the same command again. The same goes for `down`.
+- **You had to edit it after it started:** what it already did may not fit with the new steps, so `up` and `down` refuse.
+  If you know that it does, pass `--accept-edit ID`. The same goes for changing `requires` or `down` in one that is applied,
+  which does not run again. Of a function only the name is compared: if you change its code, nothing notices.
 - **It removes data:** `up` and `down` refuse until you name the migration with `--confirm ID`. Reverting cannot recover
-  what was removed.
+  what was removed. Undoing an `AddField` removes the field from every document, also from those that had it before or got
+  another value later.
 - **A field was not copied everywhere:** `DropField(..., requires={"new": {"$exists": True}})` fails instead of losing the
   value of those documents.
 - **Two processes start at once:** the second fails with `MigrationLockedError`. If the first died, its lock expires in a
-  minute.
+  minute. One that stalls for longer than that stops instead of writing, but what it had already sent to MongoDB, or the
+  code of a `Run`, may still finish. Before reverting right after such a stop, check that nothing is running.
 
 `create_indexes()` and `indexes --create` never change or remove an index. If one differs from its declaration, declare
 the new one with another name, create it, and remove the old one with `DropIndex`.
+
+## While the application is running
+
+The application may have read a document before the migration changed it, and save it afterwards. `save()` only writes the
+fields that it changed, but one of them may be the one you migrated, with a value in the old form.
+
+If the model has `Revision()`, give its field to each step, such as `AddField("products", "stock", 0, revision="revision")`.
+The step raises it, so that `save()` fails with `StaleDocumentError` instead of overwriting. `--from-models` writes it for you.
+
+It protects only from what checks the revision. An `update()`, another driver, a model without `Revision()` and your own code in
+a `Run` do not. For those, stop the writers, or use a new field as below.
+
+Migrations never change `UpdatedAt()`.
 
 ## Deploy without stopping
 
@@ -194,4 +213,4 @@ Changing or renaming a field in place breaks the code that is running. Without a
 
 Until step 3 every document keeps both fields, so the previous code can be deployed again.
 
-Migrations do not raise `Revision()` or change `UpdatedAt()`.
+From step 4 on it is better to go forward with another migration than to revert.

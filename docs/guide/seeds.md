@@ -63,8 +63,8 @@ from typing import Annotated
 
 from pymongo import AsyncMongoClient
 
-from odeem import Attr, Contract, Generated, Id, Model, OdeemContext, default
-from odeem_migrations import Seed, SeedGroup, seed
+from odeem import Attr, Contract, Generated, Id, Model, OdeemContext, UniqueIndex, default
+from odeem_migrations import Seed, SeedGroup, create_indexes, seed
 
 
 class Role(Model, collection="roles"):
@@ -75,7 +75,7 @@ class Role(Model, collection="roles"):
 
 class Country(Model, collection="countries"):
     id: Attr[Annotated[Id, Generated()]]
-    code: Attr[str]
+    code: Attr[Annotated[str, UniqueIndex()]]
     name: Attr[str]
 
 
@@ -100,6 +100,7 @@ async with db:
     print(result)
     print(await Role.find().where(Role.id.eq("admin")).one())
 
+    await create_indexes(await Country.inspect_indexes())
     [result] = await seed([SeedGroup("countries", Seed(Country, countries, key=[Country.code]))])
     print(result.inserted)
 # SeedResult(id='roles', inserted=1, updated=0, unchanged=1)
@@ -113,10 +114,18 @@ async with db:
   dates.
 - A document is recognised by its `id`. If the `id` is generated, `key` says which fields identify it. Without that, the
   seed fails, because it would add the document again each time.
+- The fields of `key` need a unique index in the database. The application may add the same document while the seed runs,
+  and only the index prevents having it twice. Create it first, with `odeem-migrations indexes --create`.
 
 When several models share a collection with `Kind()`, write a `Seed` for each kind, not for their base.
 
 `documents` may also be a function that returns them, for example to create many. It is only called when the seed runs.
 
-Everything is validated before writing anything. Removing a document from a seed does not remove it from the database.
+Every document of every seed is validated before writing any. MongoDB may still reject some, for example because of another
+unique index. Then the seed fails and says how many, the others stay, and running it again continues.
+
+`--dry-run` does not write or take the lock, but it does run your files, so what it counts may have changed by the time you
+run it. Seeds are code: run only the ones you trust.
+
+Two groups cannot have the same id. Removing a document from a seed does not remove it from the database.
 Do not put passwords or keys in a seed: read them from the environment.

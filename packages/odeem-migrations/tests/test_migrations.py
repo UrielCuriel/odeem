@@ -1,14 +1,16 @@
 """Migraciones contra MongoDB real."""
 
 import asyncio
+import time
 from collections.abc import AsyncIterator, Callable, Iterable
-from typing import Any
+from typing import Annotated, Any
 
 import odeem_migrations.runner as runner
+import odeem_migrations.steps as steps
 import pytest
 from databases import _database
-from odeem import Attr, Index, Model, OdeemContext, transaction
-from odeem.errors import NoActiveContextError, TransactionError
+from odeem import Attr, Index, Model, OdeemContext, Revision, default, transaction
+from odeem.errors import NoActiveContextError, StaleDocumentError, TransactionError
 from odeem_migrations import (
     TODO,
     AddField,
@@ -33,6 +35,7 @@ from odeem_migrations import (
     migrate,
     revert,
 )
+from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.monitoring import CommandListener
 
 NO_CENTS = {"price_cents": {"$exists": False}}
@@ -89,6 +92,9 @@ async def anywhere(request: pytest.FixtureRequest) -> AsyncIterator[OdeemContext
         lambda: DropField("products", "_id"),
         lambda: DropField("products", "tags.*.name"),
         lambda: AddField("products", "stock", TODO),
+        lambda: AddField("products", "stock", 0, revision="stock"),
+        lambda: Update("products", NO_CENTS, {"a": 1}, revision="a.b"),
+        lambda: Transform("products", NO_CENTS, ["a"], to_cents, revision="a"),
         lambda: Update("products", {"a": TODO}, {"b": 1}),
         lambda: Migration("0001", CENTS, requires="0000"),
     ],
@@ -389,10 +395,199 @@ async def test_irreversible(db: OdeemContext) -> None:
         await revert([Migration("0001", CENTS)], "0001", using=db)
 
 
-async def test_finished_migrations_are_not_edited(db: OdeemContext) -> None:
-    await migrate([Migration("0001", CENTS)], using=db)
+@pytest.mark.parametrize(
+    "edited",
+    [
+        Migration("0001", CENTS, CENTS),
+        Migration("0001", CENTS, requires=["0000"]),
+        Migration("0001", CENTS, down=[DropField("products", "price_cents")]),
+    ],
+)
+async def test_an_edit_needs_to_be_accepted(db: OdeemContext, edited: Migration) -> None:
+    await seed(db)
+    original = Migration("0001", CENTS)
+    before = Migration("0000", AddField("products", "other", 1))
+    await migrate([before, original], using=db)
     with pytest.raises(ChangedMigrationError, match="0001"):
-        await migrate([Migration("0001", CENTS, CENTS)], using=db)
+        await migrate([before, edited], using=db)
+    assert [s.edited for s in (await inspect_migrations([edited], using=db)).migrations] == [True]
+    # Accepting it records it, and does not run it again.
+    assert await migrate([before, edited], accept_edits=["0001"], using=db) == ()
+    assert await migrate([before, edited], using=db) == ()
+    with pytest.raises(ChangedMigrationError):
+        await migrate([before, original], using=db)
+
+
+async def test_an_edit_of_a_started_one(db: OdeemContext) -> None:
+    """The first step is done. Another one under the same id could not know it."""
+    await seed(db)
+
+    def fails(document: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError("boom")
+
+    stock = AddField("products", "stock", 1)
+    down = [DropField("products", "stock")]
+    with pytest.raises(RuntimeError):
+        await migrate([Migration("0001", stock, transform(fails), down=down)], using=db)
+    stored = await products(db)
+    edited = Migration("0001", CENTS, down=[*down, *down])
+    with pytest.raises(ChangedMigrationError):
+        await migrate([edited], using=db)
+    with pytest.raises(ChangedMigrationError):
+        await revert([edited], "0001", confirm=["0001"], using=db)
+    assert await products(db) == stored
+    # Others can still be applied.
+    other = Migration("0002", AddField("products", "other", 1))
+    assert len(await migrate([edited, other], only=["0002"], using=db)) == 1
+    [result] = await migrate([edited, other], accept_edits=["0001"], using=db)
+    assert result.changed == (25,)
+    await revert([edited, other], "0001", confirm=["0001"], using=db)
+    assert [s.state for s in (await inspect_migrations([edited], using=db)).migrations] == [
+        "pending"
+    ]
+
+
+# ------------------------------------------------------------------- revision and crashes
+
+
+class Product(Model, collection="products"):
+    id: Attr[int]
+    price: Attr[int]
+    version: Attr[Annotated[int, Revision()]] = default(0)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        AddField("products", "stock", 1, revision="version"),
+        Update(
+            "products", {"price": {"$lt": 100}}, {"price": {"$add": ["$price", 100]}}, "version"
+        ),
+        Transform("products", NO_CENTS, ["price", "price_cents"], to_cents, revision="version"),
+        Rename("products", "old", "new", revision="version"),
+        DropField("products", "old", revision="version"),
+    ],
+    ids=lambda step: type(step).__name__,
+)
+@pytest.mark.parametrize("stored", [{}, {"version": 4}], ids=["without", "with"])
+async def test_what_was_read_before_cannot_be_saved(
+    db: OdeemContext, step: Any, stored: dict[str, Any]
+) -> None:
+    await db.database["products"].insert_one({"_id": 1, "price": 1, "old": 1, **stored})
+    async with db:
+        product = await Product.find().one()
+        product.price = 2
+        await migrate([Migration("0001", step)], confirm=["0001"])
+        migrated = await products(db)
+        assert migrated[0]["version"] == stored.get("version", 0) + 1
+        with pytest.raises(StaleDocumentError):
+            await product.save()
+        assert await products(db) == migrated
+        await migrate([Migration("0001", step)], confirm=["0001"])
+        assert await products(db) == migrated
+
+
+class Crash(Exception):
+    pass
+
+
+@pytest.mark.parametrize("after", [False, True], ids=["before", "after"])
+@pytest.mark.parametrize("going_back", [False, True], ids=["up", "down"])
+async def test_crash_at_every_write(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch, after: bool, going_back: bool
+) -> None:
+    """The process dies before or after each write, also those of the lock and the history."""
+    writes, limit = 0, -1
+
+    def crashing(method: Any) -> Any:
+        async def call(self: Any, *arguments: Any, **options: Any) -> Any:
+            nonlocal writes
+            writes += 1
+            if writes > limit >= 0 and not (after and writes == limit + 1):
+                raise Crash
+            result = await method(self, *arguments, **options)
+            if after and writes == limit + 1:
+                raise Crash
+            return result
+
+        return call
+
+    for name in ("update_one", "update_many", "bulk_write", "delete_one", "find_one_and_update"):
+        monkeypatch.setattr(AsyncCollection, name, crashing(getattr(AsyncCollection, name)))
+
+    migration = Migration(
+        "0001",
+        AddField("products", "stock", 1, revision="version"),
+        Update("products", NO_CENTS, {"price_cents": {"$multiply": ["$price", 100]}}, "version"),
+        Transform("products", {"name": None}, ["name"], lambda _: {"name": "x"}, 2, "version"),
+        Rename("products", "price", "amount", revision="version"),
+        down=[
+            Rename("products", "amount", "price", revision="version"),
+            DropField("products", "name", revision="version"),
+            DropField("products", "price_cents", revision="version"),
+            DropField("products", "stock", revision="version"),
+        ],
+    )
+
+    async def run() -> None:
+        if going_back:
+            await revert([migration], "0001", confirm=["0001"], using=db)
+        else:
+            await migrate([migration], using=db)
+
+    def original(version: int) -> list[dict[str, Any]]:
+        return [{"_id": i, "price": i, "version": version} for i in range(5)]
+
+    migrated = [
+        {"_id": i, "amount": i, "price_cents": i * 100, "stock": 1, "name": "x", "version": 4}
+        for i in range(5)
+    ]
+    goal = original(8) if going_back else migrated
+    crashes = 0
+    for crash_at in range(50):
+        writes, limit = 0, -1
+        for name in ("products", runner.HISTORY, runner.LOCK):
+            await db.database[name].delete_many({})
+        await db.database["products"].insert_many(original(0))
+        if going_back:
+            await migrate([migration], using=db)
+        writes, limit = 0, crash_at
+        try:
+            await run()
+        except Crash:
+            crashes += 1
+        else:
+            break
+        limit = -1
+        entry = await db.database[runner.HISTORY].find_one({"_id": "0001"})
+        finished = entry is None if going_back else entry is not None and "finished_at" in entry
+        if finished:
+            assert await products(db) == goal
+        await expire(db)
+        if not finished:
+            await run()
+        # Each step raised the revision once, whatever was repeated.
+        assert await products(db) == goal
+        [status] = (await inspect_migrations([migration], using=db)).migrations
+        assert status.state == ("pending" if going_back else "applied")
+    assert crashes >= 8
+
+
+async def test_another_writer_finishes_a_document_first(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await seed(db)
+    probe = steps._any
+
+    async def meanwhile(*arguments: Any) -> bool:
+        found = await probe(*arguments)
+        await db.database["products"].update_one({"_id": 3}, {"$set": {"price_cents": 7}})
+        return found
+
+    monkeypatch.setattr(steps, "_any", meanwhile)
+    [result] = await migrate([Migration("0001", CENTS)], using=db)
+    assert result.changed == (24,)
+    assert (await products(db))[3]["price_cents"] == 7
 
 
 # --------------------------------------------------------------------------------- bloqueo
@@ -408,7 +603,8 @@ async def test_one_process_at_a_time(anywhere: OdeemContext) -> None:
     assert all(isinstance(r, MigrationLockedError) for r in results if r not in done)
     assert sum(len(r) for r in done) == 1
     await assert_migrated(anywhere)
-    assert await anywhere.database[runner.LOCK].count_documents({}) == 0
+    [lock] = await anywhere.database[runner.LOCK].find().to_list()
+    assert "owner" not in lock
 
 
 async def test_expired_lock_is_taken(db: OdeemContext) -> None:
@@ -421,6 +617,55 @@ async def test_expired_lock_is_taken(db: OdeemContext) -> None:
             {}, [{"$set": {"expires_at": {"$subtract": ["$$NOW", 1]}}}]
         )
         assert await names(db, [Migration("0001", CENTS)]) == ["0001"]
+
+
+async def expire(db: OdeemContext) -> None:
+    await db.database[runner.LOCK].update_one(
+        {}, [{"$set": {"expires_at": {"$subtract": ["$$NOW", 1]}}}]
+    )
+
+
+async def test_only_one_takes_an_expired_lock(db: OdeemContext) -> None:
+    async with db:
+        scope = runner.Scope(db, None)
+        first = await runner._acquire(scope)
+        await expire(db)
+        results = await asyncio.gather(
+            *(runner._acquire(scope) for _ in range(8)), return_exceptions=True
+        )
+    [second] = [r for r in results if not isinstance(r, BaseException)]
+    assert second.token == first.token + 1
+
+
+async def test_the_history_refuses_who_lost_the_lock(db: OdeemContext) -> None:
+    await seed(db)
+    migration = Migration("0001", CENTS, down=[DropField("products", "price_cents")])
+    async with db:
+        scope = runner.Scope(db, None)
+        old = await runner._acquire(scope)
+        await expire(db)
+        await migrate([migration])
+        history = await db.database[runner.HISTORY].find().to_list()
+        with pytest.raises(MigrationLockedError, match="lost"):
+            await runner._with_heartbeat(scope, old, runner._apply(scope, migration))
+        assert await db.database[runner.HISTORY].find().to_list() == history
+
+
+async def test_a_stalled_process_does_not_write(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A function that blocks also stops the heartbeat, so nobody else can notice."""
+    await seed(db)
+
+    def slow(document: dict[str, Any]) -> dict[str, Any]:
+        if document["_id"] == 0:
+            time.sleep(1.1)
+        return to_cents(document)
+
+    monkeypatch.setattr(runner, "_LEASE", 1)
+    with pytest.raises(MigrationLockedError, match="lost"):
+        await migrate([Migration("0001", transform(slow))], using=db)
+    assert await db.database["products"].count_documents(NO_CENTS) == 25
 
 
 async def test_lock_is_renewed_and_its_loss_stops(
@@ -439,9 +684,9 @@ async def test_lock_is_renewed_and_its_loss_stops(
 
     async with db:
         scope = runner.Scope(db, None)
-        owner = await runner._acquire(scope)
+        lease = await runner._acquire(scope)
         with pytest.raises(MigrationLockedError, match="lost"):
-            await runner._with_heartbeat(scope, owner, long_work())
+            await runner._with_heartbeat(scope, lease, long_work())
 
 
 # --------------------------------------------------------------------------------- índices
@@ -486,7 +731,7 @@ async def test_replace_a_different_index(db: OdeemContext) -> None:
         with pytest.raises(IndexConflictError, match="other keys"):
             await migrate([wrong], confirm=["0001"])
         right = Migration("0001", DropIndex("accounts", "email", [("email", 1)]))
-        [applied] = await migrate([right], confirm=["0001"])
+        [applied] = await migrate([right], confirm=["0001"], accept_edits=["0001"])
         assert applied.changed == (1,)
         assert await create_indexes(await Account.inspect_indexes()) == ("email", "city_1")
 

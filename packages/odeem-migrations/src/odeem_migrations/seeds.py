@@ -6,7 +6,8 @@ adds or updates what it declares, and never removes anything.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import batched
@@ -20,7 +21,7 @@ from odeem.errors import NotFoundError
 from odeem.meta import kind_condition
 from pymongo.errors import BulkWriteError
 
-from .errors import DuplicateValuesError, InvalidSeedError
+from .errors import DuplicateValuesError, InvalidSeedError, SeedWriteError
 from .files import description_of, load_module
 from .runner import locked, outside_transaction
 from .steps import durable
@@ -33,6 +34,7 @@ class Seed[M: Model]:
     """Documents of one model that must exist.
 
     `key` has the fields that tell whether a document is already there; by default, the `id`. The
+    collection must have a unique index on them, or another writer could add the same one. The
     ones that exist are left alone, or with `update` get the fields that the seed gives. The rest
     of their fields are kept.
     """
@@ -146,7 +148,11 @@ def select_seeds(
     groups: Iterable[SeedGroup], *, environment: str | None = None, only: Iterable[str] = ()
 ) -> tuple[SeedGroup, ...]:
     """Return the groups that `seed()` would run. Asking for one of another environment fails."""
-    declared = {group.id: group for group in groups}
+    declared: dict[str, SeedGroup] = {}
+    for group in groups:
+        if group.id in declared:
+            raise InvalidSeedError(f"{group.id}: two groups have the same id")
+        declared[group.id] = group
     fits = {
         id: not group.environments or environment in group.environments
         for id, group in declared.items()
@@ -171,33 +177,81 @@ async def seed(
     """Add what is missing, and update what the seeds say must be updated.
 
     The groups for some environments only run if `environment` is one of them. `only` has the ids
-    to run. With `dry_run` it counts what it would do, without writing.
+    to run. Every document of every group is validated before writing any.
+
+    With `dry_run` it counts what it would do, without writing or taking the lock. It does run the
+    functions that create the documents, and cannot foresee what MongoDB would reject.
     """
     selected = select_seeds(groups, environment=environment, only=only)
     async with outside_transaction(using) as scope:
 
         async def work() -> tuple[SeedResult, ...]:
-            return tuple([await _run(scope, group, dry_run) for group in selected])
+            prepared = []
+            for group in selected:
+                for found in group.seeds:
+                    with _noting(group, found):
+                        prepared.append((group, found, _prepare(found)))
+                        await _check_key(scope, found)
+            totals = {group.id: SeedResult(group.id, 0, 0, 0) for group in selected}
+            for group, found, items in prepared:
+                with _noting(group, found):
+                    done = await _run(scope, found, items, dry_run)
+                before = totals[group.id]
+                totals[group.id] = SeedResult(
+                    group.id,
+                    before.inserted + done[0],
+                    before.updated + done[1],
+                    before.unchanged + done[2],
+                )
+            return tuple(totals.values())
 
         return await (work() if dry_run else locked(scope, work))
 
 
-async def _run(scope: Scope, group: SeedGroup, dry_run: bool) -> SeedResult:
-    inserted = updated = unchanged = 0
-    for found in group.seeds:
-        try:
-            for batch in batched(_prepare(found), _BATCH, strict=False):
-                missing, outdated = await _compare(scope, found, batch)
-                if not dry_run:
-                    await _insert(scope, found.model, missing)
-                    await _update(scope, found.model, outdated)
-                inserted += len(missing)
-                updated += len(outdated)
-                unchanged += len(batch) - len(missing) - len(outdated)
-        except Exception as error:
-            error.add_note(f"In seed {group.id!r}, model {found.model.__name__}")
-            raise
-    return SeedResult(group.id, inserted, updated, unchanged)
+@contextmanager
+def _noting(group: SeedGroup, found: Seed[Any]) -> Generator[None]:
+    try:
+        yield
+    except Exception as error:
+        error.add_note(f"In seed {group.id!r}, model {found.model.__name__}")
+        raise
+
+
+async def _check_key(scope: Scope, found: Seed[Any]) -> None:
+    """Fail unless MongoDB prevents two documents with the same key.
+
+    The lock only stops other seeds and migrations, not the application.
+    """
+    if found.key == ("id",):
+        return
+    model: type[Model] = found.model
+    fields = metadata(model).fields
+    paths = {fields[name].bson_name for name in found.key}
+    kind = kind_condition(model)
+    async with await durable(scope, model.__odeem_collection__).list_indexes() as cursor:
+        async for index in cursor:
+            where = index.get("partialFilterExpression")
+            covers = where is None or (kind is not None and same_bson(dict(where), kind))
+            if index.get("unique") and covers and paths.issuperset(index["key"]):
+                return
+    raise InvalidSeedError(
+        f"{model.__name__}: the collection needs a unique index on {', '.join(found.key)}, "
+        "which is the key of the seed; declare it and run `odeem-migrations indexes --create`"
+    )
+
+
+async def _run(
+    scope: Scope, found: Seed[Any], items: list[_Prepared], dry_run: bool
+) -> tuple[int, int, int]:
+    inserted = updated = 0
+    for batch in batched(items, _BATCH, strict=False):
+        missing, outdated = await _compare(scope, found, batch)
+        if not dry_run:
+            await _insert(scope, found.model, missing)
+            await _update(scope, found.model, outdated)
+        inserted += len(missing)
+        updated += len(outdated)
+    return inserted, updated, len(items) - inserted - updated
 
 
 type _Key = tuple[Any, ...]
@@ -278,11 +332,6 @@ async def _compare(
             key = tuple(document.get(path) for path in paths)
             if any(isinstance(value, (list, dict)) for value in key):
                 continue  # MongoDB also matches a list that contains the value.
-            if found.update and key in stored:
-                raise InvalidSeedError(
-                    f"{model.__name__}: several stored documents have the same "
-                    f"{', '.join(found.key)}, so it is not clear which one to update"
-                )
             stored[key] = document
     missing = [item.document for item in batch if item.key not in stored]
     outdated = []
@@ -303,14 +352,20 @@ async def _insert(scope: Scope, model: type[Model], documents: list[Document]) -
     try:
         await durable(scope, model.__odeem_collection__).insert_many(documents, ordered=False)
     except BulkWriteError as error:
-        failed = [e for e in (error.details or {}).get("writeErrors", ()) if e.get("code") == 11000]
+        failed = (error.details or {}).get("writeErrors", ())
         if not failed:
             raise
+        # Without the cause, whose message has the rejected values.
+        codes = sorted({e.get("code") for e in failed})
+        if codes != [11000]:
+            raise SeedWriteError(
+                f"{model.__name__}: MongoDB rejected {len(failed)} documents, with the codes "
+                f"{', '.join(map(str, codes))}; the others were added"
+            ) from None
         fields = ", ".join(failed[0].get("keyPattern", {})) or "a unique index"
-        # Without the cause, whose message has the repeated value.
         raise DuplicateValuesError(
-            f"{model.__name__}: {len(failed)} documents repeat the value of {fields}, which is "
-            "not the key of the seed; the others were added"
+            f"{model.__name__}: {len(failed)} documents repeat the value of {fields}, which "
+            "another document already has; the others were added"
         ) from None
 
 

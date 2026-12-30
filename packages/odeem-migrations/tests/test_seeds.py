@@ -32,6 +32,7 @@ from odeem_migrations import (
     InvalidSeedError,
     Seed,
     SeedGroup,
+    SeedWriteError,
     create_indexes,
     load_seeds,
     new_seed,
@@ -62,7 +63,10 @@ class Plan(Model, collection="plans"):
 
     @classmethod
     def indexes(cls) -> Iterable[Index]:
-        return (Index(cls.note.asc(), unique=True),)
+        return (
+            Index(cls.note.asc(), unique=True),
+            Index(cls.code.asc(), cls.region.asc(), unique=True),
+        )
 
 
 class PlanCreate(Contract[Plan]):
@@ -120,6 +124,13 @@ async def test_contracts_with_a_key(db: OdeemContext) -> None:
         await counts(db, seeds(1))
     plans = [plan("a", 1, region="mx", note="1"), plan("a", 5, region="us", note="2")]
     both = Seed(Plan, plans, key=[Plan.code, Plan.region], update=True)
+    # Without it, the application could add the same one at the same time.
+    with pytest.raises(InvalidSeedError, match="needs a unique index on code, region"):
+        await counts(db, both)
+    async with db:
+        await create_indexes(await Plan.inspect_indexes())
+    with pytest.raises(InvalidSeedError, match="needs a unique index on code,"):
+        await counts(db, Seed(Plan, plans[:1], key=[Plan.code]))
     assert await counts(db, both) == (2, 0, 0)
     async with db:
         before = await Plan.find().where(Plan.region.eq("mx")).one()
@@ -166,17 +177,42 @@ async def test_nothing_is_written_if_one_is_invalid(db: OdeemContext) -> None:
 async def test_conflict_with_stored_data(db: OdeemContext) -> None:
     async with db:
         await create_indexes(await Plan.inspect_indexes())
-    await counts(db, Seed(Plan, [plan("a", 1, note="secret")], key=[Plan.code]))
+    await counts(
+        db, Seed(Plan, [plan("a", 1, region="mx", note="secret")], key=[Plan.code, Plan.region])
+    )
     with pytest.raises(DuplicateValuesError, match="1 documents repeat the value of n,") as caught:
         await counts(
-            db, Seed(Plan, [plan("b", 1, note="secret"), plan("c", 1, note="x")], key=[Plan.code])
+            db,
+            Seed(
+                Plan,
+                [plan("b", 1, region="mx", note="secret"), plan("c", 1, region="mx", note="x")],
+                key=[Plan.code, Plan.region],
+            ),
         )
     assert "secret" not in str(caught.value) and caught.value.__suppress_context__
-    await db.database["plans"].drop_indexes()
-    twice = Seed(Plan, [plan("a", 2)], key=[Plan.code], update=True)
-    await db.database["plans"].insert_one({"code": "a"})
-    with pytest.raises(InvalidSeedError, match="several stored"):
-        await counts(db, twice)
+    # A mix of reasons is not told as if it were only one.
+    validator = {"level": {"$lt": 5}}
+    await db.database.create_collection("roles", validator=validator)
+    await db.database["roles"].create_index("name", unique=True)
+    roles = [*ROLES, Role(id="x", name="Reader"), Role(id="y", name="secret", level=9)]
+    with pytest.raises(SeedWriteError, match="rejected 2 documents, with the codes 121, 11000"):
+        await counts(db, Seed(Role, roles))
+    assert await db.database["roles"].count_documents({}) == 2
+
+
+async def test_every_group_is_validated_first(db: OdeemContext) -> None:
+    good = SeedGroup("a", Seed(Role, ROLES))
+    bad = SeedGroup("b", Seed(Role, [ROLES[0], ROLES[0]]))
+    with pytest.raises(InvalidSeedError, match="same key"):
+        await seed([good, bad], using=db)
+    with pytest.raises(InvalidSeedError, match="a: two groups have the same id"):
+        await seed([good, SeedGroup("a", Seed(Role, []))], using=db)
+    assert await db.database["roles"].count_documents({}) == 0
+
+
+async def test_dry_run_does_not_need_the_lock(db: OdeemContext) -> None:
+    assert await counts(db, Seed(Role, ROLES), dry_run=True) == (2, 0, 0)
+    assert await db.database.list_collection_names() == []
 
 
 async def test_generated_and_concurrent(db: OdeemContext) -> None:

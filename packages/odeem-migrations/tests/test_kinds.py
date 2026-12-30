@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 import pytest
 from odeem import (
     Attr,
+    BsonName,
     Embedded,
     Kind,
     Model,
@@ -133,6 +134,21 @@ def test_draft_when_a_collection_gets_kinds(tmp_path: Path) -> None:
     text = draft(tmp_path, "c", [Plain])
     assert "DropField('docs', 'kind')" in text and "DropField('docs', 'y')" in text
     assert "Update('docs', pending={'kind': 'b', 'x': {'$exists': False}}, set={'x': TODO})" in text
+
+
+class Versioned(Model, collection="docs"):
+    id: Attr[str]
+    z: Attr[int]
+    revision: Attr[Annotated[int, Revision(), BsonName("rev")]] = default(0)
+
+
+def test_draft_raises_the_revision(tmp_path: Path) -> None:
+    draft(tmp_path, "a", [Plain])
+    text = draft(tmp_path, "b", [Versioned])
+    assert "AddField('docs', 'z', TODO, revision='rev')" in text
+    assert "Rename('docs', 'x', 'z', revision='rev')" in text
+    assert "DropField('docs', 'x', revision='rev')" in text
+    assert "'rev', TODO" not in text
 
 
 class Card(Embedded):

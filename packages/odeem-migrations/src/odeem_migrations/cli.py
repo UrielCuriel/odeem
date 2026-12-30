@@ -73,6 +73,11 @@ def _parser() -> argparse.ArgumentParser:
             "--confirm", action="append", default=[], metavar="ID", help="it may remove data"
         )
 
+        command.add_argument(
+            "--accept-edit", action="append", default=[], metavar="ID",
+            help="it was edited after it started, and what it did is still right",
+        )  # fmt: skip
+
     sow = commands.add_parser("seed", help="add the data that must exist")
     sow.add_argument("ids", nargs="*", metavar="id")
     sow.add_argument("--env", help="also run the seeds that are only for this environment")
@@ -125,7 +130,12 @@ async def _run(options: argparse.Namespace, settings: dict[str, Any]) -> int:
                 case "up":
                     return await _up(migrations, options)
                 case "down":
-                    result = await revert(migrations, options.id, confirm=options.confirm)
+                    result = await revert(
+                        migrations,
+                        options.id,
+                        confirm=options.confirm,
+                        accept_edits=options.accept_edit,
+                    )
                     _show("reverted", result)
                     return 0
                 case "seed":
@@ -166,6 +176,7 @@ async def _status(migrations: Sequence[Migration], *, count: bool) -> int:
         extra = f"  {status.finished_at:%Y-%m-%d %H:%M}" if status.finished_at else ""
         if status.counts is not None:
             extra = f"  {sum(status.counts)} left"
+        extra += "  edited after it started" if status.edited else ""
         print(f"{status.state:9} {status.migration.id}{extra}")
     for id in plan.unknown:
         print(f"{'unknown':9} {id}  applied here, but not in the code")
@@ -186,7 +197,9 @@ async def _up(migrations: Sequence[Migration], options: argparse.Namespace) -> i
                 for step, left in zip(status.migration.steps, status.counts, strict=False):
                     print(f"  {left:>9} {step}{'  removes data' if step.destructive else ''}")
         return 0
-    results = await migrate(migrations, only=only, confirm=options.confirm)
+    results = await migrate(
+        migrations, only=only, confirm=options.confirm, accept_edits=options.accept_edit
+    )
     for result in results:
         _show("applied", result)
     if not results:

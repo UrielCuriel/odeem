@@ -70,9 +70,12 @@ def describe(models: Iterable[type[Model]]) -> dict[str, Any]:
             }
         indexes = {spec.name: spec for model in group for spec in declared_indexes(model)}
         kind_field = metadata(group[0]).kind_field if group else None
+        revisions = {_revision(model) for model in group}
         collections[name] = {
             "kind": kind_field.bson_name if kind_field else None,
             "kinds": kinds,
+            # Only if every document has it: raising it would add it to the others.
+            "revision": revisions.pop() if len(revisions) == 1 else None,
             "fields": merged,
             "indexes": {
                 index: {"keys": [list(key) for key in spec.keys], "options": repr(spec.options)}
@@ -80,6 +83,11 @@ def describe(models: Iterable[type[Model]]) -> dict[str, Any]:
             },
         }
     return {"format": FORMAT, "collections": collections}
+
+
+def _revision(model: type[Model]) -> str | None:
+    fields = metadata(model).fields.values()
+    return next((f.bson_name for f in fields if f.managed == "revision"), None)
 
 
 def _fields(

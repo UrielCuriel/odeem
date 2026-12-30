@@ -80,9 +80,16 @@ nada. `Transform` lo comprueba con el primer documento, y después de cada lote.
 ### Seguridad
 
 - **Confirmación:** lo que borra datos o índices, también al revertir, exige `--confirm` con el nombre de la migración.
-- **Historial:** en la colección `odeem_migrations`. Editar los pasos de una ya aplicada es un error. De una función sólo
-  se comprueba el nombre.
-- **Bloqueo:** un proceso por base, con el reloj del servidor. Se renueva solo y caduca al minuto si el proceso muere.
+- **Historial:** en la colección `odeem_migrations`. La firma cubre los pasos, `requires` y `down`, y se guarda al empezar.
+  Seguir o revertir una editada es un error, salvo que se acepte por su nombre con `--accept-edit`. De una función sólo se
+  comprueba el nombre: comparar su código daría falsos avisos al cambiar de versión de Python.
+- **Bloqueo:** un proceso por base, con el reloj del servidor. Se renueva solo y caduca al minuto si el proceso muere. Cada
+  bloqueo tiene un número mayor que el anterior, y el historial rechaza al que llega con uno viejo. Un proceso que se queda
+  parado comprueba su plazo antes de cada escritura.
+- **Lo que el bloqueo no evita:** una orden ya enviada a MongoDB puede terminar después de perderlo. Dos procesos que
+  apliquen lo mismo no se estorban, porque cada documento comprueba `pending`. Aplicar y revertir a la vez sí se mezclarían.
+- **Aplicación en marcha:** con `revision="revision"`, cada paso sube `Revision()`, y un `save()` de lo leído antes falla en vez
+  de pisar el cambio. El borrador lo escribe si el modelo la tiene. No protege de quien no comprueba la revisión.
 - **Durabilidad:** se escribe con `majority`, para que un cambio de primario no deje como aplicado algo perdido.
 
 ### Índices
@@ -116,7 +123,10 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
   da el seed y conserva el resto; la revisión y las fechas las sigue llevando Odeem.
 - **Identidad:** el `id`, o los campos de `key` si el `id` es generado. Sin una identidad estable el seed falla, porque
   cada ejecución duplicaría los datos.
-- Se valida todo antes de escribir.
+- **Índice único:** los campos de `key` deben tenerlo en la base, y se comprueba al empezar. El bloqueo no frena a la
+  aplicación, que podría añadir el mismo documento a la vez.
+- Se validan los documentos de todos los seeds antes de escribir ninguno. Si MongoDB rechaza alguno, los demás quedan y
+  repetir el comando continúa.
 
 ## Alternativas
 
@@ -146,6 +156,7 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - Un seed de 10 000 documentos tarda 0,14 s en añadirlos, frente a 0,03 s de `insert_many` sin validar, y 0,10 s cuando ya
   existen. Actualizarlos todos tarda 0,74 s desde MongoDB 8, y 12,8 s en MongoDB 6, donde `save_many()` los envía de uno
   en uno.
+- Subir la revisión no se nota: 0,51 s en `Update` con y sin ella, y 3,06 frente a 2,98 en `Transform`.
 - Sin nada pendiente, `migrate()` es una sola lectura: 0,4 ms.
 - Quien no instale el paquete no paga nada: el núcleo no cambia.
 
@@ -155,7 +166,7 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - Las restricciones nuevas, como una longitud máxima, no aparecen en el borrador. Las detecta `check`.
 - `AddField`, `Rename` y `DropField` no entran en listas: ahí se usa `Transform`.
 - Lo que el código antiguo escriba después no se migra. Se puede ver con `check`.
-- Una migración no sube `Revision()` ni cambia `UpdatedAt()`.
+- Una migración no conoce los modelos: sólo sube `Revision()` si se le da el campo. Nunca cambia `UpdatedAt()`.
 - Con varios modelos en una colección ([ADR-0017](0017-herencia-en-una-coleccion.md)), `check` valida cada documento con el
   modelo de su tipo, y el borrador limita los pasos a los tipos que cambian. Cada `Seed` es de un solo tipo.
 - Hace falta `odeem` 0.1.0a3, que trae `Kind()` y `save_many()`.
