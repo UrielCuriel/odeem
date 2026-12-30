@@ -127,7 +127,7 @@ class Variants:
     def condition(self, models: tuple[type[Embedded], ...]) -> dict[str, Any]:
         """Filter for the discriminator that only these variants meet."""
         values = [value for value, model in self.models.items() if model in models]
-        return {"$eq": values[0]} if len(values) == 1 else {"$in": values}
+        return exactly({"$eq": values[0]} if len(values) == 1 else {"$in": values})
 
 
 def stored_kind(value: Any) -> str | int | None:
@@ -642,19 +642,22 @@ def _require_path(ref: FieldRef[Any, Any], step: Step) -> None:
 
 @cache
 def reaches_inside(model: type[Embedded], name: str) -> bool:
-    """Whether a path goes into the field: MongoDB only looks inside one level of lists."""
-    return _holds_documents(metadata(model)[name].validation_type, lists=1)
+    """Whether a path finds every document in the field, whichever of its types is stored.
+
+    MongoDB only looks inside one level of lists. A path that finds some is not enough: a query
+    would leave out the others without a word.
+    """
+    return _all_reachable(metadata(model)[name].validation_type, lists=1)
 
 
-def _holds_documents(tp: Any, lists: int) -> bool:
-    from .model import Embedded
-
+def _all_reachable(tp: Any, lists: int) -> bool:
     base, _ = unwrap(tp)
     if is_union(base):
-        return any(_holds_documents(option, lists) for option in options(base))
+        return all(_all_reachable(option, lists) for option in options(base))
     if get_origin(base) in (list, set, frozenset, tuple) and lists:
-        return any(_holds_documents(arg, lists - 1) for arg in get_args(base))
-    return isinstance(base, type) and issubclass(base, Embedded)
+        return all(_all_reachable(arg, lists - 1) for arg in get_args(base))
+    # Text or a number next to the documents hides none of them.
+    return isinstance(base, type) or not embedded_models(base)
 
 
 def nest(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> FieldRef[Any, Any]:

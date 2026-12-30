@@ -130,7 +130,11 @@ def test_unique_inside_dynamic_keys_or_recursion_is_rejected() -> None:
         id: Attr[str]
         contacts: Attr[list[list[Contact]]]
 
-    for model in (ByKey, Nested):
+    class Either(Model):
+        id: Attr[str]
+        contacts: Attr[Contact | dict[str, Contact]]
+
+    for model in (ByKey, Nested, Either):
         with pytest.raises(InvalidIndexError, match="a dict or a list of lists"):
             declared_indexes(model)
     with pytest.raises(InvalidIndexError, match="recursive"):
