@@ -20,6 +20,7 @@ from odeem import (
     UpdatedAt,
     default,
 )
+from odeem import save as saving
 from odeem import transaction as in_transaction
 from odeem.errors import (
     ExpiredContextError,
@@ -34,7 +35,13 @@ from odeem.errors import (
 )
 from pydantic import ValidationError
 from pymongo import WriteConcern
-from pymongo.errors import DuplicateKeyError, PyMongoError, WriteConcernError, WriteError
+from pymongo.errors import (
+    AutoReconnect,
+    DuplicateKeyError,
+    PyMongoError,
+    WriteConcernError,
+    WriteError,
+)
 
 
 class Account(Model, collection="accounts"):
@@ -323,3 +330,37 @@ async def test_save_many_tells_that_the_write_concern_was_not_met(db: OdeemConte
         with pytest.raises(PyMongoError):
             await Job.save_many(jobs[1:])
         assert jobs[1].revision == 1
+
+
+async def test_save_many_after_losing_the_connection(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What was stored is not known, so nothing is taken as saved, and trying again is safe."""
+    send = saving._send_one
+
+    async def one_by_one(scope: Any) -> bool:
+        return False
+
+    async def lose_the_answer(scope: Any, model: type[Model], command: Any) -> None:
+        await send(scope, model, command)
+        if command.filter["_id"]["$eq"] == UUID(int=1):
+            raise AutoReconnect("connection closed")
+
+    async with db:
+        jobs = await add_jobs(3)
+        for job in jobs:
+            job.name += "!"
+        monkeypatch.setattr(saving, "_reports_each_write", one_by_one)
+        monkeypatch.setattr(saving, "_send_one", lose_the_answer)
+        with pytest.raises(AutoReconnect):
+            await Job.save_many(jobs)
+        monkeypatch.undo()
+        assert [j.revision for j in jobs] == [0, 0, 0]
+        stored = await Job.find().sort(Job.id.asc()).to_list()
+        assert [j.name for j in stored] == ["j0!", "j1!", "j2"]
+
+        with pytest.raises(PartialWriteError) as caught:
+            await Job.save_many(jobs)
+        assert caught.value.written == [jobs[2]]
+        assert {type(e) for e in caught.value.failed.values()} == {RevisionConflictError}
+        assert {j.revision for j in await Job.find().to_list()} == {1}
