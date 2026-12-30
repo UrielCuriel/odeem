@@ -26,10 +26,8 @@ from .errors import (
     UnconfirmedMigrationError,
 )
 from .migration import Migration, required_by, sort_migrations
-from .steps import LEASE, Lease, Step, durable, lock_lost
+from .steps import HISTORY, LEASE, LOCK, Lease, Step, durable, lock_lost
 
-HISTORY = "odeem_migrations"
-LOCK = "odeem_migrations_lock"
 _LEASE = 60.0
 _LOCK_ID = "migrate"
 
@@ -73,6 +71,12 @@ class MigrationResult:
 
     id: str
     changed: tuple[int, ...]
+    left: tuple[int, ...] = ()
+    """What each step had pending again when all of them ended.
+
+    It is not zero if something else was writing in the old form, or if a later step undid it.
+    That it is zero does not prevent new ones: the old code has to stop first.
+    """
 
 
 async def inspect_migrations(
@@ -144,7 +148,7 @@ async def migrate(
             history = await _history(scope)
             pending = choose(history)
             for migration in edited(history):
-                await _record(scope, migration.id, {"$set": {"digest": migration.digest}})
+                await _record(scope, migration.id, {"$set": _identity(migration)})
             return tuple([await _apply(scope, m) for m in pending])
 
         return await locked(scope, work)
@@ -178,29 +182,34 @@ async def revert(
             if _state(history, id) == "pending":
                 raise MigrationOrderError(f"{id}: it is not applied in this database")
             _check_edited(history, migration, _ids(accept_edits))
-            users = [m.id for m in declared if id in m.requires and m.id in history]
+            # From the history, because the file of an applied one may have been removed.
+            users = [other for other, entry in history.items() if id in entry["requires"]]
             if users:
                 raise MigrationOrderError(f"{id}: revert first {', '.join(users)}")
-            start = {"digest": migration.digest, "reverting": True}
+            start = {**_identity(migration), "reverting": True}
             await _record(scope, id, {"$set": start, "$unset": {"finished_at": ""}})
-            changed = await _run_steps(scope, id, down)
+            changed, left = await _run_steps(scope, id, down)
             finished = {"_id": id, "token": _token()}
             if not (await durable(scope, HISTORY).delete_one(finished)).deleted_count:
                 raise lock_lost()
-            return MigrationResult(id, changed)
+            return MigrationResult(id, changed, left)
 
         return await locked(scope, work)
 
 
 async def _apply(scope: Scope, migration: Migration) -> MigrationResult:
     start = {
-        "$set": {"digest": migration.digest},
+        "$set": _identity(migration),
         "$setOnInsert": {"started_at": datetime.now(UTC)},
     }
     await _record(scope, migration.id, start)
-    changed = await _run_steps(scope, migration.id, migration.steps)
+    changed, left = await _run_steps(scope, migration.id, migration.steps)
     await _record(scope, migration.id, {"$currentDate": {"finished_at": True}})
-    return MigrationResult(migration.id, changed)
+    return MigrationResult(migration.id, changed, left)
+
+
+def _identity(migration: Migration) -> Document:
+    return {"digest": migration.digest, "requires": list(migration.requires)}
 
 
 def _token() -> int:
@@ -221,7 +230,10 @@ async def _record(scope: Scope, id: str, change: Document) -> None:
         raise lock_lost() from None
 
 
-async def _run_steps(scope: Scope, id: str, steps: Iterable[Step]) -> tuple[int, ...]:
+async def _run_steps(
+    scope: Scope, id: str, steps: Sequence[Step]
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Return how many each step changed, and how many it has pending once all of them ended."""
     changed = []
     for position, step in enumerate(steps, 1):
         try:
@@ -229,7 +241,7 @@ async def _run_steps(scope: Scope, id: str, steps: Iterable[Step]) -> tuple[int,
         except Exception as error:
             error.add_note(f"In migration {id!r}, step {position}: {step}")
             raise
-    return tuple(changed)
+    return tuple(changed), tuple([await step.count(scope) for step in steps])
 
 
 # ------------------------------------------------------------------------------- history

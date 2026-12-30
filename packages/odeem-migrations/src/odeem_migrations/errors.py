@@ -1,6 +1,7 @@
 """Migration errors. Messages name migrations, collections and fields, never stored values."""
 
 from odeem.errors import OdeemError
+from pydantic import ValidationError
 
 
 class MigrationError(OdeemError):
@@ -49,3 +50,12 @@ class SeedWriteError(MigrationError):
 
 class DuplicateValuesError(MigrationError):
     """Documents repeat the value of a unique index, so it or they cannot be added."""
+
+
+def explain(error: ValidationError) -> str:
+    """Say where a model rejects a value and why. The message of Pydantic has the value."""
+    found = error.errors(include_input=False, include_context=False, include_url=False)
+    where = (".".join(map(str, e["loc"])) or "(model)" for e in found)
+    return f"{error.title}: " + ", ".join(
+        f"{path}: {e['type']}" for path, e in zip(where, found, strict=True)
+    )

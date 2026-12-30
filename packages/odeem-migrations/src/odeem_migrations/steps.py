@@ -24,6 +24,8 @@ from .errors import (
     StillPendingError,
 )
 
+HISTORY = "odeem_migrations"
+LOCK = "odeem_migrations_lock"
 _MAX_PASSES = 10
 
 
@@ -122,6 +124,7 @@ class Update(Step):
     revision: str | None = None
 
     def __post_init__(self) -> None:
+        _check_collection(self, self.collection)
         _check_pending(self, self.pending)
         if not self.set or any(name.startswith("$") for name in self.set):
             raise InvalidMigrationError(f"{self}: `set` needs field names and their expressions")
@@ -173,6 +176,7 @@ class Transform(Step):
     revision: str | None = None
 
     def __post_init__(self) -> None:
+        _check_collection(self, self.collection)
         _check_pending(self, self.pending)
         if isinstance(self.fields, str) or not self.fields:
             raise InvalidMigrationError(f"{self}: `fields` is a list of field names")
@@ -286,6 +290,7 @@ class AddField(Step):
     revision: str | None = None
 
     def __post_init__(self) -> None:
+        _check_collection(self, self.collection)
         _check_field(self, self.field)
         _check_todo(self, self.value)
         _check_revision(self, self.revision, [self.field])
@@ -332,6 +337,7 @@ class Rename(Step):
     revision: str | None = None
 
     def __post_init__(self) -> None:
+        _check_collection(self, self.collection)
         _check_field(self, self.old)
         _check_field(self, self.new)
         _check_revision(self, self.revision, [self.old, self.new])
@@ -415,6 +421,7 @@ class DropField(Step):
     destructive: ClassVar[bool] = True
 
     def __post_init__(self) -> None:
+        _check_collection(self, self.collection)
         _check_field(self, self.field)
         _check_revision(self, self.revision, [self.field])
 
@@ -457,6 +464,9 @@ class DropIndex(Step):
     name: str
     keys: Sequence[tuple[str, int | str]]
     destructive: ClassVar[bool] = True
+
+    def __post_init__(self) -> None:
+        _check_collection(self, self.collection)
 
     def signature(self) -> Document:
         return {
@@ -502,6 +512,11 @@ def _database(scope: Scope) -> AsyncDatabase[Document]:
 def _name(function: Any) -> str:
     name: str = getattr(function, "__qualname__", type(function).__qualname__)
     return name
+
+
+def _check_collection(step: Step, name: str) -> None:
+    if name in (HISTORY, LOCK):
+        raise InvalidMigrationError(f"{step}: that collection keeps the history or the lock")
 
 
 def _check_pending(step: Step, pending: Mapping[str, Any]) -> None:

@@ -97,6 +97,8 @@ async def anywhere(request: pytest.FixtureRequest) -> AsyncIterator[OdeemContext
         lambda: Transform("products", NO_CENTS, ["a"], to_cents, revision="a"),
         lambda: Update("products", {"a": TODO}, {"b": 1}),
         lambda: Migration("0001", CENTS, requires="0000"),
+        lambda: DropField("odeem_migrations", "digest"),
+        lambda: DropIndex("odeem_migrations_lock", "a", [("a", 1)]),
     ],
 )
 def test_invalid_declarations(build: Callable[[], object]) -> None:
@@ -347,6 +349,30 @@ async def test_apply_and_revert_one_alone(db: OdeemContext) -> None:
     with pytest.raises(MigrationOrderError, match="not applied"):
         await revert(migrations, "2", confirm=["2"], using=db)
     assert await names(db, migrations) == ["2", "4"]
+
+
+async def test_revert_when_the_file_that_requires_it_is_gone(db: OdeemContext) -> None:
+    migrations = [add("1"), add("2", "1")]
+    await names(db, migrations)
+    with pytest.raises(MigrationOrderError, match="revert first 2"):
+        await revert(migrations[:1], "1", confirm=["1"], using=db)
+    await revert(migrations, "2", confirm=["2"], using=db)
+    await revert(migrations[:1], "1", confirm=["1"], using=db)
+
+
+async def test_tells_what_is_pending_again(db: OdeemContext) -> None:
+    """The old code still runs, and adds a document after the step that would change it."""
+    await seed(db)
+
+    async def old_code(database: Any) -> None:
+        await database["products"].insert_one({"_id": 99, "price": 1})
+
+    async def once(database: Any) -> int:
+        return 1 - int(await database["products"].count_documents({"_id": 99}))
+
+    migration = Migration("0001", CENTS, Run(old_code, once))
+    [result] = await migrate([migration], using=db)
+    assert (result.changed, result.left) == ((25, 1), (1, 0))
 
 
 async def test_requires_sets_the_order(db: OdeemContext) -> None:
@@ -708,6 +734,10 @@ async def test_create_missing_indexes(db: OdeemContext) -> None:
         assert await create_indexes(await Account.inspect_indexes()) == ("email", "city_1")
         plan = await Account.inspect_indexes()
         assert plan.satisfied and len(plan.additional) == 1
+        # As if it had stopped after the first one.
+        await db.database["accounts"].drop_index("city_1")
+        assert await create_indexes(await Account.inspect_indexes()) == ("city_1",)
+        plan = await Account.inspect_indexes()
         assert await create_indexes(plan) == ()
 
 

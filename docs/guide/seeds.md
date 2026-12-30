@@ -110,7 +110,7 @@ async with db:
 ```
 
 - By default, a document that exists is left as it is, even if it differs.
-- With `update=True`, it gets the fields that the seed gives, and keeps the others. Odeem still manages its revision and
+- With `update=True`, it gets the fields that the seed gives, but not the ones left at their default, and keeps the others. Odeem still manages its revision and
   dates.
 - A document is recognised by its `id`. If the `id` is generated, `key` says which fields identify it. Without that, the
   seed fails, because it would add the document again each time.
@@ -122,7 +122,8 @@ When several models share a collection with `Kind()`, write a `Seed` for each ki
 `documents` may also be a function that returns them, for example to create many. It is only called when the seed runs.
 
 Every document of every seed is validated before writing any. MongoDB may still reject some, for example because of another
-unique index. Then the seed fails and says how many, the others stay, and running it again continues.
+unique index. Then the seed fails and says how many, the others stay, and running it again continues. The
+error also says what the previous seeds did.
 
 `--dry-run` does not write or take the lock, but it does run your files, so what it counts may have changed by the time you
 run it. Seeds are code: run only the ones you trust.
