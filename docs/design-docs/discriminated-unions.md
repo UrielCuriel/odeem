@@ -77,7 +77,10 @@ Two variants can use the same path. If they store different types, MongoDB compa
 - `page()` does not sort by a field inside a union: another variant may store another type there, and MongoDB would skip
   it.
 - `at()` goes into an embedded model and into a list of them. A dict or a list of lists can hold a union too, but no path
-  of MongoDB reaches it, so `at()` rejects it.
+  of MongoDB reaches it, so `at()` rejects it. The same goes for a type that mixes both, such as `Card | dict[str, Card]`: the
+  path would find only some of the documents.
+- A discriminator stored in an array, such as `["card"]`, is of no variant. MongoDB would match it with `$eq`, so the
+  condition that an update adds also rejects arrays. `at()` is a plain path, and does find it; reading fails.
 - A number stored as `1.0` is the variant `1`, as in the filters of MongoDB, and `true` is not. In both cases, reading and
   writing agree.
 - `UniqueIndex()` is not accepted inside a variant, because the others would count as null and clash with each other. A

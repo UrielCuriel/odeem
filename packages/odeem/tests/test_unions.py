@@ -27,6 +27,7 @@ from odeem import (
     omitted,
     save_command,
 )
+from odeem.codec import decode
 from odeem.errors import (
     ConflictingUpdateError,
     InvalidContractError,
@@ -37,6 +38,7 @@ from odeem.errors import (
     StaleDocumentError,
     UnknownFieldsError,
 )
+from odeem.meta import exactly
 from pydantic import (
     AfterValidator,
     Field,
@@ -226,11 +228,11 @@ def test_update_only_reaches_the_variant_it_writes_to() -> None:
     update = Order.update().where(Order.refund.eq(None))
     command = update.set(Order.payment.at(Card.last4), "1").compile(now=NOW)
     assert command.filter == {
-        "$and": [{"refund": {"$eq": None}}, {"p.k": {"$in": ["visa", "amex"]}}]
+        "$and": [{"refund": {"$eq": None}}, {"p.k": exactly({"$in": ["visa", "amex"]})}]
     }
     assert command.update == {"$set": {"p.l": "1"}}
     command = update.set(Order.payment.at(Transfer.iban), "x").compile(now=NOW)
-    assert command.filter["$and"][1] == {"p.k": {"$eq": "transfer"}}
+    assert command.filter["$and"][1] == {"p.k": exactly({"$eq": "transfer"})}
     with pytest.raises(ConflictingUpdateError, match="different variants"):
         update.set(Order.payment.at(Card.last4), "1").set(
             Order.payment.at(Transfer.iban), "x"
@@ -249,7 +251,7 @@ def test_update_of_a_union_inside_an_embedded_model() -> None:
 
     iban = Basket.checkout.at(Checkout.method).at(Transfer.iban)
     command = Basket.update().where(Basket.id.eq("a")).set(iban, "x").compile(now=NOW)
-    assert command.filter["$and"][1] == {"c.m.k": {"$eq": "transfer"}}
+    assert command.filter["$and"][1] == {"c.m.k": exactly({"$eq": "transfer"})}
     assert command.update == {"$set": {"c.m.iban": "x"}}
 
 
@@ -436,7 +438,7 @@ async def test_save_writes_field_by_field_within_a_variant(db: OdeemContext) -> 
         command = save_command(saved, now=NOW)
         assert command is not None
         assert command.update == {"$set": {"p.l": "1111"}}
-        assert command.filter["p.k"] == {"$in": ["visa", "amex"]}
+        assert command.filter["p.k"] == exactly({"$in": ["visa", "amex"]})
         await saved.save()
         other.payment.kind = "amex"
         assert other.payment.holder
@@ -682,3 +684,108 @@ async def test_mongodb_and_writes_inside_items(db: OdeemContext) -> None:
         result = await raw.update_one({}, {"$unset": {"tries.note": ""}})
         assert (result.matched_count, result.modified_count) == (1, 0)
         assert await raw.find_one({}) == before
+
+
+@pytest.mark.parametrize("stored", [["visa"], ["visa", "transfer"], [], {"visa": 1}])
+async def test_a_discriminator_inside_an_array_is_of_no_variant(
+    db: OdeemContext, stored: Any
+) -> None:
+    """MongoDB would find it with `$eq`, and the document could not be read afterwards."""
+    async with db:
+        saved = await Order.insert(order())
+        raw = db.database["orders"]
+        path = f"{metadata(Order)['payment'].bson_name}.{metadata(Card)['kind'].bson_name}"
+        await raw.update_one({}, {"$set": {path: stored}})
+        before = await raw.find_one({})
+        change = Order.update().where(Order.id.eq(saved.id))
+        note = Order.payment.at(Card.note)
+        assert (await change.set(note, "z").one()).matched == 0
+        assert (await change.unset(note).one()).matched == 0
+        assert await raw.find_one({}) == before
+        for read in (Order.find().to_list, Order.find().one):
+            with pytest.raises(ValidationError):
+                await read()
+
+
+class Zero(Embedded):
+    size: Attr[Literal[0]] = default(0)
+
+
+class One(Embedded):
+    size: Attr[Literal[1]] = default(1)
+
+
+class Crate(Model, collection="crates"):
+    id: Attr[int]
+    content: Attr[Annotated[Zero | One, Field(discriminator="size")]]
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (Decimal128("-0"), Zero),
+        (Decimal128("0E+3"), Zero),
+        (-0.0, Zero),
+        (Decimal128("1.000"), One),
+        (Int64(1), One),
+        (Decimal128("0.5"), None),
+        (Decimal128("NaN"), None),
+        (Decimal128("-Infinity"), None),
+        (float("inf"), None),
+        (False, None),
+        ([1], None),
+    ],
+)
+async def test_numbers_are_compared_as_in_mongodb(
+    db: OdeemContext, stored: Any, expected: type[Embedded] | None
+) -> None:
+    document = {"_id": 1, "content": {"size": stored}}
+    async with db:
+        await db.database["crates"].insert_one(document)
+
+        async def decoded() -> Crate:
+            return Crate.model_validate(decode(Crate, document))
+
+        async def listed() -> Crate:
+            return (await Crate.find().to_list())[0]
+
+        # Both ways of decoding: the lazy one passes on what is stored, and falls back to the other.
+        for read in (decoded, listed, Crate.find().one):
+            if expected is None:
+                with pytest.raises(ValidationError):
+                    await read()
+            else:
+                assert type((await read()).content) is expected
+        variants = metadata(Crate)["content"].variants
+        assert variants is not None
+        for model in (Zero, One):
+            found = {"content.size": variants.condition((model,))}
+            count = await db.database["crates"].count_documents(found)
+            assert count == (model is expected)
+
+
+@pytest.mark.parametrize(
+    ("tp", "reached"),
+    [
+        (Card | list[Card], True),
+        (Card | list[str], True),
+        (dict[str, int] | Card, True),
+        (tuple[Card, str], True),
+        (tuple[Card, ...], True),
+        (Card | dict[str, Card], False),
+        (list[Card] | list[list[Card]], False),
+        (list[Card | dict[str, Card]], False),
+        (tuple[Card, dict[str, Card]], False),
+    ],
+)
+def test_a_path_finds_every_document_or_is_rejected(tp: Any, reached: bool) -> None:
+    model: Any = type(
+        "Mixed",
+        (Model,),
+        {"__annotations__": {"id": Attr[str], "v": Attr[tp]}, "__module__": __name__},
+    )
+    if reached:
+        assert model.v.at(Card.last4).path == ("v", "last4")
+    else:
+        with pytest.raises(InvalidQueryError, match="a path cannot reach"):
+            model.v.at(Card.last4)
