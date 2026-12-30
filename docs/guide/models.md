@@ -121,6 +121,9 @@ print(Payment.find().where(card.eq("4242")).compile().filter)  # {'method.last4'
 An update that writes to a field of `Card` only reaches the payments made by card: Odeem adds that condition to the
 filter.
 
+A query does not: `at()` is a path, and another variant may use the same one. To ask only about cards, add
+`Payment.method.at(Card.kind).eq("card")`. In a list, each condition may be met by a different item.
+
 ## Several models in a collection
 
 A subclass of a model inherits its fields. By default it has a collection of its own:
@@ -161,6 +164,9 @@ print(Event.find().where(Event.kind.in_(["click", "visit"])).compile().collectio
 - The value is stored, so it is written by hand: renaming the class does not affect your data. It cannot be changed.
 - Import the modules of all the models before reading `Event`. A document of an unknown kind raises
   `UnknownKindError`; it is never skipped.
+- To add a kind to an application that is running, deploy the class everywhere first, and then the code that inserts it.
+  Until then, the old version cannot read those documents through `Event`, but its updates and deletes of `Event` reach
+  them.
 - A subclass can add fields, and change the default of an inherited one, but nothing else about it.
 - A class between the two, without `kind=`, only shares fields. A model with a kind cannot be extended.
 
