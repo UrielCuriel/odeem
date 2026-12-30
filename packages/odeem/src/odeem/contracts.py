@@ -199,11 +199,18 @@ def _contract_in(tp: Any) -> bool:
 
 
 def _exposes_internal(tp: Any) -> bool:
-    return not _contract_in(tp) and any(
-        f.internal or _exposes_internal(f.annotation)
-        for model in embedded_models(tp)
-        for f in metadata(model).fields.values()
-    )
+    if _contract_in(tp):
+        return False
+    pending = list(embedded_models(tp))
+    seen = set(pending)  # A model may contain itself.
+    while pending:
+        for f in metadata(pending.pop()).fields.values():
+            if f.internal:
+                return True
+            inner = [m for m in embedded_models(f.annotation) if m not in seen]
+            seen.update(inner)
+            pending += inner
+    return False
 
 
 # --------------------------------------------------------------------------- metadata

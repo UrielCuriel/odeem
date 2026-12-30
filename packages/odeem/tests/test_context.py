@@ -324,3 +324,36 @@ async def test_activation_does_not_touch_the_server() -> None:
         assert Note.find().compile().collection == "notes"
         assert NoteCreate(title="a", body="b")
     await client.close()
+
+
+async def test_a_cursor_that_fails_to_close_does_not_leave_the_rest_open(db: OdeemContext) -> None:
+    done: list[str] = []
+
+    async def fails() -> None:
+        raise RuntimeError("cannot close")
+
+    async def closes() -> None:
+        done.append("closed")
+
+    async def running() -> None:
+        scope = _active.get()
+        assert scope is not None
+        async with scope.track():
+            started.set()
+            await asyncio.sleep(0.02)
+            done.append("finished")
+
+    started = asyncio.Event()
+    with pytest.raises(RuntimeError, match="cannot close") as caught:
+        async with db.scope():
+            scope = _active.get()
+            assert scope is not None
+            # They are kept in a set: with several of each, no order would hide the problem.
+            for closer in (fails, closes) * 3:
+                scope.on_close(lambda closer=closer: closer())
+            task = asyncio.create_task(running())
+            await started.wait()
+    assert sorted(done) == ["closed", "closed", "closed", "finished"]
+    assert caught.value.__notes__ == ["2 more cursors failed to close"]
+    assert _active.get() is None
+    await task

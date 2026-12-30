@@ -65,5 +65,12 @@ criterion that [contracts](contracts-and-creation.md) follow for `update()`.
 - Each entity read keeps the original document in memory. Checking it added about 3 µs to the 17 µs of decoding and
   validating a note with ten fields (a local measurement, only indicative).
 - Without `Revision()`, if two instances change the same field the last one wins, with no warning.
-- What is written with the raw driver does not raise the revision.
+- What is written with the raw driver, or by a migration, does not raise the revision, so `save()` does not notice it. If
+  it added a key inside a list or a dictionary after the entity was read, and the entity changes that field, the key is
+  erased.
+- The revision tells versions of a document apart, not documents. If one is deleted and another is created with the same
+  identity, an entity read from the first can be saved over the second when their revisions match. It takes an identity
+  that the application chooses and reuses.
+- `replace()` compares the document with the collation of the collection. If it ignores case and the model has no
+  `Revision()`, a write that only changes case between the two commands is overwritten.
 - The state does not survive `pickle`; it does survive `copy` and `model_copy()`.
