@@ -151,7 +151,9 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 
 ## Proposed changes, to approve
 
-They answer the second audit of the pull request #29. None is implemented: the text above describes the code as it is.
+They answer the second audit of the pull request #29, and the review of the proposal in #61. None is implemented: the text
+above describes the code as it is. In that review Uriel agreed with explicit environments (2) and with choosing the fields
+(3), under the conditions that are written here.
 
 ### 1. The database says which environment it is
 
@@ -162,17 +164,29 @@ odeem-migrations environment dev   # once for each database; it is recorded in i
 odeem-migrations seed              # runs the seeds for everywhere and those for dev
 ```
 
-- `seed` reads the record, so nobody has to repeat the environment, or can get it wrong.
+- `seed` reads the record, so nobody has to repeat the environment, or can get it wrong. It costs one read for each run.
 - `--env` remains only as a check: if it is not the recorded one, nothing runs.
 - A database without a record only gets the seeds for everywhere. Asking for another one fails and says how to record it.
-- Changing a record needs `--replace`. A copy of production restored for development still says `production` until then, which
-  is the safe side.
-- It costs one read for each run.
+
+**It is a guardrail, not a permission.** Who can write in the database can change it. It has its own collection,
+`odeem_migrations_environment`, so that the administrator can give the user of `seed` a role that only reads it. `seed` never
+writes there, and neither does `up`.
+
+| Case | What happens |
+| --- | --- |
+| Two processes record it at once | The `_id` is fixed, so one wins. The other fails, unless it asked for the same name |
+| Changing it | `environment staging --replace dev` names the old one, and fails if it is no longer that |
+| More than one document, another shape or an invalid name | Nothing runs, not even the seeds for everywhere |
+| `Dev`, `dev ` or an empty name | Refused, both here and in a file. Only `a-z`, `0-9`, `_` and `-` |
+| A copy of production restored for development | It still says `production` until someone changes it, which is the safe side |
+| A copy of development restored over production | It says `dev`. The guide would ask to check it after restoring |
+| `seed --dry-run` | It reads the record and applies the same rules, without writing |
 
 ### 2. Everywhere has to be written
 
 `environments = []` means everywhere today, so forgetting to fill it in sends examples to production. An empty list, or none,
-would become an error, and `environments = ["*"]` would mean everywhere.
+would become an error, and `environments = ["*"]` would mean everywhere. `["*", "dev"]` is an error too, because it says two
+things.
 
 ### 3. Choose which fields are updated
 
@@ -183,7 +197,14 @@ someone changed it.
 Seed(Role, roles, update=[Role.name])   # only the name; the rest is given only when it is added
 ```
 
-- `update=True` remains, but fails if a document gives an `Internal()` field, such as `password_hash`: it has to be named.
+- The list has whole fields of the model, never paths inside them, so two of them cannot conflict. A repeated one, the `id`,
+  one of `key`, the `Kind()` and those that Odeem manages are refused when the seed is declared.
+- `update=True` remains, but fails if a document gives an `Internal()` field, or one whose embedded models have an
+  `Internal()` field at any depth: writing the whole object would replace it. Those have to be named.
+- **What is validated:** the stored document with the new values, not only what the seed gives. It is loaded, changed and
+  saved with `save_many()`, so it has the guarantees of `save()`, and those that come from #42 and #58, and no others.
+- **If the stored document already breaks a rule of the model,** loading it fails. The error names the model and the path, no
+  document of that batch is updated, and nothing repairs it silently: that is the work of a migration.
 - Rotating a secret is not the work of a seed. The guide would show how to create an account from an environment variable, and
   to rotate it in the application.
 
@@ -195,9 +216,26 @@ A seed adds what is missing, so it also brings back what someone deleted on purp
 once = True   # in the file
 ```
 
-- When the group ends, it is recorded in the database and does not run there again. If it stops halfway, it does.
-- Without `once`, nothing changes: the seed keeps ensuring that the data is there.
-- Recording every seed is still ruled out, for the reason given in "Alternatives".
+Its record is in `odeem_migrations_seeds`, with the name of the file as `_id`:
+
+| State | When it is written | What the next run does |
+| --- | --- | --- |
+| None | | Runs it |
+| `started` | Before the first document | Continues: adds what is missing |
+| `finished` | After the last one | Skips it, and says so |
+
+- **Guarantee:** a group that finished does not run again. Until then, each document is added *at least once*: if the process
+  stops after writing and before recording `finished`, the next run goes over the group again. The key prevents repeating
+  what is there, but a document that someone deleted in between is added again. Exactly once would need a transaction, which
+  a standalone server does not have.
+- **Concurrent runs:** they use the same lock as migrations, and its token: whoever lost the lock cannot record `finished`.
+- **An edited file:** the record keeps a digest of the models, `key`, `update` and the keys of the documents. It leaves out
+  the other values, because a date or the hash of a password differs in each run.
+  - Once finished, a different digest does not run anything. It is an error that asks for another file, as in a migration.
+  - If it only started, it is refused until `--accept-edit ID`.
+  - Changing another value is not noticed, and the guide would say so.
+- Without `once`, nothing changes: the seed keeps ensuring that the data is there. Recording every seed is still ruled out,
+  for the reason given in "Alternatives".
 
 ### 5. Your own code needs confirmation
 
@@ -207,12 +245,32 @@ not kept anywhere.
 - `Run` would need `--confirm`, unless it says `destructive=False`. The package cannot know what it does.
 - `Update` and `Transform` would accept `destructive=True`. Asking always would turn the confirmation into a habit, because
   changing values is what they are for.
+- It applies to `up` and to `down`, each with its own steps. If a migration needs another one that is destructive, both have to
+  be confirmed by their id, and nothing runs until they are. `--dry-run` shows which ones.
+- **It is an acknowledgement, not a sandbox.** Nothing checks that `destructive=False` is true. The files of migrations and
+  seeds are code with all the permissions of who runs them, also with `--dry-run`, and who writes them answers for that. The
+  guide would say it in these words.
+
+### Reserved collections
+
+`odeem_migrations_environment` and `odeem_migrations_seeds` would join the history and the lock: no step or seed can use them. A
+`Run` can, because it receives the database.
+
+### What the tests would cover
+
+- **Environment:** every row of its table, and two processes that record or change it at once.
+- **Files:** none, empty, `["*"]`, a name, both together, and names with capitals or spaces.
+- **Fields:** each one that is refused, nested `Internal()` fields, a stored document that breaks a rule, and a `save()` at the
+  same time.
+- **Once:** stopping before and after every write, as migrations already do, concurrent runs, a document deleted before and
+  after finishing, and an edited file in each state.
+- **Confirmation:** `up`, `down`, a chain with a destructive dependency, and `--dry-run`.
 
 ### Decisions to approve
 
 | | Question | Proposal |
 | --- | --- | --- |
-| 1 | Does the database record its environment? | Yes |
+| 1 | Does the database record its environment? | Yes, as a guardrail |
 | 2 | Must "everywhere" be explicit? | Yes, with `["*"]` |
 | 3 | Can a seed name the fields that it updates? | Yes, and `Internal()` ones always have to be named |
 | 4 | Are there seeds that run only once? | Yes, if the file says so |
