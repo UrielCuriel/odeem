@@ -34,6 +34,7 @@ from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import (
     Step,
     Variants,
+    exactly,
     has_validators,
     is_nullable,
     kind_condition,
@@ -123,10 +124,15 @@ def compile_expr(expr: Expr[Any]) -> Document:
 
 
 def _filter(
-    model: type[Model], predicates: tuple[Expr[Any], ...], conditions: Sequence[Document] = ()
+    model: type[Model],
+    predicates: tuple[Expr[Any], ...],
+    conditions: Sequence[Document] = (),
+    writes: bool = False,
 ) -> Document:
     """All of `predicates`, and the `conditions` that Odeem adds."""
     if model.__odeem_root__ is not None and (own := kind_condition(model)):
+        if writes:  # Reading such a document fails; a write would not notice.
+            own = {name: exactly(condition) for name, condition in own.items()}
         conditions = [own, *conditions]
     if len(predicates) + len(conditions) > 1:
         return {"$and": [*[compile_expr(p) for p in predicates], *conditions]}
@@ -137,18 +143,20 @@ def _filter(
 
 def _known_filter(model: type[Model], compiled: Document, any_kind: bool) -> Document:
     """`compiled`, without the documents of a kind that the base model does not know."""
-    if any_kind or (known := known_kinds(model, "$in")) is None:
+    if any_kind or (known := known_kinds(model)) is None:
         return compiled
-    return {"$and": [compiled, known]}
+    name, kinds = known
+    return {"$and": [compiled, {name: exactly({"$in": kinds})}]}
 
 
 async def _reject_unknown(
     scope: Scope, query: Update[Any] | Delete[Any], collection: str, sent: Document
 ) -> None:
     """Fail if a filter of `_known_filter()` leaves out a document because of its kind."""
-    if query.unknown or (unknown := known_kinds(query.model, "$nin")) is None:
+    if query.unknown or query.model.__odeem_root__ is not query.model:
         return
-    wanted, _ = sent["$and"]
+    wanted, known = sent["$and"]
+    unknown = {"$nor": [known]}
     # In the primary: a secondary may not have the document yet.
     documents = scope.collection(collection).with_options(read_preference=ReadPreference.PRIMARY)
     if await documents.find_one({"$and": [wanted, unknown]}, {"_id": 1}, session=scope.session):
@@ -268,8 +276,8 @@ class Find[M: Model, R: BaseModel]:
         projection = None
         if issubclass(self.result, Contract):
             projection = _projection(self.model, self.result)
-            if not self.unknown and (known := known_kinds(self.model, "$in")):
-                projection |= dict.fromkeys(known, 1)  # Read to reject the unknown ones.
+            if not self.unknown and (known := known_kinds(self.model)):
+                projection[known[0]] = 1  # Read to reject the unknown ones.
         return FindCommand(
             collection=self.model.__odeem_collection__,
             filter=_filter(self.model, self.predicates),
@@ -377,14 +385,14 @@ class Find[M: Model, R: BaseModel]:
     async def count(self, *, using: OdeemContext | None = None) -> int:
         """Total matching the filter. Ignores `skip` and `limit`: it is the pagination total."""
         command = self.compile()
-        known = None if self.unknown else known_kinds(self.model, "$in")
+        known = None if self.unknown else known_kinds(self.model)
         async with operation(using) as scope:
             collection = scope.collection(command.collection)
             if known is None:
                 return await collection.count_documents(command.filter, session=scope.session)
             # One pass that counts the known and the unknown kinds apart.
-            ((name, kinds),) = known.items()
-            is_known = {"$in": [f"${name}", {"$literal": kinds["$in"]}]}
+            name, kinds = known
+            is_known = {"$in": [f"${name}", {"$literal": kinds}]}
             group = {"$group": {"_id": is_known, "total": {"$sum": 1}}}
             cursor = await collection.aggregate(
                 [{"$match": command.filter}, group], session=scope.session
@@ -839,7 +847,9 @@ class Update[M: Model]:
         return UpdateCommand(
             collection=self.model.__odeem_collection__,
             filter=_known_filter(
-                self.model, _filter(self.model, self.predicates, conditions), self.unknown
+                self.model,
+                _filter(self.model, self.predicates, conditions, writes=True),
+                self.unknown,
             ),
             update=cast("Document", update),
         )
@@ -974,7 +984,7 @@ class Delete[M: Model]:
         """Command that will be sent. Pure: needs no context or connection."""
         if not self.predicates:
             raise InvalidQueryError("A delete needs where()")
-        wanted = _filter(self.model, self.predicates)
+        wanted = _filter(self.model, self.predicates, writes=True)
         return DeleteCommand(
             self.model.__odeem_collection__, _known_filter(self.model, wanted, self.unknown)
         )

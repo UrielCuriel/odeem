@@ -229,10 +229,12 @@ def test_queries_only_see_their_kind() -> None:
     find = Click.find().where(Event.user.eq("a"), Click.x.gt(1))
     assert find.compile().filter == {"$and": [{"user": {"$eq": "a"}}, {"x": {"$gt": 1}}, mine]}
     assert Click.find().compile_page(5)[0].filter == mine
+    # A write would not notice that the kind is inside an array; reading it fails.
+    written = {"k": {"$eq": "click", "$not": {"$type": "array"}}}
     by_user = Click.delete().where(Click.user.eq("a"))
-    assert by_user.compile().filter == {"$and": [{"user": {"$eq": "a"}}, mine]}
+    assert by_user.compile().filter == {"$and": [{"user": {"$eq": "a"}}, written]}
     update = Click.update().where(Click.user.eq("a")).set(Click.x, 1).compile(now=NOW)
-    assert update.filter == {"$and": [{"user": {"$eq": "a"}}, mine]}
+    assert update.filter == {"$and": [{"user": {"$eq": "a"}}, written]}
     assert "k" not in update.update["$set"]
     assert Event.find().where(Event.kind.in_(["click"])).compile().filter == {
         "k": {"$in": ["click"]}
@@ -608,7 +610,8 @@ def test_references_to_inherited_fields() -> None:
         # The field is the same: it can be named through the base or the subclass.
         assert Click.find().where(user.eq("ada")).compile().filter["$and"][0] == by_user
         change = Click.update().where(user.eq("ada")).set(user, "grace").compile(now=NOW)
-        assert change.filter == {"$and": [by_user, {"k": {"$eq": "click"}}]}
+        kind = {"k": {"$eq": "click", "$not": {"$type": "array"}}}
+        assert change.filter == {"$and": [by_user, kind]}
     for stray in (Click.user, Click.x):
         with pytest.raises(InvalidQueryError, match="does not belong to Event"):
             Event.find().where(stray.eq(cast("Any", "ada")))
@@ -688,7 +691,10 @@ async def test_a_numeric_kind_is_what_mongodb_says(db: OdeemContext) -> None:
                     await base.find().to_list()
 
 
-@pytest.mark.parametrize("stored", [{"k": "square"}, {}, {"k": None}, {"k": 1}])
+@pytest.mark.parametrize(
+    "stored",
+    [{"k": "square"}, {}, {"k": None}, {"k": 1}, {"k": ["circle"]}, {"k": ["circle", "square"]}],
+)
 async def test_the_base_only_reaches_the_kinds_it_knows(
     db: OdeemContext, stored: dict[str, Any]
 ) -> None:
@@ -729,10 +735,15 @@ async def test_the_base_only_reaches_the_kinds_it_knows(
                     await run()
             assert await raw.find().sort("_id").to_list() == before
 
+        # The array has a known kind inside, and a write of the class leaves it out too.
+        assert (await circle.update().where(circle.id.eq(2)).set(circle.size, 9).one()).matched == 0
+        assert await circle.delete().where(circle.id.eq(2)).many() == 0
+
         # A filter that does not reach it works, and so does a class of its own.
         assert await base.find().where(base.size.eq(1)).count() == 1
         assert (await base.find().where(base.size.eq(1)).select(row).one()).size == 1
-        assert await circle.find().count() == 1
+        readable = not isinstance(stored.get("k"), list)
+        assert await circle.find().count() == (1 if readable else 2)  # See the design doc.
         assert (await base.update().where(base.size.eq(1)).set(base.size, 1).one()).matched == 1
 
         # The whole collection, when it is what is meant.
@@ -744,6 +755,38 @@ async def test_the_base_only_reaches_the_kinds_it_knows(
         assert (await change.any_kind().many()).matched == 2
         assert await base.delete().any_kind().where(base.id.eq(2)).one() == 1
         assert await base.find().count() == 1
+
+
+async def test_a_kind_that_changes_after_the_check_is_left_out(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base: Any
+    circle: Any
+    base, circle = shapes(1)
+    check = query._reject_unknown
+
+    async def then_change(*args: Any) -> None:
+        await check(*args)
+        await db.database["shapes"].update_one({"_id": 2}, {"$set": {"k": "square"}})
+
+    async with db:
+        await circle.insert_many([circle(id=1, size=1), circle(id=2, size=1)])
+        monkeypatch.setattr(query, "_reject_unknown", then_change)
+        change = base.update().where(base.size.eq(1)).set(base.size, 5)
+        assert (await change.many()).matched == 1
+        stored = await db.database["shapes"].find().sort("_id").to_list()
+        assert [(d["k"], d["size"]) for d in stored] == [("circle", 5), ("square", 1)]
+
+
+def test_any_kind_removes_no_other_check() -> None:
+    base: Any
+    base, _ = shapes(1)
+    define(
+        "Checked", base, {}, {"check": model_validator(mode="after")(lambda self: self)}, kind="x"
+    )
+    with pytest.raises(InvalidQueryError, match="without_model_validators"):
+        change = base.update().any_kind().where(base.id.eq(1)).set(base.size, 1)
+        change.compile(now=NOW)
 
 
 async def test_a_document_that_arrives_after_the_check_is_not_changed(
@@ -793,7 +836,8 @@ def test_any_kind_is_only_for_what_it_can_do() -> None:
         with pytest.raises(InvalidQueryError, match=r"any_kind\(\) is for a base model"):
             start().any_kind()
     wanted = base.size.eq(1)
-    compiled = {"$and": [{"size": {"$eq": 1}}, {"k": {"$in": ["circle"]}}]}
+    known = {"k": {"$in": ["circle"], "$not": {"$type": "array"}}}
+    compiled = {"$and": [{"size": {"$eq": 1}}, known]}
     assert base.delete().where(wanted).compile().filter == compiled
     assert base.delete().where(wanted).any_kind().compile().filter == {"size": {"$eq": 1}}
 
