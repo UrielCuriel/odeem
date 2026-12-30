@@ -15,7 +15,7 @@ from uuid import UUID
 
 from annotated_types import BaseMetadata
 from bson import ObjectId
-from pydantic import AfterValidator, BaseModel
+from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from .fields import Id, Marker
@@ -32,8 +32,9 @@ _ID = unwrap(Id)[1]
 def only_known_validation(model: type[Embedded]) -> bool:
     """Whether nothing the user wrote could see the values before Pydantic validates them.
 
-    A validator could notice unknown keys or BSON types, so its model is always decoded. Not an
-    `AfterValidator`: it gets what Pydantic validated, which is the same either way.
+    A validator could notice unknown keys or BSON types, so its model is always decoded. An
+    `AfterValidator` could not, but it could give something else every time, and what it made of
+    a document that lacks fields would then look like a change. See `constant_defaults()`.
     """
     return _known(model, set())
 
@@ -50,7 +51,7 @@ def _known(tp: Any, seen: set[type]) -> bool:
     if not isinstance(base, type):
         return False
     if not issubclass(base, Embedded):
-        return issubclass(base, Enum)
+        return issubclass(base, Enum) and not _has_schema(base)
     if base in seen:
         return True
     seen.add(base)
@@ -77,7 +78,12 @@ _SCHEMA = _function(BaseModel.__get_pydantic_core_schema__)
 def _known_mark(mark: Any) -> bool:
     if isinstance(mark, FieldInfo):  # Field(ge=0) inside Annotated
         return all(_known_mark(m) for m in mark.metadata)
-    return isinstance(mark, (BaseMetadata, Marker, AfterValidator)) or mark in _ID
+    return (isinstance(mark, (BaseMetadata, Marker)) and not _has_schema(mark)) or mark in _ID
+
+
+def _has_schema(source: Any) -> bool:
+    """Whether it tells Pydantic how to validate, which can be with any function."""
+    return hasattr(source, "__get_pydantic_core_schema__")
 
 
 def as_stored(tp: Any, seen: tuple[type, ...] = ()) -> tuple[str, ...] | None:
@@ -116,9 +122,18 @@ def constant_defaults(model: type[Embedded]) -> frozenset[str]:
     """Fields whose default is the same every time.
 
     What a document without them was read as can be computed again when it is saved. A factory
-    such as `uuid4` would give something else, which would look like a change.
+    such as `uuid4` would give something else, which would look like a change. So could a
+    default that is validated, because an enum may look its members up with a function.
+
+    It only says so for a model with `only_known_validation()`: a validator could change them.
     """
-    return frozenset(n for n, info in model.model_fields.items() if _is_constant(info))
+    by_config = model.model_config.get("validate_default", False)
+    return frozenset(
+        n
+        for n, info in model.model_fields.items()
+        if not (by_config if info.validate_default is None else info.validate_default)
+        and _is_constant(info)
+    )
 
 
 def _is_constant(info: FieldInfo) -> bool:
