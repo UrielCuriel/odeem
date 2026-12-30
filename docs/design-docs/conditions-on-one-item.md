@@ -44,7 +44,7 @@ Order.find().where(Order.attempts.matches(Card.last4.eq("4242"), Card.amount.gt(
 
 - **In a list**, one item meets all of them.
 - **In a single embedded model**, that value meets all of them. It compiles to paths, because `$elemMatch` only works on
-  lists: `{"$and": [{"payment.kind": …}, {"payment.last4": …}]}`.
+  lists, plus a condition that there is a value: see "What it matches exactly".
 - **In a union**, the value is also of the variant the conditions are about. `Order.payment.matches(Card.amount.ne(0))`
   finds only cards.
 - All the conditions are about one model. `Card` and `Transfer` together is an error, because no value is both. Two calls
@@ -55,6 +55,48 @@ Order.find().where(Order.attempts.matches(Card.last4.eq("4242"), Card.amount.gt(
 - `matches()` can go inside another `matches()`, for a list inside an item.
 
 `at()` does not change: whoever uses it gets the same filter as today.
+
+## What it matches exactly
+
+**`matches()` always means that an embedded value exists and meets the conditions.** This is what each form compiles to,
+where `c` is `Card.amount.eq(5)`:
+
+| Field | `matches(c)` |
+| --- | --- |
+| List of a union | `{"p": {"$elemMatch": {"$and": [{"kind": {"$eq": "card"}}, c]}}}` |
+| List of one model | `{"p": {"$elemMatch": {"$and": [c]}}}` |
+| Single union | `{"$and": [{"p.kind": {"$eq": "card"}}, {"p": {"$not": {"$type": "array"}}}, c]}` |
+| Single model | `{"$and": [{"p": {"$type": "object", "$not": {"$type": "array"}}}, c]}` |
+
+The guards are always outside the negation of a condition and inside the negation of `matches()`:
+
+| Stored in a single union | `matches(c)` | `matches(~c)` | `~matches(c)` |
+| --- | --- | --- | --- |
+| Card with amount 5 | yes | no | no |
+| Card with amount 0 | no | yes | yes |
+| Transfer with amount 5 | no | no | yes |
+| `null`, or no field | no | no | yes |
+
+So `matches(~c)` and `matches(Card.amount.ne(5))` do not find a payment that is `null` or missing, and `~matches(c)` does,
+because it asks for the documents where nothing matches. With a list, an empty one behaves like `null`. A condition about a
+field that is missing inside an existing value, such as `Card.note.eq(None)`, matches as with `at()`.
+
+**A nested `matches()` cannot leave its parent.** Inside `$elemMatch`, paths are relative to the item, and the inner one is
+compiled with the same rule. Inside a single value, every path gets the prefix of the parent, guards included.
+
+**Data stored with another shape** never matches; reading it still fails, as today:
+
+| Stored | Expected | Result |
+| --- | --- | --- |
+| Text or number | List or single value | No match |
+| An object | List | No match |
+| A list | Single value | No match. Without the guard, two items could meet one condition each |
+| `null` inside a list | List | That item does not match |
+| A list inside a list | List | No match in a union. In a list of one model, `matches(~c)` can find it, and reading fails |
+| Kind `1.0` or `Decimal128("1")` | Kind `1` | Matches, as MongoDB compares them, and it is read as that variant |
+| Kind `true` or `"1"` | Kind `1` | No match, and reading fails |
+
+`~matches(c)` includes all the rows that do not match.
 
 ## Alternatives
 
@@ -80,7 +122,21 @@ because the second may be met by another item. Measured on MongoDB 8, with 50 00
 | Two paths, with `at()` | 1446 | 9062 | 39.1 ms |
 | `matches()` | 41 | 89 | 1.3 ms |
 
-The first one also returns 1405 orders that nobody asked for. Queries that do not use `matches()` would compile as now;
+The first one also returns 1405 orders that nobody asked for, so the two are not the same question. With equal results:
+
+| Same result | Found | Documents examined | Time |
+| --- | ---: | ---: | ---: |
+| Two paths, and filtering again in Python | 41 | 9062 | 41.4 ms |
+| `matches()` | 41 | 89 | 1.5 ms |
+| Lists of one item: two paths | 5 | 521 | 1.54 ms |
+| Lists of one item: `matches()` | 5 | 5 | 0.77 ms |
+
+In a single value there is no gain, only the cost of the guards. With an index on `(p.last4, p.amount)`, finding 465
+documents goes from 1.86 to 2.01 ms with the guard of a single model, and counting them from 0.69 to 1.19 ms, because the
+index alone no longer answers. With a union, counting goes from 1.31 to 1.34 ms once the variant is part of the query.
+
+Compiling the conditions of `matches()` takes about 5 µs in a prototype, without the checks of `where()`. Building and
+compiling the whole query with two `at()` takes 24 µs. Queries that do not use `matches()` would compile as now;
 the implementation has to show it with `benchmarks/run.py`.
 
 ## Out of scope
@@ -95,10 +151,16 @@ the implementation has to show it with `benchmarks/run.py`.
 2. In a union, should the variant be added without asking? Recommended: yes. Conditions about `Card` that a `Transfer`
    meets are the mistake this avoids, and `at()` is still there for a plain path.
 
+The audit of the pull request recommended yes to both, as a recommendation and not as an approval.
+
 ## Acceptance tests
 
 - A list where the conditions are met by different items does not match.
 - Two variants with the same path and different types, with `eq`, `ne` and `lt`.
-- Negation inside and outside, `|` between variants, and an empty or missing list.
+- The tables of "What it matches exactly", row by row and against MongoDB: negation inside and outside, `ne()`, `null`,
+  missing, an empty list, and each stored shape.
+- `&`, `|` and `~` combined, inside one item and between variants.
+- A nested `matches()` in which the outer item meets one condition and another item meets the inner one: no match.
 - BSON names, nested lists, a base model with `Kind()`, and values that never become operators.
 - `explain` uses both fields of the index.
+- The same results as filtering in Python over random data, and the cost of compiling, in the pull request.
