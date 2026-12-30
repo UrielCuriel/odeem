@@ -149,6 +149,78 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - The documents of all the seeds are validated before any is written. If MongoDB rejects some, the others stay, and
   repeating the command continues.
 
+## Proposed changes, to approve
+
+They answer the second audit of the pull request #29. None is implemented: the text above describes the code as it is.
+
+### 1. The database says which environment it is
+
+Today `--env dev` is only a word that someone types. With the URL of production in the variable, it adds the examples there.
+
+```bash
+odeem-migrations environment dev   # once for each database; it is recorded in it
+odeem-migrations seed              # runs the seeds for everywhere and those for dev
+```
+
+- `seed` reads the record, so nobody has to repeat the environment, or can get it wrong.
+- `--env` remains only as a check: if it is not the recorded one, nothing runs.
+- A database without a record only gets the seeds for everywhere. Asking for another one fails and says how to record it.
+- Changing a record needs `--replace`. A copy of production restored for development still says `production` until then, which
+  is the safe side.
+- It costs one read for each run.
+
+### 2. Everywhere has to be written
+
+`environments = []` means everywhere today, so forgetting to fill it in sends examples to production. An empty list, or none,
+would become an error, and `environments = ["*"]` would mean everywhere.
+
+### 3. Choose which fields are updated
+
+`update=True` writes again every field that the seed gives. In an account, that would bring back the first password after
+someone changed it.
+
+```python
+Seed(Role, roles, update=[Role.name])   # only the name; the rest is given only when it is added
+```
+
+- `update=True` remains, but fails if a document gives an `Internal()` field, such as `password_hash`: it has to be named.
+- Rotating a secret is not the work of a seed. The guide would show how to create an account from an environment variable, and
+  to rotate it in the application.
+
+### 4. Seeds that run once
+
+A seed adds what is missing, so it also brings back what someone deleted on purpose, such as the first administrator.
+
+```python
+once = True   # in the file
+```
+
+- When the group ends, it is recorded in the database and does not run there again. If it stops halfway, it does.
+- Without `once`, nothing changes: the seed keeps ensuring that the data is there.
+- Recording every seed is still ruled out, for the reason given in "Alternatives".
+
+### 5. Your own code needs confirmation
+
+`--confirm` protects from `DropField` and `DropIndex`, but a `Run` can delete anything and an `Update` can overwrite a value that is
+not kept anywhere.
+
+- `Run` would need `--confirm`, unless it says `destructive=False`. The package cannot know what it does.
+- `Update` and `Transform` would accept `destructive=True`. Asking always would turn the confirmation into a habit, because
+  changing values is what they are for.
+
+### Decisions to approve
+
+| | Question | Proposal |
+| --- | --- | --- |
+| 1 | Does the database record its environment? | Yes |
+| 2 | Must "everywhere" be explicit? | Yes, with `["*"]` |
+| 3 | Can a seed name the fields that it updates? | Yes, and `Internal()` ones always have to be named |
+| 4 | Are there seeds that run only once? | Yes, if the file says so |
+| 5 | Does `Run` need confirmation? | Yes, unless it says that it deletes nothing |
+
+All of them change how a file is written, so it is better to decide before publishing the first version. Limits of time and
+size for each step wait for the shared policy of #55, and what an error may show from Python, for #56.
+
 ## Alternatives
 
 - **An ordered list in the code:** it was the first version, and Uriel rejected it. It forced applying everything in order
