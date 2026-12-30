@@ -468,7 +468,7 @@ def _reader(model: type[Model], result: type[BaseModel]) -> Callable[[Mapping[st
     validate = result.model_validate
 
     def read(document: Mapping[str, Any]) -> Any:
-        data = decode_fields(decoders, document, [])
+        data = decode_fields(decoders, frozenset(), document, [])
         if repairs:
             _repair(data, repairs)
         return validate(data)
