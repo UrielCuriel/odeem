@@ -120,6 +120,8 @@ async with db:
 - `one()` changes at most one document, and `many()` all that match. Both need `where()`.
 - `unset(field)` removes the key, which is not the same as setting it to `None`.
 - `UpdatedAt()` and `Revision()` fields are updated too.
+- To change something inside a list or a dict, or inside an embedded model whose field has a validator, assign the whole
+  field. An update that writes inside them is rejected.
 
 Two changes to the same field are an error, not a silent choice:
 
