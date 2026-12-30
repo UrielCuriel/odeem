@@ -6,11 +6,13 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum, IntEnum, StrEnum
-from typing import Annotated, Any, Literal
+from itertools import count
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID, uuid4
 
 import bson
 import pytest
+from annotated_types import BaseMetadata
 from bson import Decimal128, Int64, ObjectId
 from bson.raw_bson import RawBSONDocument
 from odeem import (
@@ -20,6 +22,7 @@ from odeem import (
     Embedded,
     Kind,
     Model,
+    OdeemContext,
     Ref,
     Revision,
     default,
@@ -31,7 +34,8 @@ from odeem.context import CODEC, RAW
 from odeem.query import _load, _load_many, _repair, _repairs
 from odeem.state import kept_by, remember, snapshot_of
 from odeem.stored import only_known_validation
-from pydantic import AfterValidator, Field
+from pydantic import AfterValidator, ConfigDict, Field, field_validator, model_validator
+from pydantic_core import core_schema
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -61,7 +65,7 @@ def ordered(value: list[Point]) -> list[Point]:
 
 
 class Point(Embedded):
-    x: Attr[Annotated[int, AfterValidator(positive)]]
+    x: Attr[Annotated[int, Field(ge=0)]]
     y: Attr[float] = default(0.5)
 
 
@@ -92,6 +96,12 @@ class Drawing(Model, collection="drawings"):
     main: Attr[Annotated[Circle | Square | None, Field(discriminator="kind")]] = default(None)
     shapes: Attr[list[Shape]]
     outlines: Attr[list[Outline]]
+    points: Attr[list[Point]] = default_factory(list[Point])
+
+
+class Checked(Model, collection="checked"):
+    id: Attr[int]
+    size: Attr[Annotated[int, AfterValidator(positive)]] = default(1)
     points: Attr[Annotated[list[Point], AfterValidator(ordered)]] = default_factory(list[Point])
 
 
@@ -200,8 +210,9 @@ STORED: list[tuple[type[Model], dict[str, Any]]] = [
     (WithHook, {"_id": 1, "items": [{"value": 1}, {"value": 2}]}),
     (Event, {"_id": 1, "kind": "click", "at": {"x": 1, "y": 1.0}, "button": 2}),
     (Event, {"_id": 1, "kind": "view", "at": {"x": 1}, "pages": [{"x": 1, "y": 1.0}]}),
+    (Checked, {"_id": 1, "size": 2, "points": [{"x": 2, "y": 1.0}, {"x": 1}]}),
 ]
-IDS = ["unions", "enums", "recursive", "hook", "click", "view"]
+IDS = ["unions", "enums", "recursive", "hook", "click", "view", "validators"]
 
 VALUES: list[Any] = [
     None, True, False, -1, 0, 1, 2, 7, Int64(1), Int64(2**40), 1.0, 1.5, float("inf"), "", "1",
@@ -349,6 +360,119 @@ def test_what_a_default_filled_in_is_not_a_change(read: Callable[..., Any], lack
     command = save_command(entity, now=NOW)
     assert command is not None
     assert list(command.update["$set"]) == ["items"]
+
+
+ticks = count(1)
+
+
+def ticking(value: int) -> int:
+    """Fill in something else every time, as one that looks at the clock would."""
+    return value or next(ticks)
+
+
+def moved(value: Later) -> Later:
+    value.count = ticking(value.count)
+    return value
+
+
+class Later(Embedded):
+    kind: Attr[Literal["held"]]
+    count: Attr[int] = default(0)
+
+
+class Ticked(Embedded):
+    kind: Attr[Literal["held"]]
+    count: Attr[Annotated[int, AfterValidator(ticking)]] = Field(default=0, validate_default=True)
+
+
+class TickedByConfig(Embedded):
+    model_config = ConfigDict(validate_default=True)
+    kind: Attr[Literal["held"]]
+    count: Attr[Annotated[int, AfterValidator(ticking)]] = default(0)
+
+
+class TickedByMethod(Embedded):
+    model_config = ConfigDict(validate_default=True)
+    kind: Attr[Literal["held"]]
+    count: Attr[int] = default(0)
+
+    @field_validator("count")
+    @classmethod
+    def tick(cls, value: int) -> int:
+        return ticking(value)
+
+
+class TickedByModel(Embedded):
+    kind: Attr[Literal["held"]]
+    count: Attr[int] = default(0)
+
+    @model_validator(mode="after")
+    def tick(self) -> Self:
+        self.count = ticking(self.count)
+        return self
+
+
+class Ticking(BaseMetadata):
+    def __get_pydantic_core_schema__(self, source: Any, handler: Any) -> Any:
+        return core_schema.no_info_after_validator_function(ticking, handler(source))
+
+
+class TickedByMark(Embedded):
+    kind: Attr[Literal["held"]]
+    count: Attr[Annotated[int, Ticking()]] = Field(default=0, validate_default=True)
+
+
+class Built(Embedded):
+    """The factory is what changes, and it is inside another value."""
+
+    kind: Attr[Literal["held"]]
+    counts: Attr[dict[str, int]] = default_factory(lambda: {"a": next(ticks)})
+
+
+type Moved = Annotated[Later, AfterValidator(moved)]
+
+
+@pytest.mark.parametrize(
+    "item",
+    [Ticked, TickedByConfig, TickedByMethod, TickedByModel, TickedByMark, Built, Moved],
+    ids=str,
+)
+@pytest.mark.parametrize("place", ["list", "one", "dict", "union"])
+async def test_a_default_that_changes_is_not_written_by_itself(
+    db: OdeemContext, item: Any, place: str
+) -> None:
+    kinds: dict[str, Any] = {
+        "list": list[item],
+        "one": item | None,
+        "dict": dict[str, item],
+        "union": list[Annotated[item | Square, Field(discriminator="kind")]],
+    }
+
+    class Holder(Model, collection="holders"):
+        id: Attr[int]
+        revision: Attr[Annotated[int, Revision()]] = default(0)
+        note: Attr[str] = default("")
+        held: Attr[kinds[place]]  # type: ignore[valid-type]
+
+    old = {"kind": "held"}
+    held = {"list": [old], "one": old, "dict": {"k": old}, "union": [old]}[place]
+    document = {"_id": 1, "revision": 0, "note": "", "held": held}
+    collection = db.database["holders"]
+    await collection.insert_one(document)
+    before = await collection.find_one({"_id": 1})
+    async with db:
+        for read in (Holder.find().one, Holder.find().to_list):
+            found = await read()
+            entity = found[0] if isinstance(found, list) else found
+            await entity.save()
+            assert await collection.find_one({"_id": 1}) == before
+            entity.note += "x"
+            await entity.save()
+            stored = await collection.find_one({"_id": 1})
+            assert stored is not None
+            assert stored["held"] == held
+            assert stored["note"] == entity.note
+            await collection.replace_one({"_id": 1}, document)
 
 
 def test_the_fast_path_is_what_runs() -> None:

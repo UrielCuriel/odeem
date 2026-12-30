@@ -60,6 +60,12 @@ class Stamped(Embedded):
     price: Attr[float] = default(1.5)
 
 
+class Validated(Embedded):
+    model_config = ConfigDict(validate_default=True)
+    a: Attr[int] = default(0)
+    b: Attr[int] = Field(default=0, validate_default=False)
+
+
 class Priced(Embedded):
     price: Attr[Decimal]
     lines: Attr[list[Line]]
@@ -171,6 +177,7 @@ def test_what_is_not_decoded() -> None:
     assert as_stored(list[Note]) == ()
     assert as_stored(list[Stamped]) == ("token",)
     assert constant_defaults(Stamped) == {"count", "tags", "price"}
+    assert constant_defaults(Validated) == {"b"}
     for tp in (Priced, Renamed, Tree, Decimal, Any, dict[str, Line], Color):
         assert as_stored(tp) is None
     lazy = decode(Order, document := stored(), lazy=True)
@@ -231,8 +238,7 @@ def test_a_user_validator_always_gets_decoded_values() -> None:
         assert not only_known_validation(model)
         _entity(model, {"_id": 1, "lines": [line | {"unknown": 1}]}, [])
     assert seen == [[line], [line]]
-    assert not any(map(only_known_validation, (AfterMethod, Loose, Built)))
-    assert only_known_validation(After)
+    assert not any(map(only_known_validation, (After, AfterMethod, Loose, Built)))
 
 
 def test_a_contract_only_decodes_its_fields() -> None:
