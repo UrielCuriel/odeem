@@ -51,6 +51,7 @@ MongoDB also behaves in ways that raise no error and return wrong data:
 - One stored `double` turns a sum of integers into a `double`. Adding 2^60 + 1 and `0.0` loses the 1, and Pydantic
   accepts the rounded result as an `int`. A validated result does not prove that the operands were valid.
 - When grouping by several fields, `null` and a missing key can form different groups.
+- `$unwind` treats an object or a number as a list of one item.
 - Unwinding a list (`$unwind`) repeats the fields of the document, so its total is added several times.
 
 ### Alternatives considered
@@ -140,7 +141,11 @@ await Order.find().where(Order.status.eq("paid")).aggregate(stages, Report).to_l
   is inherited.
 - `trunc()` accepts only its listed units and a `ZoneInfo` with a name. Anything else fails when the class is defined.
 - Compiling needs no connection. The database and the transaction are resolved when it runs.
-- A model with `Kind()` groups only its own documents.
+- A model with `kind=` groups only its own documents. The base model of a collection follows
+  [Unknown kinds in the base model](https://github.com/UrielCuriel/odeem/pull/63): if the documents chosen by `find()`
+  include one of an unknown kind, `group()` and `aggregate()` fail with `UnknownKindError`, with the same two steps as
+  `count()`. `any_kind()` groups the whole collection.
+- Text is compared as the collection does. See "Text and collation".
 
 ### What is checked
 
@@ -165,8 +170,9 @@ Only the BSON type is checked, not the other rules of the model, such as a range
 | `key()` finds equal numbers of different types, such as 2 and 2.0 | One group, as in MongoDB. Fails if it is returned and its key does not convert exactly |
 | `null` or missing in a field that allows `null`, or with `nullable()` | Ignored; it is a group of its own in a key |
 | `null` or missing in any other field | The same as a type that is not accepted, even if the model has a default |
-| `sum()` of an `int` does not fit in 64 bits | Fails if that group is returned: the result is exact or there is none |
-| `sum()` of a `Decimal` needs more than 34 digits | Rounded by MongoDB, and cannot be detected |
+| The total of an `int` does not fit in 64 bits | Fails if that total is returned, filtered or sorted by |
+| The total of an `int` goes over 64 bits on the way, and comes back | Exact |
+| The total of a `Decimal` needs more than 34 digits, at the end or on the way | Rounded by MongoDB, and cannot be detected. 10^40 + 1 - 10^40 gives 0 |
 | `sum()` of a `float`, and any `avg()` | Approximate |
 | `NaN` or infinity in a `float` | Follows MongoDB: `NaN` makes a sum `NaN`, and is the lowest value |
 | `NaN` or infinity in a `Decimal` | Fails if it reaches the result, because Pydantic rejects it |
@@ -179,11 +185,13 @@ Only the BSON type is checked, not the other rules of the model, such as a range
   stops at the first one that is not valid. There is no second query, so what is checked is what was added.
 - **A filter on a key** is the exception. MongoDB applies it to the documents, before grouping, to use the index. The
   documents left out are in no returned group and are not checked, as if they had been left out with `find().where()`.
-- **The type of keys and sums** is checked on the groups that are returned, before converting them. Without this,
-  Pydantic would turn a key `"2"` into 2, and there would be two rows for the same key.
+- **Sums of `int`** are checked right after grouping, before any filter or order that uses them. MongoDB turns a total
+  that does not fit into a `double`, where 2^63 and 2^63 + 1 are the same number, so comparing it could choose the wrong
+  group. A group left out for another reason does not have its total checked, because it decided nothing.
+- **The type of keys** is checked on the groups that are returned, before converting them. Without this, Pydantic
+  would turn a key `"2"` into 2, and there would be two rows for the same key.
 - **A group left out by a filter or a limit does not have its key checked**, as `find()` does not check the documents it
   does not return. The other rows are still right: a key that is not equal never joins their group.
-- An overflowed sum compares and sorts correctly against the others, so filtering by it chooses the right groups.
 
 A check that fails is an error of the server, so inside a transaction MongoDB aborts it.
 
@@ -199,8 +207,28 @@ With `unwind=` there is one row per item, and the fields of the document are rep
 | `sum()`, `avg()` | Allowed | Rejected when the class is defined: they would count once per item |
 | `count()` | Counts items | — |
 
-- A document whose list is empty, `null` or missing has no items, so it is in no group.
+MongoDB treats a value that is not a list as a list of one item, so an old document with an object where the model has
+a list would be counted with no error. The list is checked before it is unwound:
+
+| Stored in the list field | Behaviour |
+| --- | --- |
+| An empty list | No items, so the document is in no group |
+| `null` or missing, if the field allows `null` or with `nullable()` | The same as an empty list |
+| `null` or missing in any other field | Fails, like the rest of the fields |
+| An object, a text or a number | Fails |
+| A list with an item of another type, such as a number or a list among objects | Fails, even with only `count()` |
+| A list with a `null` item | Fails, unless the type of the item allows `null` |
+
 - Counting documents per item needs distinct values, which are left for later.
+
+### Text and collation
+
+A collection can be created with a collation that ignores case or accents. Grouping follows it, as `find()` does:
+
+- `"a"` and `"A"` are then one group, whose key is one of the two. Which one is not defined.
+- `min()`, `max()` and `where()` use the same order. The highest of `"a"` and `"B"` is `"B"` there, and `"a"` without a
+  collation.
+- Odeem does not choose another collation for a group. `aggregate()` has no option for it either.
 
 ### No documents, and dates
 
@@ -259,6 +287,17 @@ The checks do cost time on the server. Median of 7 runs, adding one field of 200
 | Checking the value inside `$group` (proposed) | 115 ms | 107 ms | 78 ms |
 | Counting the values that are not valid | 116 ms | 116 ms | 83 ms |
 
+Checking the list before unwinding it, with 40,000 documents of 5 items:
+
+| Query | MongoDB 6 | MongoDB 7 | MongoDB 8 |
+| --- | ---: | ---: | ---: |
+| Without checking the list | 68 ms | 75 ms | 61 ms |
+| Checking that it is a list | 74 ms | 81 ms | 66 ms |
+| Checking also each item | 93 ms | 100 ms | 89 ms |
+
+The items are only checked apart when nothing else would find a wrong one, as with only `count()`. If the group
+calculates with a field of the item that cannot be `null`, that check already fails.
+
 Checking the key inside `$group` too would find every wrong key, but MongoDB could no longer use its index:
 
 | Query | Key not checked there (proposed) | Key checked there |
@@ -269,9 +308,14 @@ Checking the key inside `$group` too would find every wrong key, but MongoDB cou
 ### Acceptance
 
 - On generated data, with wrong types, `null`, missing keys, empty lists and large integers, every group either
-  matches a calculation in Python or fails. Counts, keys, extremes, sums of `int` and sums of `Decimal` within 34
-  digits match exactly. Sums of `float` and averages match within a stated tolerance.
+  matches a calculation in Python or fails. Counts, keys, extremes, sums of `int` and sums of `Decimal` whose
+  partial totals fit in 34 digits match exactly. Sums of `float` and averages match within a stated tolerance.
 - A wrong value also fails when a sort, a limit or a filter on a calculated value leaves out its group.
+- Each row of the table of lists, with only `count()` and with a field that allows `null`.
+- Totals of `int` around 2^63, filtered, sorted and limited, and totals that go over and come back. Partial totals of
+  `Decimal` over 34 digits, to confirm the documented limit.
+- A collection whose collation ignores case, with keys, extremes and filters.
+- The base model with a future kind, a missing kind and one of another type, and `any_kind()`.
 - A result field stored as `_id` is rejected with one key, several keys and none, by alias and by inheritance.
 - External values that look like operators or paths stay as text in the safe forms of the table.
 - Dates around both clock changes of a year, in two time zones.
