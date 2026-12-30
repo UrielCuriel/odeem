@@ -1,0 +1,98 @@
+---
+title: Unknown kinds in the base model
+description: "What the base model of a collection does with documents of a class that it does not know"
+author: Claude, for Uriel
+created: 2026-12-30
+updated: 2026-12-30
+status: In Review
+tags:
+  - queries
+  - metadata
+---
+
+# Unknown kinds in the base model
+
+It would change a decision that is already approved, in [Inheritance in one collection](inheritance.md).
+
+## Problem
+
+A process only knows the kinds of the classes it has imported. If the collection has others, because of a deployment in two
+steps or a module that was not imported, the base model does two different things today:
+
+| Operation of `Event` | With an unknown kind |
+| --- | --- |
+| `to_list()`, `one()`, `page()`, `stream()`, `load_refs()` | Fails with `UnknownKindError` |
+| `count()` | Counts it |
+| `select(Contract)` | Returns it as a contract of the base |
+| `update()`, `delete()` | Changes or deletes it |
+| `insert()`, `insert_many()`, `save()`, `replace()` | Does not apply: they receive an instance of a known class |
+
+So `Event.delete().where(Event.user.eq("a")).many()` can delete documents that the same process refuses to read. An
+`update()` can also skip a `@model_validator` of the class it does not know.
+
+## Proposal
+
+The base fails in all of them. If the filter reaches a document of an unknown kind, the operation raises
+`UnknownKindError` and writes nothing.
+
+- **`update()` and `delete()`** first look for one document that meets the filter and has another kind,
+  `{"$and": [filter, {"kind": {"$nin": known}}]}`. If there is none, the write is sent with `{"kind": {"$in": known}}`. An
+  unknown document inserted between both steps is thus never changed: the result is as if it had arrived after the write.
+- **`count()`** does the same two steps.
+- **`select()`** asks for the kind too, and fails when it receives an unknown one. It needs no other query.
+- A document without the field, or with another type in it, counts as unknown.
+- The check runs in the session of the operation, so inside a transaction both steps see the same data.
+- **`any_kind()`** says that the whole collection is meant: `Event.delete().any_kind().where(Event.kind.eq("old"))`. It is
+  needed to clean up the documents of a class that no longer exists. It is available in the four operations of the table
+  that do not load the class.
+- `compile()` cannot do the check, because it does no IO. It shows the filter of the write, with `$in`.
+- `Click` and models without `Kind()` do not change, nor pay anything.
+
+## Cost
+
+Measured on MongoDB 8 with 100 000 small documents, on the same machine, as a median. Only the base model pays it.
+
+| Filter of `update()` | Today | With `$in` | The check |
+| --- | ---: | ---: | ---: |
+| By `_id` | 0.96 ms | 1.00 ms | 0.50 ms |
+| 200 documents, by index | 3.43 ms | 3.98 ms | 0.97 ms |
+| The whole collection, without an index | 26.7 ms | 27.2 ms | 28.8 ms |
+
+The worst case is a query without an index, which doubles. `any_kind()` avoids it.
+
+## What changes for an application
+
+During a deployment, the old version starts to fail in bulk operations through the base as soon as the new one inserts a
+kind. It already fails when reading. The order that `inheritance.md` recommends, first the class and then the code that
+inserts it, avoids both. It is a breaking change and has to be in the changelog.
+
+## Alternatives
+
+- **Leaving it as today**, documented. It costs nothing and an old version keeps working, but it writes what it cannot
+  read.
+- **Adding `$in` without checking.** One query, but it leaves documents out without a word, which Odeem never does.
+- **Failing only in writes.** `count()` and `select()` would stay cheap, but `count()` would not agree with the length of
+  `to_list()`.
+- **Checking after the write.** Too late: without a transaction it cannot be undone.
+
+## What does not change
+
+- **A unique index in an intermediate class** stays within each kind. Making it cover all of them needs a partial index with
+  `$in`, which MongoDB accepts from 6.0, and that index would have to be rebuilt with each new kind. Whoever needs it
+  declares the field in the base.
+- **Two families in one collection** find each other as unknown. With this proposal they cannot write to each other either.
+- **Renaming or splitting a kind** is a migration, and `any_kind()` lets it be written with the models.
+
+## Questions for the reviewer
+
+1. Should the base fail in `count()`, `select()`, `update()` and `delete()`? Recommended: yes.
+2. Is `any_kind()` the right way out? Recommended: yes. Without it, only the driver could clean up old kinds.
+
+## Acceptance tests
+
+- Each operation with a future kind, a missing kind and one of another type, checking that nothing was written.
+- A filter that does not reach the unknown document works.
+- An unknown document inserted between the check and the write stays intact.
+- `any_kind()` in the four operations, and rejected where the class has to be loaded.
+- Inside a transaction, with two families in one collection, and with a module that was not imported.
+- The number of commands of `Click` and of models without `Kind()` stays the same, and the cost is measured again.
