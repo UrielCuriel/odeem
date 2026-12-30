@@ -1,0 +1,22 @@
+MongoDB 8.3.18
+find().to_list()                 find
+find().select().to_list()        find
+find().page()                    find
+find().stream()                  find
+find().count()                   find
+find().explain()                 find
+load_refs()                      find
+inspect_indexes()                listIndexes+listCollections
+insert()                         insert
+insert_many()                    insert
+insert() in a new collection     insert
+insert() in a transaction        insert
+update().one()                   update
+update().many()                  update
+update().one_and_return()        find+update
+save()                           update
+save() of a deleted document     find+update
+save_many()                      update
+replace()                        find+update
+delete().one()                   remove
+delete().many()                  remove

@@ -1,0 +1,63 @@
+
+# 1. Does the error of the server repeat the values of the query?
+find             shows the value | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { find: "patients"
+count            shows the value | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { aggregate: "patients"
+find and update  shows the value | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { findAndModify: "patients"
+delete           does not | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { delete: "patients"
+update           does not | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { update: "patients"
+insert           does not | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { insert: "patients"
+insert_many      does not | OperationFailure (code 13): not authorized on odeem_authz2 to execute command { insert: "patients"
+
+# 2. Can someone who may update but not find learn stored values?
+c6 UpdateResult(matched=0, modified=0)
+c7 UpdateResult(matched=1, modified=0)
+
+# 3. When does a change of role reach an open connection?
+before ok: 5000
+just after revoking OperationFailure (code 13): no
+just after granting ok: 5000
+
+# 4. Does the predicted answer match the server? Built-in and custom roles
+read                            find=yes  insert=no  delete=no  inspect_indexes=yes  (2 privileges, 608 bytes)
+readWrite                       find=yes  insert=yes  delete=yes  inspect_indexes=yes  (2 privileges, 1296 bytes)
+read on another database        find=no  insert=no  delete=no  inspect_indexes=no  (2 privileges, 594 bytes)
+readAnyDatabase                 find=yes  insert=no  delete=no  inspect_indexes=yes  (4 privileges, 928 bytes)
+readWriteAnyDatabase            find=yes  insert=yes  delete=yes  inspect_indexes=yes  (4 privileges, 1960 bytes)
+dbAdmin                         find=no  insert=no  delete=no  inspect_indexes=yes  (2 privileges, 1099 bytes)
+dbOwner                         find=yes  insert=yes  delete=yes  inspect_indexes=yes  (3 privileges, 2167 bytes)
+root                            find=yes  insert=yes  delete=yes  inspect_indexes=yes  (27 privileges, 14283 bytes)
+find on another collection      find=no  insert=no  delete=no  inspect_indexes=no  (1 privileges, 105 bytes)
+find + listCollections on one   find=yes  insert=no  delete=no  inspect_indexes=no  (1 privileges, 131 bytes)
+wrong predictions: 0
+
+# 5. What does connectionStatus cost?
+ping median 484 us
+connectionStatus, one privilege median 626 us
+connectionStatus, 200 collections median 1106 us
+connectionStatus, root median 906 us
+find one by _id through Odeem median 879 us
+
+# 6. And on a server without access control?
+{'authenticatedUsers': [], 'authenticatedUserRoles': [], 'authenticatedUserPrivileges': []} - find: ok: None
+
+# 7. What does a client per identity cost?
+connect, authenticate, find one and close median 10706 us
+find one on an open client median 775 us
+20 idle clients hold 60 connections
+
+# 8. Can one transaction use two identities?
+InvalidOperation (code None): Can only use session with the AsyncMongoClient that started it
+
+# 9. Fields hidden by role with a view and $$USER_ROLES (MongoDB 7)
+nurse reads ok: PatientView(id='7', name='n7', ward=7, card=None)
+nurse filters by the hidden field: ok: 0
+nurse reads the collection: OperationFailure (code 13): not authorized on odeem_authz2 t
+billing reads ok: PatientView(id='7', name='n7', ward=7, card='c7')
+billing filters by the hidden field: ok: 1
+billing reads the collection: OperationFailure (code 13): not authorized on odeem_authz2 t
+write to the view: WriteError (code 166): Namespace odeem_authz2.patients_view is a view, not a collection, full error: {'index': 0, 'code'
+by _id: collection median 839 us | view median 1023 us
+100 documents by index: collection median 1583 us | view median 1760 us
+
+# 10. Cost inside the process of asking before each operation
+one set lookup: 25 ns

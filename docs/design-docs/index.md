@@ -45,3 +45,4 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Discriminated unions of embedded models](discriminated-unions.md) | Implemented |
 | [Inheritance in one collection](inheritance.md) | Implemented |
 | [Data migrations and seeds](migrations.md) | In Review: seeds are not approved yet |
+| [Privileges of MongoDB and least privilege](least-privilege.md) | In Review |
