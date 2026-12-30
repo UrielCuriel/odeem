@@ -45,4 +45,5 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Discriminated unions of embedded models](discriminated-unions.md) | Implemented |
 | [Inheritance in one collection](inheritance.md) | Implemented |
 | [Unknown kinds in the base model](unknown-kinds.md) | Implemented |
+| [Conditions on one embedded value](conditions-on-one-item.md) | In Review |
 | [Data migrations and seeds](migrations.md) | In Review: seeds are not approved yet |
