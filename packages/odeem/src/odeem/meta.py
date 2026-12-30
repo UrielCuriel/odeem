@@ -18,7 +18,7 @@ from typing import (
     get_origin,
 )
 
-from annotated_types import BaseMetadata, GroupedMetadata
+from annotated_types import BaseMetadata, GroupedMetadata, Predicate
 from bson import Int64
 from pydantic import Discriminator, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
@@ -77,6 +77,19 @@ def annotate(tp: Any, metadata: tuple[Any, ...]) -> Any:
 
 def is_union(tp: Any) -> bool:
     return get_origin(tp) in (Union, types.UnionType)
+
+
+def has_validators(tp: Any) -> bool:
+    """Whether `Annotated` declares functions that see the whole value, also in a union."""
+    base, marks = unwrap(tp)
+    for mark in marks:
+        for item in (mark, *mark.metadata) if isinstance(mark, FieldInfo) else (mark,):
+            if isinstance(item, Predicate) or (
+                hasattr(item, "__get_pydantic_core_schema__")
+                and not isinstance(item, Discriminator)
+            ):
+                return True
+    return is_union(base) and any(has_validators(a) for a in get_args(base))
 
 
 def is_nullable(tp: Any) -> bool:

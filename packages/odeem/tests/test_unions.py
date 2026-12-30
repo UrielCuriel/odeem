@@ -1,5 +1,6 @@
 """Discriminated unions of embedded models (docs/design-docs/discriminated-unions.md)."""
 
+import asyncio
 import json
 from datetime import UTC, datetime
 from enum import Enum
@@ -36,7 +37,14 @@ from odeem.errors import (
     StaleDocumentError,
     UnknownFieldsError,
 )
-from pydantic import Field, PydanticUserError, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    AfterValidator,
+    Field,
+    PydanticUserError,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -276,6 +284,44 @@ def test_update_checks_the_validators_of_the_variant() -> None:
         update.set(Rule.limit.at(Range.low), 1).compile(now=NOW)
 
 
+def test_update_does_not_skip_what_validates_the_whole_value() -> None:
+    def check(value: Any) -> Any:
+        return value
+
+    class Checked(Model):
+        id: Attr[str]
+        union: Attr[Annotated[Method, AfterValidator(check)]]
+        variant: Attr[
+            Annotated[
+                Annotated[Card, AfterValidator(check)] | Transfer, Field(discriminator="kind")
+            ]
+        ]
+        one: Attr[Annotated[Holder, AfterValidator(check)] | None]
+        described: Attr[Annotated[Holder, Field(description="The owner")]]
+
+    update = Checked.update().where(Checked.id.eq("a"))
+    for field in (Checked.union, Checked.variant):
+        with pytest.raises(InvalidQueryError, match="does not run the validators"):
+            update.set(field.at(Card.last4), "1").compile(now=NOW)
+    with pytest.raises(InvalidQueryError, match="validators of 'one'; assign the whole field"):
+        update.set(Checked.one.at(Holder.name), "x").compile(now=NOW)
+    # Assigning the whole value runs them.
+    update.set(Checked.union, card()).set(Checked.one, Holder(name="x")).compile(now=NOW)
+    update.set(Checked.described.at(Holder.name), "x").compile(now=NOW)
+
+
+def test_update_does_not_write_inside_items() -> None:
+    # MongoDB rejects $set there, and ignores $unset without a word.
+    update = Order.update().where(Order.refund.eq(None))
+    for change in (
+        update.set(Order.tries.at(Transfer.iban), "x"),
+        update.inc(Order.tries.at(Transfer.amount), 1),
+        update.unset(Order.tries.at(Transfer.note)),
+    ):
+        with pytest.raises(InvalidQueryError, match="inside the items of 'tries'"):
+            change.compile(now=NOW)
+
+
 def test_unique_index_inside_a_union_is_rejected() -> None:
     class A(Embedded):
         kind: Attr[Literal["a"]] = default("a")
@@ -428,3 +474,117 @@ async def test_update_does_not_touch_other_variants(db: OdeemContext) -> None:
         assert (await everything.inc(Order.payment.at(Transfer.amount), 5).many()).matched == 1
         payments = [o.payment for o in await Order.find().to_list()]
         assert payments == [card(last4="1"), Transfer(iban="ES1", amount=5)]
+
+
+class Metres(Embedded):
+    unit: Attr[Annotated[Literal["m"], BsonName("u")]] = default("m")
+    size: Attr[Annotated[int, BsonName("s")]]
+
+
+class Named(Embedded):
+    unit: Attr[Annotated[Literal["name"], BsonName("u")]] = default("name")
+    size: Attr[Annotated[str, BsonName("s")]]
+    inner: Attr[Annotated[Metres | Named, Field(discriminator="unit")] | None] = default(None)
+
+
+Named.model_rebuild()
+
+type Measure = Annotated[Metres | Named, Field(discriminator="unit")]
+
+
+class Box(Model, collection="boxes"):
+    id: Attr[int]
+    size: Attr[Measure]
+    sides: Attr[list[Measure]] = default_factory(list[Measure])
+
+
+async def ids(*where: Any) -> list[int]:
+    return [b.id for b in await Box.find().where(*where).sort(Box.id.asc()).to_list()]
+
+
+async def test_a_query_is_a_path_and_not_a_variant(db: OdeemContext) -> None:
+    """The same path holds an int in one variant and a str in the other."""
+    async with db:
+        await Box.insert_many(
+            [
+                Box(id=1, size=Metres(size=5), sides=[Metres(size=1), Metres(size=9)]),
+                Box(id=2, size=Named(size="5"), sides=[Metres(size=5), Named(size="5")]),
+            ]
+        )
+        assert await ids(Box.size.at(Metres.size).eq(5)) == [1]
+        assert await ids(Box.size.at(Named.size).eq("5")) == [2]
+        # `ne` is not about metres only: the other variant is different too.
+        assert await ids(Box.size.at(Metres.size).ne(5)) == [2]
+        assert await ids(Box.size.at(Metres.unit).eq("m"), Box.size.at(Metres.size).ne(5)) == []
+
+        # In a list, each condition may be met by a different item: no side is between 2 and 4.
+        side = Box.sides.at(Metres.size)
+        assert await ids(side.gt(2), side.lt(4)) == [1]
+
+
+async def test_recursive_and_optional_unions(db: OdeemContext) -> None:
+    async with db:
+        deep = Named(size="a", inner=Named(size="b", inner=Metres(size=1)))
+        saved = await Box.insert(Box(id=1, size=deep, sides=[deep, Metres(size=2)]))
+        assert await Box.find().one() == saved
+        assert await ids(Box.size.at(Named.inner).at(Named.inner).at(Metres.size).eq(1)) == [1]
+
+        inner = Box.size.at(Named.inner)
+        update = Box.update().where(Box.id.eq(1))
+        assert (await update.set(inner.at(Metres.size), 7).one()).matched == 0
+        assert (await update.set(inner.at(Named.size), "c").one()).matched == 1
+        found = await Box.find().one()
+        assert isinstance(found.size, Named)
+        assert isinstance(found.size.inner, Named)
+        assert found.size.inner.size == "c"
+
+        # One step deeper than the variant that changed: the guard covers the whole path.
+        assert isinstance(found.size.inner.inner, Metres)
+        found.size.inner.inner.size = 8
+        await update.set(inner, Metres(size=3)).one()
+        with pytest.raises(StaleDocumentError):
+            await found.save()
+        found = await Box.find().one()
+        assert isinstance(found.size, Named)
+        assert found.size.inner == Metres(size=3)
+
+
+async def test_unknown_fields_of_a_variant_survive_partial_writes(db: OdeemContext) -> None:
+    async with db:
+        await Order.insert(order())
+        await db.database["orders"].update_one({}, {"$set": {"p.extra": {"by": "v2"}}})
+        saved = await Order.find().one()
+        assert isinstance(saved.payment, Card)
+        saved.payment.amount = 3
+        await saved.save()
+        await (
+            Order.update().where(Order.id.eq(saved.id)).inc(Order.payment.at(Card.amount), 1).one()
+        )
+        raw = await db.database["orders"].find_one({})
+        assert raw is not None
+        assert (raw["p"]["extra"], raw["p"]["amount"]) == ({"by": "v2"}, 4)
+
+
+async def test_an_update_races_with_a_change_of_variant(db: OdeemContext) -> None:
+    async with db:
+        await Order.insert(order())
+        for payment in (card(last4="9"), Transfer(iban="ES1")) * 5:
+            entity = await Order.find().one()
+            entity.payment = payment
+            change = Order.update().where(Order.id.eq(entity.id))
+            await asyncio.gather(
+                entity.save(),
+                change.set(Order.payment.at(Card.last4), "1").one(),
+                change.set(Order.payment.at(Transfer.iban), "ES2").one(),
+            )
+            # It would fail if a field of one variant were inside the other.
+            assert type((await Order.find().one()).payment) is type(payment)
+
+
+async def test_projection_of_an_unknown_variant_fails(db: OdeemContext) -> None:
+    async with db:
+        await Order.insert(order())
+        for change in ({"$set": {"p.k": "crypto"}}, {"$unset": {"p.k": ""}}):
+            await db.database["orders"].update_one({}, change)
+            with pytest.raises(ValidationError):
+                await Order.find().select(OrderOut).one()
