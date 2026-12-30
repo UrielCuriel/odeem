@@ -4,7 +4,7 @@ description: "What the base model of a collection does with documents of a class
 author: Claude, for Uriel
 created: 2026-12-30
 updated: 2026-12-30
-status: In Review
+status: Ready for Implementation
 tags:
   - queries
   - metadata
@@ -12,7 +12,8 @@ tags:
 
 # Unknown kinds in the base model
 
-It would change a decision that is already approved, in [Inheritance in one collection](inheritance.md).
+- Approved by Uriel (2026-12-30), both questions included
+- It changes a decision of [Inheritance in one collection](inheritance.md)
 
 ## Problem
 
@@ -83,10 +84,10 @@ inserts it, avoids both. It is a breaking change and has to be in the changelog.
 - **Two families in one collection** find each other as unknown. With this proposal they cannot write to each other either.
 - **Renaming or splitting a kind** is a migration, and `any_kind()` lets it be written with the models.
 
-## Questions for the reviewer
+## Questions that were approved
 
-1. Should the base fail in `count()`, `select()`, `update()` and `delete()`? Recommended: yes.
-2. Is `any_kind()` the right way out? Recommended: yes. Without it, only the driver could clean up old kinds.
+1. Should the base fail in `count()`, `select()`, `update()` and `delete()`? Yes.
+2. Is `any_kind()` the right way out? Yes. Without it, only the driver could clean up old kinds.
 
 ## Acceptance tests
 
