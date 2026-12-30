@@ -182,16 +182,17 @@ another one may count zero. It does import your files, and calls the `pending` o
 
 At the end, `up` and `down` count again. If they say that some documents are pending again, something wrote them in the old
 form in the meantime, or a later step undid it, such as removing a temporary field. Zero does not mean that there will not be
-more: stop the old code first, and use `check` to be sure.
+more: stop the old code first, and use `check` to be sure. This count is made once the migration is recorded, so if it fails the
+migration is applied all the same, and the command says that it could not count.
 
 ## If something goes wrong
 
-- **MongoDB refuses something:** the command shows the kind of error and its code, but not the message, which may have stored
-  values. From Python you get the original error.
+- **MongoDB or your code fails:** the command shows the kind of error, its code or the line that raised it, and the step, but
+  not the message, which may have stored values. From Python you get the original error.
 - **It stops halfway:** run the same command again. The same goes for `down`.
 - **You had to edit it after it started:** what it already did may not fit with the new steps, so `up` and `down` refuse.
   If you know that it does, pass `--accept-edit ID`. The same goes for changing `requires` or `down` in one that is applied,
-  which does not run again. Of a function only the name is compared: if you change its code, nothing notices.
+  which does not run again, and for one recorded by an older version, which did not keep what it requires. Of a function only the name is compared: if you change its code, nothing notices.
 - **It removes data:** `up` and `down` refuse until you name the migration with `--confirm ID`. Reverting cannot recover
   what was removed. Undoing an `AddField` removes the field from every document, also from those that had it before or got
   another value later.

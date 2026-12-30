@@ -360,6 +360,64 @@ async def test_revert_when_the_file_that_requires_it_is_gone(db: OdeemContext) -
     await revert(migrations[:1], "1", confirm=["1"], using=db)
 
 
+async def test_dependencies_that_were_edited(db: OdeemContext) -> None:
+    """What counts is what was accepted last, although its file is gone later."""
+    await names(db, [add("1"), add("2"), add("3", "1")])
+    edited = [add("1"), add("2", "1"), add("3")]
+    await names(db, edited, accept_edits=["2", "3"])
+    with pytest.raises(MigrationOrderError, match="revert first 2$"):
+        await revert([add("1")], "1", confirm=["1"], using=db)
+
+
+async def test_history_without_dependencies(db: OdeemContext) -> None:
+    """An older version did not keep them. Not knowing is not the same as having none."""
+    migrations = [add("1"), add("2", "1")]
+    await names(db, migrations)
+    await db.database[runner.HISTORY].update_one({"_id": "2"}, {"$unset": {"requires": ""}})
+    with pytest.raises(ChangedMigrationError, match="what 2 require"):
+        await revert(migrations[:1], "1", confirm=["1"], using=db)
+    with pytest.raises(ChangedMigrationError, match="2: .*older version"):
+        await migrate(migrations, using=db)
+    assert await names(db, migrations, accept_edits=["2"]) == []
+    with pytest.raises(MigrationOrderError, match="revert first 2"):
+        await revert(migrations[:1], "1", confirm=["1"], using=db)
+
+
+@pytest.mark.parametrize("error", [RuntimeError, asyncio.CancelledError])
+async def test_failing_to_count_does_not_undo_what_is_done(
+    db: OdeemContext, error: type[BaseException]
+) -> None:
+    applied = 0
+
+    async def apply(_: Any) -> None:
+        nonlocal applied
+        applied += 1
+
+    async def pending(_: Any) -> int:
+        nonlocal calls
+        calls += 1
+        if calls == 3:  # Before, right after, and once everything is recorded.
+            raise error
+        return 1 - applied
+
+    for going_back in (False, True):
+        calls = applied = 0
+        run = Run(apply, pending)
+        migration = Migration("0001", run, down=[run])
+        try:
+            if going_back:
+                result = await revert([migration], "0001", using=db)
+            else:
+                [result] = await migrate([migration], using=db)
+        except asyncio.CancelledError:
+            assert error is asyncio.CancelledError
+        else:
+            assert error is RuntimeError and (result.changed, result.left) == ((1,), None)
+        assert applied == 1
+        [status] = (await inspect_migrations([migration], using=db)).migrations
+        assert status.state == ("pending" if going_back else "applied")
+
+
 async def test_tells_what_is_pending_again(db: OdeemContext) -> None:
     """The old code still runs, and adds a document after the step that would change it."""
     await seed(db)

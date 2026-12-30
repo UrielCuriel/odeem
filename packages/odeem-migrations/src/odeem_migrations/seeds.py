@@ -22,8 +22,9 @@ from odeem.meta import kind_condition
 from pydantic import ValidationError
 from pymongo.errors import BulkWriteError
 
-from .errors import DuplicateValuesError, InvalidSeedError, SeedWriteError, explain
+from .errors import DuplicateValuesError, InvalidSeedError, Note, SeedWriteError, explain
 from .files import description_of, load_module
+from .models import field_names
 from .runner import locked, outside_transaction
 from .steps import HISTORY, LOCK, durable
 
@@ -204,8 +205,10 @@ async def seed(
                     for result in totals.values():
                         if result.inserted or result.updated:
                             error.add_note(
-                                f"Already done in {result.id!r}: {result.inserted} added, "
-                                f"{result.updated} updated"
+                                Note(
+                                    f"Already done in {result.id!r}: {result.inserted} added, "
+                                    f"{result.updated} updated"
+                                )
                             )
                     raise
                 before = totals[group.id]
@@ -225,11 +228,12 @@ def _noting(group: SeedGroup, found: Seed[Any]) -> Generator[None]:
     try:
         yield
     except ValidationError as error:
-        problem = InvalidSeedError(explain(error))
-        problem.add_note(f"In seed {group.id!r}")
+        model: type[Model] = found.model
+        problem = InvalidSeedError(explain(error, field_names(model)))
+        problem.add_note(Note(f"In seed {group.id!r}"))
         raise problem from None
     except Exception as error:
-        error.add_note(f"In seed {group.id!r}, model {found.model.__name__}")
+        error.add_note(Note(f"In seed {group.id!r}, model {found.model.__name__}"))
         raise
 
 
