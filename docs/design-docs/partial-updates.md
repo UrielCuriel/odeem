@@ -29,7 +29,8 @@ includes it. `inc()` says in its docstring that it does not check constraints, b
 
 An update that Odeem accepts does not make a valid document unreadable, unless the call says that it takes that risk.
 
-It assumes that the document was valid before. It says nothing about writes from the raw driver.
+It assumes that the document was valid before. It says nothing about writes from the raw driver. An update that cannot
+be applied either does not match or raises the error of MongoDB; in both cases nothing is written.
 
 ## Proposal
 
@@ -51,8 +52,13 @@ Account.update().where(Account.id.eq("ada")).inc(Account.balance, -5, limits="ch
   would leave the limits does not match, like any other that does not meet `where()`: `one()` returns `matched=0`, and
   `many()` skips it.
 - `limits="ignore"` is what happens today, but in writing.
-- The condition is about the exact sum that MongoDB would store. For decimals in binary floating point, comparing with
-  the limit minus the increment is not the same: they disagreed in 17 of 200 000 random cases.
+- The condition is about the exact sum that MongoDB would store, so the server calculates it with `$add`. Comparing with
+  the limit minus the increment is not the same in binary floating point: they disagreed in 17 of 200 000 random cases.
+  `$add` and `$inc` gave the same value and type in 150 pairs of `int`, `long`, `double` and `Decimal128`, including
+  promotions, infinity and `NaN`. The exception is a sum over 64 bits, where `$inc` fails and writes nothing.
+- The sum must also be finite if the field requires it: a `Decimal`, unless it allows infinity, or a `float` with
+  `allow_inf_nan=False`. Their overflow gives infinity in MongoDB, which such a field cannot read. It needs an extreme
+  value, so it is only checked when `"check"` is used, and is listed under [limits](#limits) otherwise.
 - With `"check"`, a document without the field does not match, because the increment would become its value.
 
 The choice is explicit because `matched=0` gets a second meaning, "it would leave the limits", and whoever writes the
@@ -61,11 +67,23 @@ code has to know it.
 ### Writes inside an embedded model
 
 If the embedded model may be absent, and the update does not give all of its required fields, Odeem adds the condition
-that it exists. The document without it does not match, instead of getting half an embedded model.
+that it is stored as an object. The document without it does not match, instead of getting half an embedded model. This is
+what happens with each stored value, checked in MongoDB 8:
+
+| Stored in `address` | Today | With the condition |
+| --- | --- | --- |
+| An object | Written | Written |
+| Nothing | Half an embedded model | Does not match |
+| `null`, a text or an empty list | Error of MongoDB | Does not match |
+| A list of objects | Error of MongoDB | Error of MongoDB |
+
+The condition and the write are one atomic step, so removing `address` at the same time cannot get in between.
 
 - `save()` already does this. An update inside a union does too, through its discriminator.
 - If every field of the embedded model that the update leaves out has a default, nothing changes: creating it is correct,
-  and it is a common way to store preferences.
+  and it is a common way to store preferences. Those fields are read like any other that is missing: Pydantic does not
+  validate a default, and a `default_factory` runs on each read. An embedded model with a validator, of its own or in
+  its field, does not get here, because the update is already rejected.
 - It applies at every level, also for `inc()`. `unset()` creates nothing and does not need it.
 
 ### `save()` with a validator on an embedded field
@@ -73,9 +91,20 @@ that it exists. The document without it does not match, instead of getting half 
 `save()` compares an embedded model field by field, so two processes can write one half each. If the field has a
 validator and the model has no `Revision()`, `save()` writes the embedded model whole:
 
-- What is stored is always a value that was validated. If two processes change it, the last one wins.
+- What is stored is always a value that was validated. In exchange, if two processes change different fields of that
+  embedded model, the last one wins and the change of the first is lost without an error. Today both are kept. The guide
+  will say so, and that `Revision()` avoids it.
+- A validator counts wherever it is: around the embedded model, or around another one that contains it. The outermost one
+  that has it is written whole. The rest of the document is still compared field by field.
 - Unknown fields inside make it fail with `UnknownFieldsError`, as in a list.
 - With `Revision()` nothing changes: the second `save()` already fails.
+
+### Upserts
+
+In an [upsert](https://github.com/UrielCuriel/odeem/pull/40) these conditions cannot go in the filter. If the document
+exists but would leave the limits, MongoDB would not find it and would try to insert it, which ends in
+`DuplicateKeyError`. So an upsert rejects `limits="check"`, and a write that needs the condition on an embedded model,
+until its own design says how to tell the two cases apart.
 
 ## Alternatives
 
@@ -93,6 +122,7 @@ validator and the model has no `Revision()`, `save()` writes the embedded model 
 ## Limits
 
 - An increment that does not fit in 64 bits, or over `null`, is already an error of MongoDB, and nothing is written.
+- A `Decimal` without `limits="check"` that goes over 10^6144 is stored as infinity and cannot be read.
 - `inc()` on a document without the field starts from zero and not from the default of the model. With `default(10)`, a
   document that lacks it reads as 10, and after `inc(1)` as 1. It is valid, so this design does not change it, and the
   guide will say so.
@@ -130,10 +160,13 @@ returning `matched=0`, and a `save()` can raise `UnknownFieldsError` where it di
 
 ## Acceptance tests
 
-- Limits on each side, open and closed, with `int`, `float` and `Decimal`; a missing field and `null`.
+- Limits on each side, open and closed, with `int`, `float` and `Decimal`, one step before and after; a missing field,
+  `null`, `NaN`, infinity and overflow. What MongoDB stores is compared with what Pydantic accepts, over generated pairs.
 - 50 concurrent decrements over a balance that only allows 20: exactly 20 match, and it ends at the limit.
 - `one()`, `many()`, `one_and_return()` and a transaction, checking what is stored and not only the result.
-- An absent embedded model, `null` and present, at two levels, with and without defaults, and in a base model with
-  `Kind()`.
-- The `save()` of the table, with and without `Revision()`, and with unknown fields.
+- Each stored value of the table above, at two levels, with BSON names, with and without defaults, in a base model with
+  `Kind()`, and with another process removing the embedded model.
+- The `save()` of the first table, with and without `Revision()`, with unknown fields, with the validator in an outer
+  model, and a second `save()` of the same entity.
+- An upsert rejects both conditions when it compiles.
 - Updates that are not affected compile to the same command as before.
