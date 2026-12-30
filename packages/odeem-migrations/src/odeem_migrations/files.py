@@ -7,7 +7,9 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
 
-from .errors import MigrationError
+from pydantic import ValidationError
+
+from .errors import MigrationError, explain
 
 
 def load_module(path: Path) -> dict[str, Any]:
@@ -19,6 +21,8 @@ def load_module(path: Path) -> dict[str, Any]:
         spec.loader.exec_module(module)
     except MigrationError as error:
         raise type(error)(f"{path.name}: {error}") from error
+    except ValidationError as error:
+        raise MigrationError(f"{path.name}: {explain(error)}") from None
     return vars(module)
 
 

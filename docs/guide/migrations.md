@@ -24,7 +24,8 @@ models = ["shop.models"]
 | `url-env` | Environment variable with the MongoDB URL | `MONGODB_URL` |
 | `models` | Modules with your models, for `check`, `indexes` and `new --from-models` | |
 
-`--directory`, `--seeds`, `--database` and `--url` replace them for one run.
+`--directory`, `--seeds`, `--database` and `--url-env` replace them for one run. The URL itself is never an argument, because
+other users of the machine could see its password.
 
 ## The command
 
@@ -49,6 +50,9 @@ and the file does not load until you replace it. It also cannot tell a rename fr
 comment. When several models share a collection with `Kind()`, a step only looks for the kinds that changed. What removes
 data goes in a second file, to be applied later. A new constraint, such as a maximum length, is
 not detected; `check` finds the documents that break it.
+
+`models.json` describes the models of the last draft, not what is applied in a database. If you discard a draft, restore
+that file too, or the next draft will not have its changes.
 
 ## Write a migration
 
@@ -171,8 +175,19 @@ async with db:
 A `Transform` receives the `_id` and the `fields` you declare, and returns the ones to set. If one of them changes in the
 meantime, the document is computed again instead of being overwritten.
 
+## Before and after
+
+`--dry-run` counts what each step has pending now. It does not simulate them one after another, so a step that depends on
+another one may count zero. It does import your files, and calls the `pending` of a `Run`: they are code that you trust.
+
+At the end, `up` and `down` count again. If they say that some documents are pending again, something wrote them in the old
+form in the meantime, or a later step undid it, such as removing a temporary field. Zero does not mean that there will not be
+more: stop the old code first, and use `check` to be sure.
+
 ## If something goes wrong
 
+- **MongoDB refuses something:** the command shows the kind of error and its code, but not the message, which may have stored
+  values. From Python you get the original error.
 - **It stops halfway:** run the same command again. The same goes for `down`.
 - **You had to edit it after it started:** what it already did may not fit with the new steps, so `up` and `down` refuse.
   If you know that it does, pass `--accept-edit ID`. The same goes for changing `requires` or `down` in one that is applied,
@@ -188,6 +203,9 @@ meantime, the document is computed again instead of being overwritten.
 
 `create_indexes()` and `indexes --create` never change or remove an index. If one differs from its declaration, declare
 the new one with another name, create it, and remove the old one with `DropIndex`.
+
+If creating several stops halfway, repeat it: only the missing ones are created. MongoDB also lists an index while it builds
+it, so it may appear as present before it is ready.
 
 ## While the application is running
 
