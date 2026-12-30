@@ -19,12 +19,13 @@ from odeem.codec import decode, encode, same_bson, utc_ms
 from odeem.context import Document, Scope
 from odeem.errors import NotFoundError
 from odeem.meta import kind_condition
+from pydantic import ValidationError
 from pymongo.errors import BulkWriteError
 
-from .errors import DuplicateValuesError, InvalidSeedError, SeedWriteError
+from .errors import DuplicateValuesError, InvalidSeedError, SeedWriteError, explain
 from .files import description_of, load_module
 from .runner import locked, outside_transaction
-from .steps import durable
+from .steps import HISTORY, LOCK, durable
 
 _BATCH = 500
 
@@ -56,6 +57,8 @@ class Seed[M: Model]:
 
         `documents` may be a function, to create them only when the seed runs.
         """
+        if model.__odeem_collection__ in (HISTORY, LOCK):
+            raise InvalidSeedError(f"{model.__name__}: its collection belongs to the migrations")
         if model.__odeem_root__ is not None and model.__odeem_kind__ is None:
             raise InvalidSeedError(f"{model.__name__}: use one seed for each of its kinds")
         for field in key:
@@ -194,8 +197,17 @@ async def seed(
                         await _check_key(scope, found)
             totals = {group.id: SeedResult(group.id, 0, 0, 0) for group in selected}
             for group, found, items in prepared:
-                with _noting(group, found):
-                    done = await _run(scope, found, items, dry_run)
+                try:
+                    with _noting(group, found):
+                        done = await _run(scope, found, items, dry_run)
+                except Exception as error:
+                    for result in totals.values():
+                        if result.inserted or result.updated:
+                            error.add_note(
+                                f"Already done in {result.id!r}: {result.inserted} added, "
+                                f"{result.updated} updated"
+                            )
+                    raise
                 before = totals[group.id]
                 totals[group.id] = SeedResult(
                     group.id,
@@ -212,6 +224,10 @@ async def seed(
 def _noting(group: SeedGroup, found: Seed[Any]) -> Generator[None]:
     try:
         yield
+    except ValidationError as error:
+        problem = InvalidSeedError(explain(error))
+        problem.add_note(f"In seed {group.id!r}")
+        raise problem from None
     except Exception as error:
         error.add_note(f"In seed {group.id!r}, model {found.model.__name__}")
         raise
