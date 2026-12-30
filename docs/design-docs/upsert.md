@@ -124,19 +124,28 @@ invoice = await (
 
 MongoDB's `$inc` always starts from 0 when it creates. In this case the update is therefore sent as an aggregation
 pipeline, which the server also applies atomically: if the document is new it starts from the creation, and then the
-changes are applied. Every value travels as a literal, so none can act as an expression. When the creation value is 0,
-or there is no `inc()`, the normal operators are used.
+changes are applied. When the creation value is 0, or there is no `inc()`, the normal operators are used.
 
-How the server recognises a new document depends on `where()`:
+**How the server recognises a new document.** It must be exact, because a stored document is never completed or replaced:
 
-- **By a unique index:** a new document does not have `_id` yet, and a stored one always does. There is no ambiguity.
-- **By the identity:** a new document only has the fields of `where()`. A stored document with nothing else is therefore
-  completed with the creation. It can only come from outside Odeem, which never stores incomplete documents.
+- **`where()` has the identity**, alone or with other fields: the filter also asks for a reserved field to be `null`. A
+  document without it matches, and MongoDB only writes that `null` when it creates. The pipeline checks it and removes it.
+- **`where()` only has another unique key:** a new document does not have `_id` yet, and a stored one always does.
+
+So a stored document that only has its identity is not taken as new: the counter starts from 0 in it, as in `update()`, and
+its other fields are not touched.
+
+**How values stay as data.** The creation travels whole inside one `$literal`, and so does each value of `set()`. A text such
+as `"$name"`, or a dictionary with keys that look like operators, is stored as it is. The only expressions are written by
+Odeem, with paths that come from the model.
+
+**Where a pipeline behaves differently** from the normal operators, Odeem makes it fail like them: adding to `null`, which
+would leave `null`, and changing a field inside an embedded model that is `null`, which would replace it.
 
 ### Many at once
 
 ```python
-result = await User.upsert_many([upsert_1, upsert_2])   # inserted, matched, modified
+result = await User.upsert_many([upsert_1, upsert_2])   # matched, modified, and which positions were inserted
 ```
 
 It fails like `insert_many()`: it checks everything before sending, tries them all, and `PartialWriteError` says which
@@ -161,6 +170,9 @@ ones were rejected.
 - Only that case is tried again, once. A duplicate key in another unique index is an error, and nothing was written.
 - If the connection drops, the driver's error is raised and it is not known whether the change was applied. Odeem does not
   repeat it, because `inc()` could count twice.
+- `one_and_return()` reads the document after writing it. If a stored document does not fit the model, the validation error
+  says that the change was written, so that nobody repeats it. `one()` does not read it.
+- In a document that exists, a change inside an embedded model behaves as in `update()`. An upsert adds no guarantee there.
 - If the key belongs to a document of another type in the same collection, there is an error: it is neither changed nor
   converted.
 - All the upserts of one request use the same key, such as the email, and two with the same value are rejected: the result
@@ -199,7 +211,9 @@ same machine:
 | 1000 together that are created, CPU / total in ms | 13 / 61 | 53 / 101 | not offered |
 
 A counter that does not start at 0 was tried with a throwaway script, on MongoDB 6 and 8. With 400 simultaneous calls on
-one key there was a single document and 400 consecutive numbers. It costs about 0.1 ms more per call than the normal
+one key there was a single document and 400 consecutive numbers. The reserved field was tried the same way: a stored
+document with only its identity was not taken as new, unknown fields were kept, and texts and dictionaries with `$` were
+stored as they are. It costs about 0.1 ms more per call than the normal
 operators (total median, MongoDB 8: 0.67 to 0.70 ms against 0.56 to 0.61 when creating). Trying the update and then
 inserting took 0.77 to 0.97 ms when creating, with two commands. Only those counters pay it.
 
