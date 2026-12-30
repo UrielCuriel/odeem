@@ -22,7 +22,8 @@ duplicates even when several processes do it at once.
 
 - One atomic write per document, also when it creates.
 - The created document is complete and valid, as with `insert()`.
-- Two processes that create the same key at once end up with one document.
+- Two processes that create the same key at once end up with one document, provided that the unique index exists in that
+  database.
 - "Get or create" without touching the document that already exists.
 - Many upserts in one request, for imports and synchronisation.
 - Cost less than Beanie when creating, and no more than 25 % of CPU over PyMongo with Pydantic for a single operation.
@@ -126,8 +127,11 @@ pipeline, which the server also applies atomically: if the document is new it st
 changes are applied. Every value travels as a literal, so none can act as an expression. When the creation value is 0,
 or there is no `inc()`, the normal operators are used.
 
-The server recognises a new document because it only has the fields of `where()`. A stored document with nothing else is
-therefore completed with the creation.
+How the server recognises a new document depends on `where()`:
+
+- **By a unique index:** a new document does not have `_id` yet, and a stored one always does. There is no ambiguity.
+- **By the identity:** a new document only has the fields of `where()`. A stored document with nothing else is therefore
+  completed with the creation. It can only come from outside Odeem, which never stores incomplete documents.
 
 ### Many at once
 
@@ -143,22 +147,34 @@ ones were rejected.
 - `where()` only compares with `eq()`, and covers the identity or every field of a unique index declared in the model.
 - The creation has the same values as `where()` in those fields, and the changes do not modify them. Otherwise each call
   would create another document.
+- Two different values for one field in `where()` are an error, and are not reduced to the last one.
+- The index covers every document and compares exactly: partial, sparse, with a collation or over a list, it does not
+  count. The exception is in the considerations below.
 - An incomplete document is never stored: a change inside an embedded model that the creation lacks is an error.
 - `inc()` never loses the creation value: a counter created at 1000 and incremented by 1 is stored as 1001. If the document
   exists and lacks the field, it counts from 0, as in a normal `update()`. If it holds `null`, there is an error.
+- The document that would be created is validated with the changes applied: a creation value plus `inc()` that breaks a
+  constraint is an error. When the document exists, `inc()` checks its operand and not the result, as in `update()`.
 - All the errors above happen before sending, and name the model and the field, never the value.
 - If another process creates the document just before, the call changes it instead of failing. Inside a transaction that
   is not possible, because MongoDB aborts it, and the duplicate key error is raised.
+- Only that case is tried again, once. A duplicate key in another unique index is an error, and nothing was written.
+- If the connection drops, the driver's error is raised and it is not known whether the change was applied. Odeem does not
+  repeat it, because `inc()` could count twice.
 - If the key belongs to a document of another type in the same collection, there is an error: it is neither changed nor
   converted.
-- Two upserts of the same key in one request are rejected: the result would depend on the order.
+- All the upserts of one request use the same key, such as the email, and two with the same value are rejected: the result
+  would depend on the order. The values of the key are compared, not the whole `where()`. Mixing keys is an error, because
+  two of them could reach the same document without it being noticed.
 
 ---
 
 ## 🧩 Decisions to approve
 
 1. **Require a declared unique index.** It prevents duplicates. In exchange, whoever has the index only in MongoDB must
-   declare it in the model. Odeem checks the declaration, not that the index exists: `inspect_indexes()` is for that.
+   declare it in the model. Odeem checks the declaration, not that the index exists: checking it on each write would cost
+   another command. **Without the index in the database there can be duplicates**, so `inspect_indexes()` should run on
+   each deployment.
    Relaxing it later is compatible; tightening it is not.
 2. **The changes win over the creation.** It fits in one atomic command. The alternative, creating the document as given
    and not applying the changes, needs two commands.
