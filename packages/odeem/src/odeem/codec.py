@@ -31,7 +31,7 @@ from .meta import (
 )
 from .model import Embedded
 from .refs import Ref
-from .stored import as_stored, constant_defaults
+from .stored import as_stored, constant_defaults, numbered
 
 type Decoder = Callable[[Any, list[str]], Any]
 """Takes a stored value and the list where fields without one are recorded."""
@@ -235,9 +235,20 @@ def _keep(optional: tuple[str, ...]) -> Decoder:
     return keep
 
 
+def _keep_numbered(name: str, decoder: Decoder) -> Decoder:
+    def keep(value: Any, missing: list[str]) -> Any:
+        for item in value if isinstance(value, list) else (value,):
+            if isinstance(item, dict) and type(item.get(name)) is bool:
+                return decoder(value, missing)  # Pydantic would take `true` for 1.
+        return value
+
+    return keep
+
+
 def _decoder(tp: Any, lazy: bool = False) -> Decoder:
     if lazy and (optional := as_stored(tp)) is not None:
-        return _keep(optional)
+        name = numbered(tp)
+        return _keep(optional) if name is None else _keep_numbered(name, _decoder(tp))
     decoder = _decoder_of_contents(tp, lazy)
     if not (members := _enum_members(tp)):
         return decoder
@@ -256,6 +267,12 @@ def _decoder_of_contents(tp: Any, lazy: bool) -> Decoder:
                 model = models.get(kind)
                 if model is not None:
                     return decode(model, value, missing, lazy=lazy)
+            if isinstance(value, dict):
+                if (model := variants.of(value)) is not None:
+                    return decode(model, value, missing, lazy=lazy)
+                if type(value.get(name)) is bool:
+                    # Pydantic would take `true` for 1, and MongoDB does not.
+                    value = {**value, name: None}
             # Validation will report what is wrong with it.
             return _decode_plain(value, missing)
 
