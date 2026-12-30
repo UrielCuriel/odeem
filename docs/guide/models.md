@@ -167,10 +167,12 @@ print(Event.find().where(Event.kind.in_(["click", "visit"])).compile().collectio
 - `Event` has no documents of its own. Insert a `Click`, from a contract of `Click` or of `Event`.
 - The value is stored, so it is written by hand: renaming the class does not affect your data. It cannot be changed.
 - Import the modules of all the models before reading `Event`. A document of an unknown kind raises
-  `UnknownKindError`; it is never skipped.
+  `UnknownKindError`; it is never skipped. `count()`, `select()`, `update()` and `delete()` of `Event` fail too, before
+  writing anything. For a write, the check is one more query, so index what you filter by.
 - To add a kind to an application that is running, deploy the class everywhere first, and then the code that inserts it.
-  Until then, the old version cannot read those documents through `Event`, but its updates and deletes of `Event` reach
-  them.
+  Until then, the operations of `Event` that reach those documents fail in the old version.
+- To clean up a kind whose class no longer exists, ask for the whole collection with `any_kind()`:
+  `Event.delete().any_kind().where(Event.kind.eq("old"))`. It also works in `update()`, `count()` and `select()`.
 - A subclass can add fields, and change the default of an inherited one, but nothing else about it.
 - A class between the two, without `kind=`, only shares fields. A model with a kind cannot be extended.
 

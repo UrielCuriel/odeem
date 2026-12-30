@@ -4,7 +4,7 @@ description: "What the base model of a collection does with documents of a class
 author: Claude, for Uriel
 created: 2026-12-30
 updated: 2026-12-30
-status: Ready for Implementation
+status: Implemented
 tags:
   - queries
   - metadata
@@ -18,9 +18,9 @@ tags:
 ## Problem
 
 A process only knows the kinds of the classes it has imported. If the collection has others, because of a deployment in two
-steps or a module that was not imported, the base model does two different things today:
+steps or a module that was not imported, the base model did two different things:
 
-| Operation of `Event` | With an unknown kind |
+| Operation of `Event`, before this design | With an unknown kind |
 | --- | --- |
 | `to_list()`, `one()`, `page()`, `stream()`, `load_refs()` | Fails with `UnknownKindError` |
 | `count()` | Counts it |
@@ -39,10 +39,12 @@ The base fails in all of them. If the filter reaches a document of an unknown ki
 - **`update()` and `delete()`** first look for one document that meets the filter and has another kind,
   `{"$and": [filter, {"kind": {"$nin": known}}]}`. If there is none, the write is sent with `{"kind": {"$in": known}}`. An
   unknown document inserted between both steps is thus never changed: the result is as if it had arrived after the write.
-- **`count()`** does the same two steps.
+- **`count()`** counts the known and the unknown kinds apart, in one aggregation, and fails if there is any of the
+  second. The approved text had two steps; one pass is faster and gives the same result.
 - **`select()`** asks for the kind too, and fails when it receives an unknown one. It needs no other query.
 - A document without the field, or with another type in it, counts as unknown.
 - The check runs in the session of the operation, so inside a transaction both steps see the same data.
+- **`one_and_return()`** does the same as `update()`. It loads the class, so it does not accept `any_kind()`.
 - **`any_kind()`** says that the whole collection is meant: `Event.delete().any_kind().where(Event.kind.eq("old"))`. It is
   needed to clean up the documents of a class that no longer exists. It is available in the four operations of the table
   that do not load the class.
@@ -59,7 +61,14 @@ Measured on MongoDB 8 with 100 000 small documents, on the same machine, as a me
 | 200 documents, by index | 3.43 ms | 3.98 ms | 0.97 ms |
 | The whole collection, without an index | 26.7 ms | 27.2 ms | 28.8 ms |
 
-The worst case is a query without an index, which doubles. `any_kind()` avoids it.
+`count()` needs the kind, which an index on the filter does not have:
+
+| Filter of `count()` | Before | In two steps | In one pass |
+| --- | ---: | ---: | ---: |
+| 200 documents, by index | 0.59 ms | 1.58 ms | 0.77 ms |
+| The whole collection | 11.1 ms | 33.4 ms | 15.5 ms |
+
+The worst case is an `update()` or a `delete()` without an index, which doubles. `any_kind()` avoids it.
 
 ## What changes for an application
 
