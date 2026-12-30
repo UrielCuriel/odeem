@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, cast
 
 import pytest
 from bson import ObjectId
@@ -35,9 +35,18 @@ from odeem.errors import (
     InvalidQueryError,
     NotFoundError,
     PartialWriteError,
+    RevisionConflictError,
     UnknownKindError,
 )
-from pydantic import Field, StringConstraints, TypeAdapter, ValidationError, model_validator
+from pydantic import (
+    Field,
+    StringConstraints,
+    TypeAdapter,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from pymongo.errors import DuplicateKeyError
 
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -483,3 +492,115 @@ async def test_output_union_of_contracts(db: OdeemContext) -> None:
         {"kind": "click", "x": 1},
         {"kind": "view", "url": "/"},
     ]
+
+
+# ---------------------------------------------------------------- two versions of the application
+
+
+def shapes(version: int) -> tuple[type[Model], ...]:
+    """The models of a deployed version. Only the second one knows about squares."""
+    base = define(
+        "Shape",
+        Model,
+        {
+            "id": Attr[int],
+            "kind": Attr[Annotated[str, Kind(), BsonName("k")]],
+            "size": Attr[int],
+            "revision": Attr[Annotated[int, Revision()]],
+        },
+        {"revision": default(0)},
+        collection="shapes",
+    )
+    circle = define("Circle", base, {}, kind="circle")
+    if version == 1:
+        return base, circle
+    square = define("Square", base, {"side": Attr[int]}, kind="square")
+    return base, circle, square
+
+
+async def test_a_version_that_does_not_know_a_kind(db: OdeemContext) -> None:
+    old: Any
+    circle: Any
+    new: Any
+    square: Any
+    old, circle = shapes(1)
+    new, _, square = shapes(2)
+    async with db:
+        await circle.insert(circle(id=1, size=1))
+        await square.insert(square(id=2, size=1, side=1))
+
+        # Reading never leaves it out, whichever way it is read.
+        with pytest.raises(UnknownKindError):
+            await old.find().to_list()
+        with pytest.raises(UnknownKindError):
+            await old.find().sort(old.id.desc()).page(1)
+        with pytest.raises(UnknownKindError):
+            async with old.find().stream() as rows:
+                _ = [row async for row in rows]
+        with pytest.raises(UnknownKindError):
+            await load_refs([Ref(old, 2)])
+        assert await old.find().count() == 2
+        row: Any = Contract.__class_getitem__(old)
+        row = type("Row", (row,), {"__annotations__": {"kind": str}, "__module__": __name__})
+        rows_ = await old.find().select(row).sort(old.id.asc()).to_list()
+        assert [r.kind for r in rows_] == ["circle", "square"]
+        # Asking for the kinds that it knows is explicit.
+        known = old.kind.in_(list(metadata(old).kinds))
+        assert [s.id for s in await old.find().where(known).to_list()] == [1]
+
+        # A write of the base reaches it too, and a newer process notices.
+        stale = await square.find().one()
+        everything = old.update().where(old.size.eq(1))
+        assert (await everything.set(old.size, 2).many()).matched == 2
+        assert [s.revision for s in await new.find().to_list()] == [1, 1]
+        stale.side = 5
+        with pytest.raises(RevisionConflictError):
+            await stale.save()
+        assert await old.delete().where(old.size.eq(2), known).many() == 1
+        assert (await new.find().one()).side == 1
+
+
+async def test_an_identity_is_of_one_kind(db: OdeemContext) -> None:
+    async with db:
+        click, view = await seed()
+        values: dict[str, Any] = {"user": "a", "created_at": NOW, "updated_at": NOW}
+        with pytest.raises(DuplicateKeyError):
+            await View.insert(View(id=click.id, kind="view", url="/", **values))
+        # A reference of another kind finds nothing, as if the document did not exist.
+        assert await load_refs([Ref(Click, view.id)]) == {}
+        assert await load_refs([Ref(Click, click.id)]) == {Ref(Click, click.id): click}
+
+
+def test_a_text_and_a_number_are_different_kinds() -> None:
+    kind = Attr[Annotated[Literal["1", 1], Kind()]]
+    base = define("Base", Model, events(kind=kind))
+    text = define("Text", base, {}, kind="1")
+    number = define("Number", base, {}, kind=1)
+    assert dict(metadata(base).kinds) == {"1": text, 1: number}
+    assert number.find().compile().filter == {"kind": {"$eq": 1}}
+    with pytest.raises(InvalidModelError, match="a kind must be a str or an int"):
+        define("Flag", base, {}, kind=True)
+
+
+def test_a_subclass_cannot_be_stricter_about_what_it_inherits() -> None:
+    base = define("Base", Model, events(size=Attr[int]))
+    with pytest.raises(InvalidModelError, match="only its default can change"):
+        define("Positive", base, {"size": Attr[Annotated[int, Field(gt=0)]]}, kind="positive")
+
+    def check(cls: Any, value: int) -> int:
+        return value
+
+    with pytest.raises(InvalidModelError, match="only its default can change"):
+        define("Checked", base, {}, {"check": field_validator("size")(check)}, kind="checked")
+
+
+def test_references_to_inherited_fields() -> None:
+    by_user = {"user": {"$eq": "ada"}}
+    for user in (Event.user, Click.user):
+        # The field is the same: it can be named through the base or the subclass.
+        assert Click.find().where(user.eq("ada")).compile().filter["$and"][0] == by_user
+        change = Click.update().where(user.eq("ada")).set(user, "grace").compile(now=NOW)
+        assert change.filter == {"$and": [by_user, {"k": {"$eq": "click"}}]}
+    for stray in (Click.user, Click.x):
+        with pytest.raises(InvalidQueryError, match="does not belong to Event"):
+            Event.find().where(stray.eq(cast("Any", "ada")))
