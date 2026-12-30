@@ -53,6 +53,13 @@ its revision.
 clash with the documents of `View`, which do not have the field. `inspect_indexes()` gives the same from any of the
 classes.
 
+- One declared in an intermediate class is repeated for each kind, so it is unique within each of them and not among all.
+- The indexes of a kind that was not imported appear as `additional`, and are never proposed for deletion.
+
+**One base model per collection.** Two unrelated base models can name the same collection, but each finds the documents of
+the other as an unknown kind. **Renaming a kind** changes stored data, so it needs a migration; until then the base cannot
+read the old documents.
+
 **Two versions of an application in the same collection.** A process only knows the kinds of the classes it has imported,
 so during a deployment the old version finds documents of a kind it does not know:
 

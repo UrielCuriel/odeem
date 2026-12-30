@@ -604,3 +604,77 @@ def test_references_to_inherited_fields() -> None:
     for stray in (Click.user, Click.x):
         with pytest.raises(InvalidQueryError, match="does not belong to Event"):
             Event.find().where(stray.eq(cast("Any", "ada")))
+
+
+def test_a_unique_index_of_an_intermediate_class_is_of_each_kind() -> None:
+    base = define("Base", Model, events())
+    middle = define("Middle", base, {"email": Attr[Annotated[str, UniqueIndex()]]})
+    define("First", middle, {}, kind="first")
+    define("Second", middle, {}, kind="second")
+    found = {s.name: s.options["partialFilterExpression"] for s in declared_indexes(base)}
+    # A First and a Second can have the same email.
+    assert found == {
+        "email_1_first": {"kind": {"$eq": "first"}},
+        "email_1_second": {"kind": {"$eq": "second"}},
+    }
+
+
+async def test_indexes_of_a_kind_that_is_not_imported(db: OdeemContext) -> None:
+    def models(kinds: str) -> Any:
+        base = define("Base", Model, events(), collection="partly")
+        for kind in kinds:
+            define(kind, base, {f"f{kind}": Attr[Annotated[str, UniqueIndex()]]}, kind=kind)
+        return base
+
+    async with db:
+        everything = models("ab")
+        for spec in declared_indexes(everything):
+            await db.database["partly"].create_index(
+                list(spec.keys), name=spec.name, **spec.options
+            )
+        plan = await models("a").inspect_indexes()
+        # The other index is reported, never as something to remove.
+        assert plan.satisfied
+        assert [c.state for c in plan.checks] == ["equivalent", "additional"]
+
+
+async def test_two_families_in_a_collection_do_not_mix(db: OdeemContext) -> None:
+    one = define("One", Model, events(), collection="mixed")
+    first = define("First", one, {}, kind="first")
+    other = define("Other", Model, events(), collection="mixed")
+    second = define("Second", other, {}, kind="second")
+    async with db:
+        await first.insert(first(id="1"))
+        await second.insert(second(id="2"))
+        for base in (one, other):
+            with pytest.raises(UnknownKindError):
+                await base.find().to_list()
+        assert [d.id for d in await first.find().to_list()] == ["1"]
+
+
+async def test_a_renamed_kind_needs_a_migration(db: OdeemContext) -> None:
+    old = define("Old", define("Base", Model, events(), collection="renamed"), {}, kind="old")
+    base = define("Base", Model, events(), collection="renamed")
+    new = define("New", base, {}, kind="new")
+    async with db:
+        await old.insert(old(id="1"))
+        assert await new.find().to_list() == []
+        with pytest.raises(UnknownKindError):
+            await base.find().to_list()
+        await db.database["renamed"].update_many({"kind": "old"}, {"$set": {"kind": "new"}})
+        assert await base.find().to_list() == [new(id="1")]
+
+
+async def test_a_numeric_kind_is_what_mongodb_says(db: OdeemContext) -> None:
+    kind = Attr[Annotated[int, Kind()]]
+    base = define("Base", Model, events(kind=kind), collection="numbered")
+    one = define("One", base, {}, kind=1)
+    async with db:
+        for stored, known in ((1, True), (1.0, True), (True, False), ("1", False)):
+            await db.database["numbered"].replace_one({"_id": "1"}, {"kind": stored}, upsert=True)
+            assert await one.find().count() == known
+            if known:
+                assert await base.find().to_list() == [one(id="1")]
+            else:
+                with pytest.raises(UnknownKindError):
+                    await base.find().to_list()
