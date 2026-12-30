@@ -185,6 +185,36 @@ def test_dynamic_contract() -> None:
     assert Note.contract("R", include=("title", "views")).model_validate({"title": "a"})
 
 
+class Branch(Embedded):
+    name: Attr[str]
+    child: Attr[Branch | None] = default(None)
+
+
+class SecretBranch(Embedded):
+    child: Attr[SecretBranch | None] = default(None)
+    author: Attr[Author | None] = default(None)
+
+
+class Tree(Model, collection="trees"):
+    id: Attr[str]
+    root: Attr[Branch]
+    secret: Attr[SecretBranch]
+
+
+def test_contract_with_a_recursive_embedded_model() -> None:
+    class TreePublic(Contract[Tree]):
+        root: Branch
+
+    assert Tree.find().select(TreePublic).compile().projection == {"_id": 0, "root": 1}
+    data = {"root": {"name": "a", "child": {"name": "b"}}}
+    assert TreePublic.model_validate(data).root.child == Branch(name="b")
+
+    with pytest.raises(InvalidContractError, match="internal fields"):
+
+        class Leak(Contract[Tree]):
+            secret: SecretBranch
+
+
 def test_output_does_not_expose_nested_internals() -> None:
     note = materialize(Note, NoteCreate(title="a", body="b"), now=NOW)
     note.author = Author(name="Ada", email="ada@example.org")
