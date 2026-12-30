@@ -104,10 +104,12 @@ until the end.
   fails instead of overwriting the change. The draft writes it if the model has one. It does not protect from whoever does
   not check the revision.
 - **Who needs it:** what an applied migration requires is kept in the history, so that it counts when reverting even if its
-  file is gone.
+  file is gone. A record without it, from an older version, is refused until it is accepted: not knowing is not having none.
 - **What is left:** at the end, each step counts again and the command says so if anything is pending. It is a warning and
   not an error, because a later step may legitimately undo an earlier one. It does not stop the old code.
-- **Values:** the command does not show the messages of MongoDB or Pydantic, which may have them. The URL is only taken from
+  It is counted once the migration is recorded: failing to count cannot make something applied look unfinished.
+- **Values:** the command does not show the messages of MongoDB, Pydantic or the project's own code, nor notes that others add
+  to an error, because they may have them. In a path, whatever is not the name of a field is `*`, also in `check`. The URL is only taken from
   an environment variable.
 - **Durability:** it writes with `majority`, so that a change of primary does not leave something lost marked as applied.
 

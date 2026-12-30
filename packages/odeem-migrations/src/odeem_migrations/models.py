@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from enum import Enum
+from functools import lru_cache
 from importlib import import_module
 from typing import Any, get_args, get_origin
 
@@ -45,6 +46,19 @@ def by_collection(models: Iterable[type[Model]]) -> dict[str, list[type[Model]]]
 def without_kinds(models: Iterable[type[Model]]) -> tuple[type[Model], ...]:
     """Put the base in the place of the models that share its collection and its indexes."""
     return tuple(dict.fromkeys(model.__odeem_root__ or model for model in models))
+
+
+@lru_cache
+def field_names(model: type[Embedded]) -> frozenset[int | str]:
+    """Every field name in a model and in those it embeds."""
+    found: set[int | str] = set()
+    waiting, seen = [model], {model}
+    while waiting:
+        for name, field in metadata(waiting.pop()).fields.items():
+            found.add(name)
+            waiting += [inner for inner in field.embedded_models if inner not in seen]
+            seen.update(field.embedded_models)
+    return frozenset(found)
 
 
 def describe(models: Iterable[type[Model]]) -> dict[str, Any]:

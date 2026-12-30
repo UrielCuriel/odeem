@@ -7,18 +7,20 @@ import asyncio
 import os
 import sys
 import tomllib
+import traceback
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from odeem import Model, OdeemContext
 from odeem.errors import OdeemError
+from pydantic import ValidationError
 from pymongo import AsyncMongoClient
 from pymongo.errors import ConfigurationError, OperationFailure, PyMongoError
 
 from .check import check_documents
 from .drafts import draft_migrations, new_migration, new_seed
-from .errors import InvalidMigrationError
+from .errors import InvalidMigrationError, Note, explain
 from .indexes import create_indexes
 from .migration import Migration, load_migrations, required_by
 from .models import import_models, without_kinds
@@ -35,17 +37,27 @@ def main(arguments: Sequence[str] | None = None) -> int:
     sys.path.insert(0, os.getcwd())
     try:
         return asyncio.run(_run(options, _settings()))
-    except (OdeemError, PyMongoError, OSError, ImportError) as error:
+    except Exception as error:
         print(f"error: {_describe(error)}", file=sys.stderr)
         for note in getattr(error, "__notes__", ()):
-            print(f"  {note}", file=sys.stderr)
+            if isinstance(note, Note):
+                print(f"  {note}", file=sys.stderr)
         return 1
 
 
 def _describe(error: Exception) -> str:
-    """The message of an error, unless it comes from the server and may have stored values."""
+    """The message of an error, unless it may have stored values.
+
+    Those of the server may, and so may those of the project's own code, such as `int("...")` in a
+    `Transform`. Of these it says where they were raised.
+    """
+    if isinstance(error, ValidationError):
+        return explain(error)
     if not isinstance(error, OperationFailure):
-        return str(error)
+        if isinstance(error, (OdeemError, PyMongoError, OSError, ImportError)):
+            return str(error)
+        frame = traceback.extract_tb(error.__traceback__)[-1]
+        return f"{type(error).__name__} in {frame.filename}:{frame.lineno}, {frame.name}"
     details = error.details or {}
     rejected = details.get("writeErrors", ())
     codes = sorted({str(e.get("code")) for e in rejected}) or [str(error.code)]
@@ -225,7 +237,9 @@ async def _up(migrations: Sequence[Migration], options: argparse.Namespace) -> i
 
 def _show(action: str, result: MigrationResult) -> None:
     print(f"{action:9} {result.id}  {sum(result.changed)} changed")
-    if left := sum(result.left):
+    if result.left is None:
+        print("            what is pending now could not be counted; see `status --count`")
+    elif left := sum(result.left):
         print(f"  {left:>9} pending again: written meanwhile in the old form, or by a later step")
 
 

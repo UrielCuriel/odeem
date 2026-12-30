@@ -290,6 +290,13 @@ def test_an_invalid_file_does_not_show_the_value(tmp_path: Path) -> None:
     )
     with pytest.raises(MigrationError, match="^a.py: Role: id: int_parsing$"):
         load_seeds(tmp_path)
+    (tmp_path / "a.py").write_text(
+        "from odeem import Attr, Model\n"
+        "class Role(Model): id: Attr[dict[str, int]]\n"
+        "seeds = [Role(id={'secret@x': 'a'})]\n"
+    )
+    with pytest.raises(MigrationError, match=r"^a.py: Role: id\.\*: int_parsing$"):
+        load_seeds(tmp_path)
 
 
 async def test_command(db: OdeemContext, tmp_path: Path) -> None:
