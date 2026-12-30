@@ -13,7 +13,7 @@ import bson
 from bson.raw_bson import RawBSONDocument
 from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
-from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteError
+from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteConcernError, WriteError
 
 from .codec import decode, decode_fields, decoders_for, encode, utc_ms
 from .context import CODEC, OdeemContext, Scope, _active, operation
@@ -583,6 +583,7 @@ async def insert_many[E: Model](
             error.add_note(f"In document {index} of insert_many(). Nothing was written.")
             raise
     failed: dict[int, Exception] = {}
+    unconfirmed: WriteConcernError | None = None
     async with operation(using) as scope:
         if documents:
             try:
@@ -594,13 +595,14 @@ async def insert_many[E: Model](
                 failed = write_errors({e["index"]: e for e in error.details["writeErrors"]})
                 if not failed:
                     raise
+                unconfirmed = write_concern_error(error.details)
         # MongoDB aborts a transaction on the first error: nothing remains written.
         aborted = failed and scope.session is not None
         kept = [] if aborted else [d for i, d in enumerate(documents) if i not in failed]
         saved = [_load(model, model, d) for d in kept]
         scope.on_abort(lambda: _forget(saved))
     if failed:
-        raise partial_write(model, len(documents), saved, failed)
+        raise partial_write(model, len(documents), saved, failed, unconfirmed) from unconfirmed
     return saved
 
 
@@ -620,13 +622,25 @@ def write_errors(reported: Mapping[int, Mapping[str, Any]]) -> dict[int, Excepti
     return found
 
 
+def write_concern_error(details: Mapping[str, Any]) -> WriteConcernError | None:
+    """The write concern that was not met, if any. It affects the whole request, not a document."""
+    for item in details["writeConcernErrors"]:
+        return WriteConcernError(item["errmsg"], item["code"], item)
+    return None
+
+
 def partial_write(
-    model: type[Model], total: int, written: Sequence[Model], failed: Mapping[int, Exception]
+    model: type[Model],
+    total: int,
+    written: Sequence[Model],
+    failed: Mapping[int, Exception],
+    unconfirmed: WriteConcernError | None,
 ) -> PartialWriteError:
     kinds = ", ".join(sorted({type(e).__name__ for e in failed.values()}))
     return PartialWriteError(
         f"{model.__name__}: {len(written)} of {total} documents were written ({kinds}); "
-        "`failed` has the error of each one that was rejected",
+        "`failed` has the error of each one that was rejected"
+        + ("" if unconfirmed is None else ". The write concern was not met: they could be lost"),
         written=written,
         failed=failed,
     )

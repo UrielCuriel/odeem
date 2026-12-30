@@ -33,7 +33,8 @@ from odeem.errors import (
     StaleDocumentError,
 )
 from pydantic import ValidationError
-from pymongo.errors import DuplicateKeyError, WriteError
+from pymongo import WriteConcern
+from pymongo.errors import DuplicateKeyError, PyMongoError, WriteConcernError, WriteError
 
 
 class Account(Model, collection="accounts"):
@@ -148,6 +149,23 @@ async def test_insert_many_needs_a_live_scope(db: OdeemContext) -> None:
         inherited = copy_context()
     with pytest.raises(ExpiredContextError):
         await asyncio.create_task(Tag.insert_many([Tag(id="a", label="x")]), context=inherited)
+
+
+def unreachable(db: OdeemContext) -> OdeemContext:
+    """The same database, asking for more copies than there are servers."""
+    concern = WriteConcern(w=3, wtimeout=100)
+    return OdeemContext(db.database.with_options(write_concern=concern))
+
+
+async def test_insert_many_tells_that_the_write_concern_was_not_met(db: OdeemContext) -> None:
+    async with unreachable(db):
+        with pytest.raises(PartialWriteError, match="write concern was not met") as caught:
+            await Tag.insert_many([Tag(id=key, label="x") for key in "aab"])
+        assert [t.id for t in caught.value.written] == ["a", "b"]
+        assert list(caught.value.failed) == [1]
+        assert type(caught.value.__cause__) is WriteConcernError
+        with pytest.raises(PyMongoError):
+            await Tag.insert_many([Tag(id="c", label="x")])
 
 
 # --------------------------------------------------------------------------- save_many()
@@ -266,3 +284,42 @@ async def test_save_many_in_a_transaction(db: OdeemContext) -> None:
             assert await Job.save_many(jobs[:2]) == 2
         names = {j.name for j in await Job.find().to_list()}
         assert names == {"x", "y", "j2"}
+
+
+async def test_save_many_conflict_leaves_the_transaction_open(db: OdeemContext) -> None:
+    async with db:
+        jobs = await add_jobs(3)
+        await db.database["jobs"].update_one({"name": "j1"}, {"$inc": {"revision": 1}})
+        for job in jobs:
+            job.name += "!"
+        async with in_transaction():
+            with pytest.raises(PartialWriteError) as caught:
+                await Job.save_many(jobs)
+        assert caught.value.written == [jobs[0], jobs[2]] and list(caught.value.failed) == [1]
+        assert [j.revision for j in jobs] == [1, 0, 1]
+        stored = await Job.find().sort(Job.id.asc()).to_list()
+        assert [j.name for j in stored] == ["j0!", "j1", "j2!"]
+
+
+async def test_save_many_tells_that_the_write_concern_was_not_met(db: OdeemContext) -> None:
+    async with db:
+        jobs = await add_jobs(2)
+        await db.database["jobs"].update_one({"name": "j0"}, {"$inc": {"revision": 1}})
+        hello = await db.database.client.admin.command("hello")
+    for job in jobs:
+        job.name += "!"
+    async with unreachable(db):
+        if hello["maxWireVersion"] < 25:
+            # One write per entity: the first unconfirmed one stops the call.
+            with pytest.raises(WriteConcernError):
+                await Job.save_many(jobs)
+            return
+        with pytest.raises(PartialWriteError) as caught:
+            await Job.save_many(jobs)
+        assert caught.value.written == [jobs[1]]
+        assert type(caught.value.failed[0]) is RevisionConflictError
+        assert type(caught.value.__cause__) is WriteConcernError
+        jobs[1].name += "!"
+        with pytest.raises(PyMongoError):
+            await Job.save_many(jobs[1:])
+        assert jobs[1].revision == 1
