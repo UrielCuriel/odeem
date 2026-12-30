@@ -56,7 +56,24 @@ changed, it writes the whole embedded model.
 discriminator. MongoDB receives the paths of all of them, and Odeem removes from each element what its contract does not
 ask for.
 
+**What a condition means.** `at()` always names a path, also in a union:
+
+| Question | How to ask it |
+| --- | --- |
+| Which orders have this value in `payment.last4`? | `Order.payment.at(Card.last4).eq("4242")` |
+| Which ones were paid by card? | `Order.payment.at(Card.kind).eq("card")` |
+| Both | the two conditions in `where()` |
+| Which ones have one attempt that meets two conditions? | Not possible yet |
+
+Two variants can use the same path. If they store different types, MongoDB compares only values of the type asked for, but
+`ne()` also matches the other variant. In a list, each condition of `where()` can be met by a different item.
+
 ## Limits
+
+- An update cannot write inside a variant that is in a list or a dict. MongoDB rejects some of those writes and silently
+  ignores others, so Odeem rejects all of them.
+- An update cannot write inside a union whose `Annotated` has a validator, because it would not run. The same goes for a
+  single embedded model.
 
 - `page()` does not sort by a field inside a union: another variant may store another type there, and MongoDB would skip
   it.
