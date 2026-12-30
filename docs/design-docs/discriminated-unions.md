@@ -74,11 +74,15 @@ Two variants can use the same path. If they store different types, MongoDB compa
   ignores others, so Odeem rejects all of them.
 - An update cannot write inside a union whose `Annotated` has a validator, because it would not run. The same goes for a
   single embedded model.
-
 - `page()` does not sort by a field inside a union: another variant may store another type there, and MongoDB would skip
   it.
+- `at()` goes into an embedded model and into a list of them. A dict or a list of lists can hold a union too, but no path
+  of MongoDB reaches it, so `at()` rejects it.
+- A number stored as `1.0` is the variant `1`, as in the filters of MongoDB, and `true` is not. In both cases, reading and
+  writing agree.
 - `UniqueIndex()` is not accepted inside a variant, because the others would count as null and clash with each other. A
-  partial index is declared in `indexes()`.
+  partial index is declared in `indexes()`. The error comes from `declared_indexes()`, which needs no connection, and not
+  from the definition of the class.
 - The discriminator cannot be a member of an `Enum`: Pydantic does not convert the stored text into the member when the
   type is `Literal[Color.RED]`.
 
