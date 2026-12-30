@@ -3,7 +3,7 @@ title: Upsert
 description: Change a document, or create it if it does not exist, with a single write
 author: Claude, for Uriel
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-30
 status: In Review
 tags:
   - writes
@@ -129,11 +129,22 @@ changes are applied. When the creation value is 0, or there is no `inc()`, the n
 **How the server recognises a new document.** It must be exact, because a stored document is never completed or replaced:
 
 - **`where()` has the identity**, alone or with other fields: the filter also asks for a reserved field to be `null`. A
-  document without it matches, and MongoDB only writes that `null` when it creates. The pipeline checks it and removes it.
+  document without it matches, and MongoDB only writes that `null` when it creates. The document is new if it holds that
+  `null` and nothing else but the fields of `where()`. The pipeline then replaces it with the creation.
 - **`where()` only has another unique key:** a new document does not have `_id` yet, and a stored one always does.
 
 So a stored document that only has its identity is not taken as new: the counter starts from 0 in it, as in `update()`, and
 its other fields are not touched.
+
+**The reserved field.** A model cannot declare it, neither as a name nor as an alias. The raw driver could still have
+stored it, so no document is assumed to lack it. Checked on MongoDB 6 and 8:
+
+| Stored in the reserved field | What the upsert does |
+| --- | --- |
+| Nothing | Changes the document |
+| `null`, with any field that `where()` does not name | Changes the document and keeps the `null`, like any unknown field |
+| Another value | `DuplicateKeyError`, and nothing is written |
+| `null`, and nothing else but the fields of `where()` | Takes it as new: it cannot be told apart. Only that `null` is lost |
 
 **How values stay as data.** The creation travels whole inside one `$literal`, and so does each value of `set()`. A text such
 as `"$name"`, or a dictionary with keys that look like operators, is stored as it is. The only expressions are written by
@@ -141,6 +152,28 @@ Odeem, with paths that come from the model.
 
 **Where a pipeline behaves differently** from the normal operators, Odeem makes it fail like them: adding to `null`, which
 would leave `null`, and changing a field inside an embedded model that is `null`, which would replace it.
+
+### With the conditions of partial updates
+
+The design of [partial updates](https://github.com/UrielCuriel/odeem/pull/58), not approved yet, adds conditions to the
+filter: that `inc()` stays within the limits of the field, and that an embedded model exists. An upsert cannot carry them.
+A document that exists and fails one would not be found, so MongoDB would try to insert it, and the limit is written with
+`$expr`, which MongoDB does not accept in the filter of an upsert (checked on 6 and 8).
+
+If that design is approved, an upsert follows it with one difference: whatever needs a condition is an error when it
+compiles. So a document that exists is never taken as missing, and no refusal can look like a duplicate key.
+
+| In an upsert | Result |
+| --- | --- |
+| `inc()` that cannot leave the limits | Allowed |
+| `inc()` towards a limit, without `limits=` or with `"check"` | Error when it compiles |
+| `inc()` towards a limit, with `limits="ignore"` | Allowed: only the operand is checked if the document exists |
+| A change inside an embedded model that may be absent and would be left incomplete | Error when it compiles: set it whole |
+| Get or create, without changes | Allowed: there is nothing to check |
+
+The rule looks at the model and the changes, so it is the same with normal operators, with a pipeline and in
+`upsert_many()`, where one such upsert stops the whole request before sending. Whoever needs the limit creates the document
+first, without changes, and then uses `update()` with `limits="check"`: two commands, each of them atomic.
 
 ### Many at once
 
@@ -163,7 +196,8 @@ ones were rejected.
 - `inc()` never loses the creation value: a counter created at 1000 and incremented by 1 is stored as 1001. If the document
   exists and lacks the field, it counts from 0, as in a normal `update()`. If it holds `null`, there is an error.
 - The document that would be created is validated with the changes applied: a creation value plus `inc()` that breaks a
-  constraint is an error. When the document exists, `inc()` checks its operand and not the result, as in `update()`.
+  constraint is an error. When the document exists, `inc()` has the guarantees of `update()`: today it checks its operand and
+  not the result, and with the design of partial updates, what the table above says.
 - All the errors above happen before sending, and name the model and the field, never the value.
 - If another process creates the document just before, the call changes it instead of failing. Inside a transaction that
   is not possible, because MongoDB aborts it, and the duplicate key error is raised.
@@ -172,7 +206,8 @@ ones were rejected.
   repeat it, because `inc()` could count twice.
 - `one_and_return()` reads the document after writing it. If a stored document does not fit the model, the validation error
   says that the change was written, so that nobody repeats it. `one()` does not read it.
-- In a document that exists, a change inside an embedded model behaves as in `update()`. An upsert adds no guarantee there.
+- In a document that exists, a change inside an embedded model behaves as in `update()` today. With the design of partial
+  updates, one that could leave it incomplete is an error when it compiles.
 - If the key belongs to a document of another type in the same collection, there is an error: it is neither changed nor
   converted.
 - All the upserts of one request use the same key, such as the email, and two with the same value are rejected: the result
@@ -216,6 +251,17 @@ document with only its identity was not taken as new, unknown fields were kept, 
 stored as they are. It costs about 0.1 ms more per call than the normal
 operators (total median, MongoDB 8: 0.67 to 0.70 ms against 0.56 to 0.61 when creating). Trying the update and then
 inserting took 0.77 to 0.97 ms when creating, with two commands. Only those counters pay it.
+
+---
+
+## 🧪 Acceptance tests
+
+- Each row of the two tables above, on MongoDB 6, 7 and 8, checking what is stored and not only the result.
+- A valid document at its limit: the upsert that would leave it is rejected when it compiles, and nothing changes.
+- Concurrent increments from a non-zero start: one document, and consecutive numbers.
+- Get or create over a document at its limit, and over one without its optional embedded model: neither changes.
+- The same upsert alone and in `upsert_many()` gives the same document or the same error.
+- Two processes that create the same key at once, and a duplicate in another unique index.
 
 ---
 
