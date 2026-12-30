@@ -15,7 +15,7 @@ from uuid import UUID
 
 from annotated_types import BaseMetadata
 from bson import ObjectId
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel
 from pydantic.fields import FieldInfo
 
 from .fields import Id, Marker
@@ -32,7 +32,8 @@ _ID = unwrap(Id)[1]
 def only_known_validation(model: type[Embedded]) -> bool:
     """Whether nothing the user wrote could see the values before Pydantic validates them.
 
-    A validator could notice unknown keys or BSON types, so its model is always decoded.
+    A validator could notice unknown keys or BSON types, so its model is always decoded. Not an
+    `AfterValidator`: it gets what Pydantic validated, which is the same either way.
     """
     return _known(model, set())
 
@@ -76,21 +77,24 @@ _SCHEMA = _function(BaseModel.__get_pydantic_core_schema__)
 def _known_mark(mark: Any) -> bool:
     if isinstance(mark, FieldInfo):  # Field(ge=0) inside Annotated
         return all(_known_mark(m) for m in mark.metadata)
-    return isinstance(mark, (BaseMetadata, Marker)) or mark in _ID
+    return isinstance(mark, (BaseMetadata, Marker, AfterValidator)) or mark in _ID
 
 
 def as_stored(tp: Any, seen: tuple[type, ...] = ()) -> tuple[str, ...] | None:
     """`None` if values of the type have to be decoded.
 
-    Otherwise, the fields that each embedded document may lack. Only for models with
-    `only_known_validation()`.
+    Otherwise, the fields that each embedded document may lack, leaving out those with
+    `constant_defaults()`. Only for models with `only_known_validation()`.
     """
     base, _ = unwrap(tp)
     if get_origin(base) is list:
         return as_stored(get_args(base)[0], seen)
     if is_union(base):
         found = [as_stored(a, seen) for a in get_args(base) if a is not type(None)]
-        return found[0] if len(found) == 1 else None
+        if len(found) == 1:
+            return found[0]
+        # Pydantic picks the variant. Which fields may be missing would depend on it.
+        return () if all(f == () for f in found) else None
     if base in _AS_STORED:
         return ()
     if get_origin(base) is Literal:
@@ -103,4 +107,22 @@ def as_stored(tp: Any, seen: tuple[type, ...] = ()) -> tuple[str, ...] | None:
         return None
     if any(as_stored(f.annotation, (*seen, base)) != () for f in fields):
         return None
-    return tuple(f.name for f in fields if not f.required)
+    constant = constant_defaults(base)
+    return tuple(f.name for f in fields if not f.required and f.name not in constant)
+
+
+@cache
+def constant_defaults(model: type[Embedded]) -> frozenset[str]:
+    """Fields whose default is the same every time.
+
+    What a document without them was read as can be computed again when it is saved. A factory
+    such as `uuid4` would give something else, which would look like a change.
+    """
+    return frozenset(n for n, info in model.model_fields.items() if _is_constant(info))
+
+
+def _is_constant(info: FieldInfo) -> bool:
+    if (factory := info.default_factory) is not None:
+        return (get_origin(factory) or factory) in _CONTAINERS
+    default = info.default
+    return type(default) in _AS_STORED or isinstance(default, (Decimal, Enum))
