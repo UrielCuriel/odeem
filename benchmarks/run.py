@@ -42,7 +42,7 @@ from bson import DBRef, ObjectId
 from odeem import OdeemContext, load_refs
 from odeem.codec import decode, encode
 from odeem.state import remember
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, UpdateOne
 
 try:
     import beanie
@@ -99,6 +99,18 @@ def comment(i: int) -> dict[str, Any]:
     return {"_id": IDS[i], "text": f"comment {i}", "note": IDS[100 + i % AUTHORS]}
 
 
+def upserted(i: int) -> list[tuple[ObjectId, dict[str, Any]]]:
+    """Half of these documents exist, and the other half do not."""
+    ids = IDS[SMALL // 2 :] + [ObjectId(f"{SMALL + n:024x}") for n in range(SMALL // 2)]
+    return [(key, {**small(n), "title": f"synced {i}"}) for n, key in enumerate(ids)]
+
+
+def raw_upsert(document: dict[str, Any]) -> UpdateOne:
+    rest = {k: v for k, v in document.items() if k not in ("_id", "title")}
+    change = {"$set": {"title": document["title"]}, "$setOnInsert": rest}
+    return UpdateOne({"_id": document["_id"]}, change, upsert=True)
+
+
 def with_titles(comments: Any, titles: dict[Any, str]) -> list[dict[str, Any]]:
     return [{"text": c.text, "title": titles[c.note]} for c in comments]
 
@@ -148,6 +160,22 @@ def pymongo_operations(db: Any) -> dict[str, Operation]:
         note["title"] = f"saved {i}"
         await db.notes.update_one({"_id": note["_id"]}, {"$set": {"title": note["title"]}})
 
+    async def insert_many(i: int) -> None:
+        await db.notes.insert_many([small(i) for _ in range(SMALL)])
+
+    async def modify_many(i: int) -> None:
+        notes = await db.notes.find().to_list()
+        for note in notes:
+            note["title"] = f"saved {i}"
+        await db.notes.bulk_write(
+            [UpdateOne({"_id": n["_id"]}, {"$set": {"title": n["title"]}}) for n in notes],
+            ordered=False,
+        )
+
+    async def upsert_many(i: int) -> None:
+        writes = [raw_upsert({"_id": key, **data}) for key, data in upserted(i)]
+        await db.notes.bulk_write(writes, ordered=False)
+
     async def references(i: int) -> Any:
         comments = await db.comments.find().to_list()
         wanted = list({c["note"] for c in comments})
@@ -164,6 +192,9 @@ def pymongo_operations(db: Any) -> dict[str, Operation]:
             {"_id": IDS[i % SMALL]}, {"$set": {"title": f"changed {i}"}}
         ),
         "modify": modify,
+        "insert_many": insert_many,
+        "modify_many": modify_many,
+        "upsert_many": upsert_many,
         "page": lambda i: raw_page(db),
         "references": references,
         "group": lambda i: raw_group(db),
@@ -193,6 +224,23 @@ def pydantic_operations(db: Any) -> dict[str, Operation]:
         note.title = f"saved {i}"
         await db.notes.update_one({"_id": note.id}, {"$set": {"title": note.title}})
 
+    async def insert_many(i: int) -> None:
+        notes = [m.PlainNote.model_validate({"_id": ObjectId(), **small(i)}) for _ in range(SMALL)]
+        await db.notes.insert_many([n.model_dump(by_alias=True) for n in notes])
+
+    async def modify_many(i: int) -> None:
+        notes = await list_small(i)
+        for note in notes:
+            note.title = f"saved {i}"
+        await db.notes.bulk_write(
+            [UpdateOne({"_id": n.id}, {"$set": {"title": n.title}}) for n in notes], ordered=False
+        )
+
+    async def upsert_many(i: int) -> None:
+        notes = [m.PlainNote.model_validate({"_id": key, **data}) for key, data in upserted(i)]
+        writes = [raw_upsert(n.model_dump(by_alias=True)) for n in notes]
+        await db.notes.bulk_write(writes, ordered=False)
+
     async def page(i: int) -> Any:
         return [m.PlainEvent.model_validate(d) for d in await raw_page(db)]
 
@@ -214,6 +262,9 @@ def pydantic_operations(db: Any) -> dict[str, Operation]:
         "project": project,
         "insert": insert,
         "modify": modify,
+        "insert_many": insert_many,
+        "modify_many": modify_many,
+        "upsert_many": upsert_many,
         "page": page,
         "references": references,
         "group": group,
@@ -227,6 +278,33 @@ def odeem_operations(cursor: str | None) -> dict[str, Operation]:
         if not await note.save():
             raise RuntimeError("save() found nothing to write, so there is nothing to measure")
 
+    async def insert_many(i: int) -> None:
+        await m.Note.insert_many(m.NoteCreate.model_validate(small(i)) for _ in range(SMALL))
+
+    async def modify_many(i: int) -> None:
+        notes = await m.Note.find().to_list()
+        for note in notes:
+            note.title = f"saved {i}"
+        await m.Note.save_many(notes)
+
+    async def upsert_many(i: int) -> None:
+        await m.Note.upsert_many(
+            m.Note.update()
+            .where(m.Note.id.eq(key))
+            .set(m.Note.title, data["title"])
+            .or_insert(m.Note.model_validate({"id": key, **data}))
+            for key, data in upserted(i)
+        )
+
+    # A published version may not have them yet.
+    bulk: dict[str, Operation] = {
+        "insert_many": insert_many,
+        "modify_many": modify_many,
+        "upsert_many": upsert_many,
+    }
+    methods = {"insert_many": "insert_many", "modify_many": "save_many"}
+    bulk = {k: op for k, op in bulk.items() if hasattr(m.Note, methods.get(k, k))}
+
     async def page(i: int) -> Any:
         return (await m.Event.find().sort(m.Event.at.asc()).page(PAGE, cursor)).items
 
@@ -235,7 +313,7 @@ def odeem_operations(cursor: str | None) -> dict[str, Operation]:
         notes = await load_refs(c.note for c in comments)
         return with_titles(comments, {ref: n.title for ref, n in notes.items()})
 
-    return {
+    return bulk | {
         "get": lambda i: m.Note.find().where(m.Note.id.eq(IDS[i % SMALL])).one(),
         "list_small": lambda i: m.Note.find().to_list(),
         "list_large": lambda i: m.Order.find().to_list(),
@@ -260,6 +338,12 @@ def beanie_operations(note: Any, order: Any, *, state: bool) -> dict[str, Operat
         found.title = f"saved {i}"
         await found.save_changes()
 
+    async def modify_many(i: int) -> None:
+        async with beanie.BulkWriter() as writer:
+            for found in await note.find_all().to_list():
+                found.title = f"saved {i}"
+                await found.save_changes(bulk_writer=writer)
+
     async def update(i: int) -> Any:
         return await note.find_one(note.id == IDS[i % SMALL]).update(
             Set({note.title: f"changed {i}"})
@@ -279,10 +363,12 @@ def beanie_operations(note: Any, order: Any, *, state: bool) -> dict[str, Operat
     }
     if state:
         # Only with state can Beanie send just what changed, as Odeem does.
-        return result | {"modify": modify}
+        return result | {"modify": modify, "modify_many": modify_many}
     return result | {
         "project": lambda i: note.find_all().project(m.PlainSummary).to_list(),
         "insert": lambda i: note(**small(i)).insert(),
+        # Beanie has no upserts in bulk.
+        "insert_many": lambda i: note.insert_many([note(**small(i)) for _ in range(SMALL)]),
         "update": update,
         # Beanie has no cursors: this is what it offers to reach the same page.
         "page": lambda i: (
@@ -315,7 +401,14 @@ SCENARIOS = {
     "references": (f"Read {COMMENTS} documents and the {AUTHORS} they refer to", 3, COMMENTS),
     "group": (f"Total 50 groups from {LARGE} documents with 50 embedded models", 5, 50),
     "concurrent": (f"Read {TOGETHER} documents by id at the same time", 2, TOGETHER),
+    # Last, because they change every document and Beanie without state only does the first.
+    "insert_many": (f"Validate and insert {SMALL} documents together", 1, SMALL),
+    "modify_many": (f"Read {SMALL} documents, change a field and save them together", 1, SMALL),
+    "upsert_many": (f"Upsert {SMALL} documents by id, half of them new", 1, SMALL),
 }
+
+
+BULK = ("insert_many", "modify_many", "upsert_many")
 
 
 async def seed(db: Any, *, links: bool) -> None:
@@ -346,19 +439,31 @@ def as_data(value: Any) -> Any:
     return value
 
 
+def measured(variants: dict[str, dict[str, Operation]]) -> list[str]:
+    return [scenario for scenario in SCENARIOS if scenario in variants[ODEEM]]
+
+
 async def check(databases: dict[str, Any], variants: dict[str, dict[str, Operation]]) -> None:
     """Fail unless all variants return and store the same: otherwise times mean nothing."""
-    for scenario in SCENARIOS:
+    for scenario in measured(variants):
         seen: dict[str, Any] = {}
         for name, operations in variants.items():
             if scenario not in operations:
                 continue
             result = await operations[scenario](7)
+            if scenario in BULK:
+                notes = databases[name].notes
+                rows = await notes.find().sort("_id", 1).to_list()
+                if scenario == "insert_many":
+                    rows = [{**row, "_id": None} for row in rows if row["_id"] not in IDS]
+                result = {"count": len(rows), "rows": [as_data(row) for row in rows]}
+                await notes.delete_many({"_id": {"$nin": IDS}})
             if scenario in ("insert", "update", "modify"):
                 query = {"_id": {"$nin": IDS}} if scenario == "insert" else {"_id": IDS[7]}
                 result = await databases[name].notes.find_one(query)
                 if scenario == "insert":
                     del result["_id"]
+                    await databases[name].notes.delete_many({"_id": {"$nin": IDS}})
             seen[name] = as_data(result)
         expected = seen[PYMONGO]
         if different := [name for name, value in seen.items() if value != expected]:
@@ -400,7 +505,8 @@ async def measure_server(
             for ops in variants.values():
                 ops["concurrent"] = together(ops["get"])
             await check(databases, variants)
-            for scenario, (title, operations, documents) in SCENARIOS.items():
+            for scenario in measured(variants):
+                title, operations, documents = SCENARIOS[scenario]
                 samples: dict[str, tuple[list[float], list[float]]] = {
                     name: ([], []) for name, ops in variants.items() if scenario in ops
                 }
@@ -419,7 +525,7 @@ async def measure_server(
                         if turn:
                             samples[name][0].extend(wall)
                             samples[name][1].append(cpu / operations / 1000)
-                        if scenario == "insert":
+                        if scenario == "insert" or scenario in BULK:
                             await databases[name].notes.delete_many({"_id": {"$nin": IDS}})
                 results.append(
                     {
