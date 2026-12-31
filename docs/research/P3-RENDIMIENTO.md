@@ -4,7 +4,7 @@
 - **Código medido:** Odeem en `4f7d3a1` (P0 a P3, con `save()`)
 - **Script:** [`benchmarks/run.py`](../../benchmarks/run.py) · **Datos:** [`benchmarks/results/`](../../benchmarks/results/)
 
-Este informe es el punto de partida. El [PR 11](https://github.com/UrielCuriel/odeem/pull/11) reduce el coste de lectura que se describe aquí, y su descripción tiene las cifras posteriores.
+Este informe es el punto de partida. El [PR 11](https://github.com/UrielCuriel/odeem/pull/11) redujo el coste de lectura que se describe aquí. Las cifras actuales están en [RENDIMIENTO.md](RENDIMIENTO.md).
 
 ## Resultado
 

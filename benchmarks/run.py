@@ -2,12 +2,19 @@
 
     uv run --with beanie==2.4.0 python benchmarks/run.py --json results.json
 
+To measure a published version instead of the working tree:
+
+    uv run --no-project --with odeem==0.1.0a2 --with beanie==2.4.0 python benchmarks/run.py
+
+`summarize.py` joins several runs into the file that others read.
+
 Needs `ODEEM_MONGO_RS`, like the tests. `--offline` skips everything that talks to MongoDB, and
 Beanie is skipped when it is not installed. Every run uses databases of its own and drops them.
 
-Two numbers per operation: wall time, which includes the server, and CPU time of this process,
-which does not and is the one to compare. Variants take turns in random order in every round, so
-that a slow moment of the machine does not count against only one of them.
+Two times per operation: wall time, which includes the server, and CPU time of this process, which
+does not and is the one to compare. Variants take turns in random order in every round, so that a
+slow moment of the machine does not count against only one of them. Memory is measured apart,
+because tracing it slows everything down.
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ import random
 import statistics
 import sys
 import time
+import tracemalloc
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -30,8 +38,8 @@ from typing import Any
 from uuid import uuid4
 
 import models as m
-from bson import ObjectId
-from odeem import OdeemContext
+from bson import DBRef, ObjectId
+from odeem import OdeemContext, load_refs
 from odeem.codec import decode, encode
 from odeem.state import remember
 from pymongo import AsyncMongoClient
@@ -45,9 +53,22 @@ except ImportError:
 
 type Operation = Callable[[int], Awaitable[Any]]
 
+FORMAT = 1
+"""Version of the JSON format. Increase it when a reader would have to change."""
+
 SMALL, LARGE = 1000, 100
-PYMONGO, PYDANTIC, ODEEM = "PyMongo (dict)", "PyMongo + Pydantic", "Odeem"
-BEANIE, BEANIE_STATE = "Beanie", "Beanie with state"
+EVENTS, PAGE, PAGE_AFTER = 10_000, 20, 5_000
+COMMENTS, AUTHORS, TOGETHER = 100, 50, 50
+
+PYMONGO, PYDANTIC, ODEEM = "pymongo", "pymongo_pydantic", "odeem"
+BEANIE, BEANIE_STATE = "beanie", "beanie_state"
+LABELS = {
+    PYMONGO: "PyMongo (dict)",
+    PYDANTIC: "PyMongo + Pydantic",
+    ODEEM: "Odeem",
+    BEANIE: "Beanie",
+    BEANIE_STATE: "Beanie with state",
+}
 IDS = [ObjectId(f"{i:024x}") for i in range(SMALL)]
 NOW = datetime(2026, 1, 2, 3, 4, 5, 678000, tzinfo=UTC)
 
@@ -68,7 +89,34 @@ def large(i: int) -> dict[str, Any]:
     return {"customer": f"customer {i}", "lines": lines, "created_at": NOW}
 
 
+def event(i: int) -> dict[str, Any]:
+    # Three events share each moment, so that the order needs the identity to break ties.
+    return {"_id": ObjectId(f"{i:024x}"), "at": i // 3, "name": f"event {i}"}
+
+
+def comment(i: int) -> dict[str, Any]:
+    # Notes that no write scenario changes.
+    return {"_id": IDS[i], "text": f"comment {i}", "note": IDS[100 + i % AUTHORS]}
+
+
+def with_titles(comments: Any, titles: dict[Any, str]) -> list[dict[str, Any]]:
+    return [{"text": c.text, "title": titles[c.note]} for c in comments]
+
+
 # --------------------------------------------------------------------------- operations
+
+
+async def raw_page(db: Any) -> list[dict[str, Any]]:
+    """Cursor pagination by hand. One more document tells whether there is a next page."""
+    last = event(PAGE_AFTER - 1)
+    after = {
+        "$or": [
+            {"at": {"$gt": last["at"]}},
+            {"at": last["at"], "_id": {"$gt": last["_id"]}},
+        ]
+    }
+    found = db.events.find(after, sort=[("at", 1), ("_id", 1)], limit=PAGE + 1)
+    return (await found.to_list())[:PAGE]
 
 
 def pymongo_operations(db: Any) -> dict[str, Operation]:
@@ -80,6 +128,12 @@ def pymongo_operations(db: Any) -> dict[str, Operation]:
         note["title"] = f"saved {i}"
         await db.notes.update_one({"_id": note["_id"]}, {"$set": {"title": note["title"]}})
 
+    async def references(i: int) -> Any:
+        comments = await db.comments.find().to_list()
+        wanted = list({c["note"] for c in comments})
+        notes = {n["_id"]: n for n in await db.notes.find({"_id": {"$in": wanted}}).to_list()}
+        return [{"text": c["text"], "title": notes[c["note"]]["title"]} for c in comments]
+
     return {
         "get": lambda i: db.notes.find_one({"_id": IDS[i % SMALL]}),
         "list_small": lambda i: db.notes.find().to_list(),
@@ -90,6 +144,8 @@ def pymongo_operations(db: Any) -> dict[str, Operation]:
             {"_id": IDS[i % SMALL]}, {"$set": {"title": f"changed {i}"}}
         ),
         "modify": modify,
+        "page": lambda i: raw_page(db),
+        "references": references,
     }
 
 
@@ -116,6 +172,16 @@ def pydantic_operations(db: Any) -> dict[str, Operation]:
         note.title = f"saved {i}"
         await db.notes.update_one({"_id": note.id}, {"$set": {"title": note.title}})
 
+    async def page(i: int) -> Any:
+        return [m.PlainEvent.model_validate(d) for d in await raw_page(db)]
+
+    async def references(i: int) -> Any:
+        comments = [m.PlainComment.model_validate(d) for d in await db.comments.find().to_list()]
+        wanted = list({c.note for c in comments})
+        found = await db.notes.find({"_id": {"$in": wanted}}).to_list()
+        notes = [m.PlainNote.model_validate(d) for d in found]
+        return with_titles(comments, {n.id: n.title for n in notes})
+
     # A direct update has nothing to validate by hand: it would be the PyMongo one again.
     return {
         "get": get,
@@ -124,15 +190,25 @@ def pydantic_operations(db: Any) -> dict[str, Operation]:
         "project": project,
         "insert": insert,
         "modify": modify,
+        "page": page,
+        "references": references,
     }
 
 
-def odeem_operations() -> dict[str, Operation]:
+def odeem_operations(cursor: str | None) -> dict[str, Operation]:
     async def modify(i: int) -> None:
         note = await m.Note.find().where(m.Note.id.eq(IDS[i % SMALL])).one()
         note.title = f"saved {i}"
         if not await note.save():
             raise RuntimeError("save() found nothing to write, so there is nothing to measure")
+
+    async def page(i: int) -> Any:
+        return (await m.Event.find().sort(m.Event.at.asc()).page(PAGE, cursor)).items
+
+    async def references(i: int) -> Any:
+        comments = await m.Comment.find().to_list()
+        notes = await load_refs(c.note for c in comments)
+        return with_titles(comments, {ref: n.title for ref, n in notes.items()})
 
     return {
         "get": lambda i: m.Note.find().where(m.Note.id.eq(IDS[i % SMALL])).one(),
@@ -147,6 +223,8 @@ def odeem_operations() -> dict[str, Operation]:
             .one()
         ),
         "modify": modify,
+        "page": page,
+        "references": references,
     }
 
 
@@ -164,6 +242,10 @@ def beanie_operations(note: Any, order: Any, *, state: bool) -> dict[str, Operat
     async def get(i: int) -> Any:
         return await note.find_one(note.id == IDS[i % SMALL])
 
+    async def references(i: int) -> Any:
+        comments = await b.Comment.find_all(fetch_links=True).to_list()
+        return [{"text": c.text, "title": c.note.title} for c in comments]
+
     result: dict[str, Operation] = {
         "get": get,
         "list_small": lambda i: note.find_all().to_list(),
@@ -176,7 +258,19 @@ def beanie_operations(note: Any, order: Any, *, state: bool) -> dict[str, Operat
         "project": lambda i: note.find_all().project(m.PlainSummary).to_list(),
         "insert": lambda i: note(**small(i)).insert(),
         "update": update,
+        # Beanie has no cursors: this is what it offers to reach the same page.
+        "page": lambda i: (
+            b.Event.find_all().sort("at", "_id").skip(PAGE_AFTER).limit(PAGE).to_list()
+        ),
+        "references": references,
     }
+
+
+def together(get: Operation) -> Operation:
+    async def operation(i: int) -> Any:
+        return await asyncio.gather(*(get(i * TOGETHER + n) for n in range(TOGETHER)))
+
+    return operation
 
 
 # ---------------------------------------------------------------------------- measuring
@@ -190,10 +284,19 @@ SCENARIOS = {
     "insert": ("Validate and insert one document", 50, 1),
     "update": ("Change one field by id, without reading", 50, 1),
     "modify": ("Read one document, change a field and save", 30, 1),
+    "page": (f"Read a page of {PAGE}, {PAGE_AFTER} documents after the first", 20, PAGE),
+    "references": (f"Read {COMMENTS} documents and the {AUTHORS} they refer to", 3, COMMENTS),
+    "concurrent": (f"Read {TOGETHER} documents by id at the same time", 2, TOGETHER),
 }
 
 
-async def seed(db: Any) -> None:
+async def seed(db: Any, *, links: bool) -> None:
+    await db.events.insert_many([event(i) for i in range(EVENTS)])
+    await db.events.create_index([("at", 1), ("_id", 1)])
+    comments = [comment(i) for i in range(COMMENTS)]
+    if links:  # Beanie stores a DBRef
+        comments = [{**c, "note": DBRef("notes", c["note"])} for c in comments]
+    await db.comments.insert_many(comments)
     await db.notes.delete_many({})
     await db.notes.insert_many([{"_id": IDS[i], **small(i)} for i in range(SMALL)])
     await db.orders.delete_many({})
@@ -206,6 +309,8 @@ def as_data(value: Any) -> Any:
         return [as_data(v) for v in value]
     if hasattr(value, "model_dump"):
         value = value.model_dump()
+    if not isinstance(value, dict):
+        return value
     value = dict(value)
     if "_id" in value:
         value["id"] = value.pop("_id")
@@ -232,7 +337,9 @@ async def check(databases: dict[str, Any], variants: dict[str, dict[str, Operati
             raise SystemExit(f"{scenario}: {different} do not match PyMongo")
 
 
-async def measure_server(uri: str, rounds: int, rng: random.Random) -> tuple[list[Any], str]:
+async def measure_server(
+    uri: str, rounds: int, rng: random.Random
+) -> tuple[list[Any], list[Any], str]:
     client: AsyncMongoClient = AsyncMongoClient(
         uri, tz_aware=True, uuidRepresentation="standard", serverSelectionTimeoutMS=3000
     )
@@ -244,7 +351,6 @@ async def measure_server(uri: str, rounds: int, rng: random.Random) -> tuple[lis
         variants = {
             PYMONGO: pymongo_operations(databases[PYMONGO]),
             PYDANTIC: pydantic_operations(databases[PYDANTIC]),
-            ODEEM: odeem_operations(),
         }
         if beanie:
             for name, note, order in (
@@ -252,11 +358,19 @@ async def measure_server(uri: str, rounds: int, rng: random.Random) -> tuple[lis
                 (BEANIE_STATE, b.StateNote, b.StateOrder),
             ):
                 await beanie.init_beanie(database=databases[name], document_models=[note, order])
+                if name == BEANIE:
+                    models = [note, order, b.Event, b.Comment]
+                    await beanie.init_beanie(database=databases[name], document_models=models)
                 variants[name] = beanie_operations(note, order, state=name == BEANIE_STATE)
-        for db in databases.values():
-            await seed(db)
+        for name, db in databases.items():
+            await seed(db, links=name in (BEANIE, BEANIE_STATE))
         results = []
         async with OdeemContext(databases[ODEEM]):
+            start = await m.Event.find().sort(m.Event.at.asc()).page(PAGE_AFTER)
+            variants[ODEEM] = odeem_operations(start.next)
+            variants = {name: variants[name] for name in names}
+            for ops in variants.values():
+                ops["concurrent"] = together(ops["get"])
             await check(databases, variants)
             for scenario, (title, operations, documents) in SCENARIOS.items():
                 samples: dict[str, tuple[list[float], list[float]]] = {
@@ -290,11 +404,38 @@ async def measure_server(uri: str, rounds: int, rng: random.Random) -> tuple[lis
                         },
                     }
                 )
-        return results, server
+            memory = await measure_memory(variants)
+        return results, memory, server
     finally:
         for db in databases.values():
             await client.drop_database(db.name)
         await client.close()
+
+
+async def measure_memory(variants: dict[str, dict[str, Operation]]) -> list[Any]:
+    """What the result of a read occupies while the application keeps it, and the peak."""
+    results = []
+    for scenario in ("list_small", "list_large"):
+        title, _, documents = SCENARIOS[scenario]
+        found = {}
+        for name, operations in variants.items():
+            tracemalloc.start()
+            await operations[scenario](0)  # what is allocated only once
+            gc.collect()
+            before, _ = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            kept = await operations[scenario](0)
+            gc.collect()
+            after, peak = tracemalloc.get_traced_memory()
+            tracemalloc.stop()
+            found[name] = {
+                "kept_bytes": round((after - before) / len(kept)),
+                "peak_bytes": round((peak - before) / len(kept)),
+            }
+        results.append(
+            {"scenario": scenario, "title": title, "documents": documents, "variants": found}
+        )
+    return results
 
 
 def spread(values: list[float]) -> dict[str, float]:
@@ -371,10 +512,17 @@ def tables(report: dict[str, Any]) -> str:
         for name, value in item["variants"].items():
             cpu, wall = value["cpu_us"], value["wall_us"]
             lines.append(
-                f"| {name} | {cpu['median']:,.0f} | {cpu['p10']:,.0f} to {cpu['p90']:,.0f} "
+                f"| {LABELS[name]} | {cpu['median']:,.0f} | {cpu['p10']:,.0f} to {cpu['p90']:,.0f} "
                 f"| {cpu['median'] / reference:.2f}x "
                 f"| {wall['median']:,.0f} | {wall['p95']:,.0f} |"
             )
+        lines.append("")
+    for item in report["memory"]:
+        lines += [f"### Memory: {item['title']}", "", "| Variant | Kept (bytes/doc) | Peak |"]
+        lines.append("| --- | ---: | ---: |")
+        for name, value in item["variants"].items():
+            kept, peak = value["kept_bytes"], value["peak_bytes"]
+            lines.append(f"| {LABELS[name]} | {kept:,} | {peak:,} |")
         lines.append("")
     lines += ["### Steps without a connection", "", "| Step | CPU (µs) | p10 to p90 |"]
     lines.append("| --- | ---: | ---: |")
@@ -401,11 +549,15 @@ def main() -> None:
 
     rng = random.Random(args.seed)
     server: list[Any] = []
+    memory: list[Any] = []
     mongodb = None
     if uri and not args.offline:
-        server, mongodb = asyncio.run(measure_server(uri, args.rounds, rng))
+        server, memory, mongodb = asyncio.run(measure_server(uri, args.rounds, rng))
     packages = ["odeem", "pydantic", "pymongo", *(["beanie"] if beanie else [])]
     report = {
+        "format": FORMAT,
+        "date": datetime.now(UTC).date().isoformat(),
+        "labels": LABELS,
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),
@@ -416,6 +568,7 @@ def main() -> None:
             **{name: version(name) for name in packages},
         },
         "server": server,
+        "memory": memory,
         "offline": measure_offline(args.rounds, rng),
     }
     print(json.dumps(report["environment"]))

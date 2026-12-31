@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Annotated
 
 from bson import ObjectId
-from odeem import Attr, Contract, Embedded, Generated, Id, Model
+from odeem import Attr, Contract, Embedded, Generated, Id, Model, Ref
 from pydantic import BaseModel, Field, InstanceOf
 
 Title = Annotated[str, Field(max_length=60)]
@@ -53,6 +53,18 @@ class Order(Model, collection="orders"):
     created_at: Attr[datetime]
 
 
+class Event(Model, collection="events"):
+    id: Attr[Annotated[Id, Generated()]]
+    at: Attr[int]
+    name: Attr[str]
+
+
+class Comment(Model, collection="comments"):
+    id: Attr[Annotated[Id, Generated()]]
+    text: Attr[str]
+    note: Attr[Ref[Note]]
+
+
 class PlainAuthor(BaseModel):
     name: str
     email: str
@@ -84,3 +96,15 @@ class PlainOrder(BaseModel):
     customer: str
     lines: list[PlainLine]
     created_at: datetime
+
+
+class PlainEvent(BaseModel):
+    id: InstanceOf[ObjectId] = Field(alias="_id")
+    at: int
+    name: str
+
+
+class PlainComment(BaseModel):
+    id: InstanceOf[ObjectId] = Field(alias="_id")
+    text: str
+    note: InstanceOf[ObjectId]
