@@ -44,4 +44,5 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Bulk writes](bulk-writes.md) | Implemented |
 | [Discriminated unions of embedded models](discriminated-unions.md) | Implemented |
 | [Inheritance in one collection](inheritance.md) | Implemented |
+| [Unknown kinds in the base model](unknown-kinds.md) | Ready for Implementation |
 | [Data migrations and seeds](migrations.md) | In Review: seeds are not approved yet |

@@ -74,6 +74,9 @@ So a new kind is deployed in two steps: first the class, everywhere; then the co
 stay within the kinds a process knows says so: `where(Event.kind.in_(list(metadata(Event).kinds)))`. Odeem does not add
 that condition by itself, because it would leave documents out without a word.
 
+[Unknown kinds in the base model](unknown-kinds.md) makes these operations fail too. It is approved, and
+not implemented yet.
+
 ## Alternatives
 
 - **A hidden field with the class name:** less code, but it ties the data to the name and does not show in the metadata.
