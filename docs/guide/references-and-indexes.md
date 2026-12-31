@@ -108,5 +108,9 @@ async with db:
     print((await Session.inspect_indexes()).satisfied)  # True
 ```
 
+`satisfied` means that MongoDB lists every declared index with the same definition. An index that is being built is
+listed too, and a unique one can still fail if there are duplicates, so wait for `create_indexes()` to finish before
+relying on it. Options that Odeem cannot compare do not count either: they are in `unverified` of each check.
+
 `plan.different` and `plan.conflicts` are indexes that MongoDB would refuse to create, because another one is in the
 way. `plan.additional` are not declared, and another application may need them.

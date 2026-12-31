@@ -48,6 +48,9 @@ async with db:
 | `additional` | It exists and is not declared; it may belong to another application |
 
 - What cannot be compared appears in `unverified` instead of being taken as good.
+- `satisfied` is about presence: every declared index is listed with an equivalent definition. It ignores `unverified`,
+  and it is also true while an index is being built, even if the build then fails because of duplicates. A guarantee
+  that needs a unique index must check that its build has finished.
 
 ## Creating indexes
 

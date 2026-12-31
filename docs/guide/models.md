@@ -66,6 +66,10 @@ That is why fields are written `Attr[str]` and not `str`: type checkers see both
 Use `default(value)`, or `default_factory(factory)` for a mutable value. Put constraints and descriptions in
 `Annotated`, with Pydantic's `Field()` or any of its validators.
 
+A validator runs more than once on the same value: when it is received, when the entity is created, when it is read and
+when it is saved. So it must accept its own result and leave it as it is. `str.strip` does; adding a prefix does not, and
+would change the document on every `save()`. For the same reason it must not have side effects.
+
 ## Markers
 
 | Marker | Effect |
