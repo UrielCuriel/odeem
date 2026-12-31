@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReadPreference, ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteConcernError, WriteError
 
-from .codec import decode, decode_fields, decoders_for, embeds_one, encode, utc_ms
+from .codec import decode, decode_fields, decoders_for, embeds_one, encode, same_bson, utc_ms
 from .context import CODEC, OdeemContext, Scope, _active, operation
 from .contracts import Contract, materialize, plain
 from .errors import (
@@ -30,7 +30,7 @@ from .errors import (
     OdeemError,
     PartialWriteError,
 )
-from .fields import Compare, Expr, FieldRef, Logical, Order
+from .fields import Compare, Expr, FieldRef, Logical, Matches, Order
 from .limits import Limits, increment_condition, parent_conditions
 from .meta import (
     Step,
@@ -43,9 +43,11 @@ from .meta import (
     metadata,
     model_of,
     owner_of,
+    place,
     query_adapter,
     resolve,
     steps,
+    subjects,
     unknown_kind,
     unwrap,
     write_adapter,
@@ -115,6 +117,8 @@ def compile_expr(expr: Expr[Any]) -> Document:
     if isinstance(expr, Logical):
         return {expr.op: [compile_expr(e) for e in expr.items]}
     if not isinstance(expr, Compare):
+        if isinstance(expr, Matches):
+            return _compile_matches(expr)
         raise InvalidQueryError("Expected an Odeem expression")
     _, path = resolve(expr.field)
     owner, name = owner_of(expr.field)
@@ -126,6 +130,65 @@ def compile_expr(expr: Expr[Any]) -> Document:
         return {path: {"$in": [encode(_check(adapter, v, expr.field)) for v in expr.value]}}
     # Always an explicit `$eq`: a value is never read as an operator.
     return {path: {expr.op: encode(_check(adapter, expr.value, expr.field))}}
+
+
+def _compile_matches(expr: Matches[Any]) -> Document:
+    """Filter for documents with an embedded value that exists and meets all the conditions."""
+    where = place(expr.field, subjects(expr.items))
+    found = [_about(item, where.models, expr.field) for item in expr.items]
+    if where.kind is not None:
+        found.insert(0, dict(where.kind))
+    last = len(where.path) - 1
+    for position in range(last, -1, -1):
+        name, in_list = where.path[position]
+        # In a union, only an object has the discriminator.
+        alone = position == last and where.kind is None
+        if in_list:
+            condition: Document = {"$elemMatch": {"$and": found}}
+            if alone:
+                condition["$not"] = {"$elemMatch": {"$type": "array"}}
+            found = [{name: condition}]
+        else:
+            # The guard goes first. MongoDB looks inside arrays, where two items could meet one
+            # condition each.
+            guard: Document = {"$type": "object"} if alone else {}
+            found = [{name: exactly(guard)}, *[_inside(name, item) for item in found]]
+    return found[0] if len(found) == 1 else {"$and": found}
+
+
+def _about(
+    expr: Expr[Any], models: tuple[type[Embedded], ...], field: FieldRef[Any, Any]
+) -> Document:
+    """Condition on a value of any of `models`, with the names that they are stored with."""
+    first, *others = models
+    compiled = compile_expr(_of(expr, first))
+    for model in others:
+        if not same_bson(compile_expr(_of(expr, model)), compiled):
+            raise InvalidQueryError(
+                f"{field}: a condition is not the same in {first.__name__} and {model.__name__}; "
+                "use the fields of one"
+            )
+    return compiled
+
+
+def _of(expr: Expr[Any], model: type[Embedded]) -> Expr[Any]:
+    """The same expression about `model`, which may be a subclass with other names."""
+    if isinstance(expr, Logical):
+        return replace(expr, model=model, items=tuple(_of(item, model) for item in expr.items))
+    if expr.model is model or not isinstance(expr, (Compare, Matches)):
+        return expr
+    return replace(expr, model=model, field=replace(expr.field, model=model))
+
+
+def _inside(name: str, condition: Document) -> Document:
+    """The condition, with its paths starting from `name`."""
+    result: Document = {}
+    for key, value in condition.items():
+        if key[0] == "$":  # An operator that joins several conditions.
+            result[key] = [_inside(name, item) for item in value]
+        else:
+            result[f"{name}.{key}"] = value
+    return result
 
 
 def conjunction(predicates: tuple[Expr[Any], ...]) -> Document:

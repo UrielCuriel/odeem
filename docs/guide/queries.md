@@ -66,6 +66,33 @@ by_ada = Article.author.at(Author.name).eq("Ada")
 print(Article.find().where(by_ada).compile().filter)  # {'author.name': {'$eq': 'Ada'}}
 ```
 
+### Several conditions on one embedded value
+
+With a list, `at()` lets a different item meet each condition. `matches()` asks for one item that meets all of them:
+
+```python
+class Review(Embedded):
+    author: Attr[str]
+    stars: Attr[int]
+
+
+class Book(Model, collection="books"):
+    id: Attr[int]
+    reviews: Attr[list[Review]] = default_factory(list[Review])
+
+
+liked_by_ada = Book.reviews.matches(Review.author.eq("Ada"), Review.stars.gte(4))
+print(Book.find().where(liked_by_ada).compile().filter["reviews"]["$elemMatch"])
+# {'$and': [{'author': {'$eq': 'Ada'}}, {'stars': {'$gte': 4}}]}
+```
+
+- It always means that the value exists. In a field with a single embedded model, `matches()` leaves out the documents
+  where it is null or missing, even with `ne()`.
+- `matches(~c)` is "some item does not meet `c`", and `~matches(c)` is "no item meets `c`", which includes an empty list.
+- In a [union](models.md#one-of-several-subdocuments), the value is also of the variant that the conditions are about.
+- It can go inside another `matches()`, for a list inside an item.
+- With an index on `(reviews.author, reviews.stars)`, MongoDB uses both fields. With `at()`, it can only use the first.
+
 ## Reading results
 
 ```python
