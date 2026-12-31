@@ -3,13 +3,15 @@ title: Upsert
 description: Change a document, or create it if it does not exist, with a single write
 author: Claude, for Uriel
 created: 2026-12-29
-updated: 2026-12-30
-status: In Review
+updated: 2026-12-31
+status: Ready for Implementation
 tags:
   - writes
 ---
 
 # Upsert
+
+- Approved by Uriel (2026-12-31), `upsert_many()` included
 
 ## 🎯 Objective
 
@@ -216,7 +218,7 @@ ones were rejected.
 
 ---
 
-## 🧩 Decisions to approve
+## 🧩 Decisions
 
 1. **Require a declared unique index.** It prevents duplicates. In exchange, whoever has the index only in MongoDB must
    declare it in the model. Odeem checks the declaration, not that the index exists: checking it on each write would cost
