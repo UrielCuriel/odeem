@@ -224,6 +224,7 @@ async def test_command(db: OdeemContext, tmp_path: Path) -> None:
     assert "        3 AddField('products')" in run("up", "0001_stock", "--dry-run")
     assert "0001_stock  3 changed" in run("up", "0001_stock")
     assert "pending   0002_stock_cleanup  3 left" in run("status", "--count")
+    assert "        3 DropField('products')  needs --confirm" in run("up", "--dry-run")
     assert "Confirm it by its id" in run("up", code=1)
     assert "applied" in run("up", "--confirm", "0002_stock_cleanup")
     assert await products.find_one({"_id": 1}) == {"_id": 1, "name": "n", "stock": 5}

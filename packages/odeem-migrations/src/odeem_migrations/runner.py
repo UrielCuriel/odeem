@@ -118,8 +118,8 @@ async def migrate(
     """Apply what is pending and return it.
 
     `only` has the ids to apply; those that they require are applied too, and the rest are left
-    alone. If it stops for any reason, calling it again continues. `confirm` has the ids that may
-    remove data or indexes; if one is missing, nothing runs.
+    alone. If it stops for any reason, calling it again continues. `confirm` has the ids with a
+    `destructive` step, such as `DropField` or `Run`; if one is missing, nothing runs.
 
     One that was edited after starting here is refused, because what it already did may not fit
     with the rest. `accept_edits` has the ids where you know that it does. One that is applied
@@ -151,7 +151,7 @@ async def migrate(
             history = await _history(scope)
             pending = choose(history)
             for migration in edited(history):
-                await _record(scope, migration.id, {"$set": _identity(migration)})
+                await record(scope, HISTORY, migration.id, {"$set": _identity(migration)})
             return tuple([await _apply(scope, m) for m in pending])
 
         return await locked(scope, work)
@@ -168,8 +168,8 @@ async def revert(
     """Undo one migration, whichever were applied later, with its `down` steps.
 
     It fails if an applied one requires it. Afterwards it is pending again. What a step removed is
-    not recovered, so a `down` that removes something needs `confirm` too. `accept_edits` is as in
-    `migrate()`.
+    not recovered, so a `down` with a `destructive` step needs `confirm` too. `accept_edits` is as
+    in `migrate()`.
     """
     declared = sort_migrations(migrations)
     [migration] = [m for m in declared if m.id in _known({m.id: m for m in declared}, {id})]
@@ -195,7 +195,7 @@ async def revert(
             if users:
                 raise MigrationOrderError(f"{id}: revert first {', '.join(users)}")
             start = {**_identity(migration), "reverting": True}
-            await _record(scope, id, {"$set": start, "$unset": {"finished_at": ""}})
+            await record(scope, HISTORY, id, {"$set": start, "$unset": {"finished_at": ""}})
             changed = await _run_steps(scope, id, down)
             finished = {"_id": id, "token": _token()}
             if not (await durable(scope, HISTORY).delete_one(finished)).deleted_count:
@@ -210,9 +210,9 @@ async def _apply(scope: Scope, migration: Migration) -> MigrationResult:
         "$set": _identity(migration),
         "$setOnInsert": {"started_at": datetime.now(UTC)},
     }
-    await _record(scope, migration.id, start)
+    await record(scope, HISTORY, migration.id, start)
     changed = await _run_steps(scope, migration.id, migration.steps)
-    await _record(scope, migration.id, {"$currentDate": {"finished_at": True}})
+    await record(scope, HISTORY, migration.id, {"$currentDate": {"finished_at": True}})
     return MigrationResult(migration.id, changed, await _left(scope, migration.steps))
 
 
@@ -226,12 +226,12 @@ def _token() -> int:
     return lease.token
 
 
-async def _record(scope: Scope, id: str, change: Document) -> None:
-    """Write in the history, unless a process that took the lock later already did."""
+async def record(scope: Scope, collection: str, id: str, change: Document) -> None:
+    """Write in a history, unless a process that took the lock later already did."""
     token = _token()
     change = {**change, "$set": {**change.get("$set", {}), "token": token}}
     try:
-        await durable(scope, HISTORY).update_one(
+        await durable(scope, collection).update_one(
             {"_id": id, "token": {"$not": {"$gt": token}}}, change, upsert=True
         )
     except DuplicateKeyError:
@@ -340,7 +340,7 @@ def _check_confirmed(steps: Mapping[str, Sequence[Step]], confirmed: set[str]) -
     ]
     if missing:
         raise UnconfirmedMigrationError(
-            f"This removes data or indexes: {', '.join(missing)}. Confirm it by its id; nothing "
+            f"This may remove data or indexes: {', '.join(missing)}. Confirm it by its id; nothing "
             "was run"
         )
 

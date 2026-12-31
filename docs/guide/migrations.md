@@ -38,6 +38,7 @@ other users of the machine could see its password.
 | `odeem-migrations up` | Applies everything that is pending |
 | `odeem-migrations up ID` | Applies only that one, and those it requires. `--dry-run` only shows it |
 | `odeem-migrations down ID` | Reverts only that one |
+| `odeem-migrations environment` | Shows or records which environment the database is, for the [seeds](seeds.md#choose-where-it-runs) |
 | `odeem-migrations indexes` | Compares the declared indexes. `--create` creates the missing ones |
 
 ## Draft from the models
@@ -185,6 +186,19 @@ form in the meantime, or a later step undid it, such as removing a temporary fie
 more: stop the old code first, and use `check` to be sure. This count is made once the migration is recorded, so if it fails the
 migration is applied all the same, and the command says that it could not count.
 
+## What needs to be confirmed
+
+| Step | Needs `--confirm ID` |
+| --- | --- |
+| `DropField`, `DropIndex` | Always |
+| `Run` | Yes, unless you write `Run(copy, pending, destructive=False)` |
+| `Update`, `Transform` | Only with `destructive=True`, for example if it overwrites a value that is not kept anywhere |
+| `AddField`, `Rename` | No, but undoing an `AddField` does |
+
+`--dry-run` shows which ones. Confirming is telling that you know what you do, not a protection: nothing checks that
+`destructive=False` is true. Migrations are code with all the permissions of who runs them, also with `--dry-run`, and who
+writes them answers for what they do.
+
 ## If something goes wrong
 
 - **MongoDB or your code fails:** the command shows the kind of error, its code or the line that raised it, and the step, but
@@ -193,7 +207,8 @@ migration is applied all the same, and the command says that it could not count.
 - **You had to edit it after it started:** what it already did may not fit with the new steps, so `up` and `down` refuse.
   If you know that it does, pass `--accept-edit ID`. The same goes for changing `requires` or `down` in one that is applied,
   which does not run again, and for one recorded by an older version, which did not keep what it requires. Of a function only the name is compared: if you change its code, nothing notices.
-- **It removes data:** `up` and `down` refuse until you name the migration with `--confirm ID`. Reverting cannot recover
+- **It may remove data:** `up` and `down` refuse until you name the migration with `--confirm ID`, and also the ones that it
+  requires if they need it. See [what needs to be confirmed](#what-needs-to-be-confirmed). Reverting cannot recover
   what was removed. Undoing an `AddField` removes the field from every document, also from those that had it before or got
   another value later.
 - **A field was not copied everywhere:** `DropField(..., requires={"new": {"$exists": True}})` fails instead of losing the
