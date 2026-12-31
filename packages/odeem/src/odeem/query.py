@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import cache
-from typing import Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import bson
 from bson.raw_bson import RawBSONDocument
@@ -63,6 +63,9 @@ from .pages import (
 )
 from .state import remember, restore
 from .stored import only_known_validation
+
+if TYPE_CHECKING:
+    from .aggregate import Group, Grouped, Pipeline
 
 type Document = dict[str, Any]
 
@@ -122,6 +125,12 @@ def compile_expr(expr: Expr[Any]) -> Document:
         return {path: {"$in": [encode(_check(adapter, v, expr.field)) for v in expr.value]}}
     # Always an explicit `$eq`: a value is never read as an operator.
     return {path: {expr.op: encode(_check(adapter, expr.value, expr.field))}}
+
+
+def conjunction(predicates: tuple[Expr[Any], ...]) -> Document:
+    """Filter for documents that meet all of `predicates`, of which there is at least one."""
+    first, *others = predicates
+    return {"$and": [compile_expr(p) for p in predicates]} if others else compile_expr(first)
 
 
 def _filter(
@@ -271,6 +280,28 @@ class Find[M: Model, R: BaseModel]:
         """Let a base model count, or `select()`, documents of a kind that it does not know."""
         _require_base(self.model)
         return replace(self, unknown=True)
+
+    def group[G: Group[Any]](self, result: type[G]) -> Grouped[G]:
+        """Summarize the documents of the query as `result` declares.
+
+        `sort()`, `skip()` and `limit()` apply to the documents before this call, and to the
+        groups after it.
+        """
+        from .aggregate import group
+
+        return group(self, result)
+
+    def aggregate[A: BaseModel](
+        self, stages: Sequence[Mapping[str, Any]], result: type[A]
+    ) -> Pipeline[A]:
+        """Add aggregation stages written by hand, and validate what they return with `result`.
+
+        Stages use MongoDB names and operators and are not checked, so never build them from
+        external input.
+        """
+        from .aggregate import pipeline
+
+        return pipeline(self, stages, result)
 
     def compile(self) -> FindCommand:
         """Command that will be sent. Pure: needs no context or connection."""

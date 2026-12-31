@@ -2,6 +2,7 @@
 
 from importlib.metadata import version as _version
 
+from .aggregate import Group
 from .context import OdeemContext, transaction
 from .contracts import (
     Contract,
@@ -24,6 +25,7 @@ from .fields import (
     Revision,
     UniqueIndex,
     UpdatedAt,
+    count,
     default,
     default_factory,
 )
@@ -39,9 +41,9 @@ __version__ = _version("odeem")
 __all__ = [
     "__version__",
     "Attr", "BsonName", "Contract", "ContractFieldMeta", "ContractMeta", "CreatedAt",
-    "Embedded", "FieldMeta", "FieldRef", "Generated", "Id", "Index", "IndexCheck",
+    "Embedded", "FieldMeta", "FieldRef", "Generated", "Group", "Id", "Index", "IndexCheck",
     "IndexPlan", "IndexSpec", "Internal", "Kind", "Model", "ModelMeta", "NotPersisted",
     "OdeemContext", "Page", "Ref", "Revision", "UniqueIndex", "UpdatedAt", "Variants",
-    "contract_metadata", "declared_indexes", "default", "default_factory", "load_refs",
+    "contract_metadata", "count", "declared_indexes", "default", "default_factory", "load_refs",
     "materialize", "metadata", "omitted", "save_command", "transaction",
 ]  # fmt: skip

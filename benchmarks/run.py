@@ -2,9 +2,9 @@
 
     uv run --with beanie==2.4.0 python benchmarks/run.py --json results.json
 
-To measure a published version instead of the working tree:
+To measure a published version instead of the working tree, which must have all that is measured:
 
-    uv run --no-project --with odeem==0.1.0a2 --with beanie==2.4.0 python benchmarks/run.py
+    uv run --no-project --with odeem==X --with beanie==2.4.0 python benchmarks/run.py
 
 `summarize.py` joins several runs into the file that others read.
 
@@ -119,6 +119,26 @@ async def raw_page(db: Any) -> list[dict[str, Any]]:
     return (await found.to_list())[:PAGE]
 
 
+GROUP = [
+    {"$unwind": "$lines"},
+    {
+        "$group": {
+            "_id": "$lines.sku",
+            "quantity": {"$sum": "$lines.quantity"},
+            "price": {"$avg": "$lines.price"},
+        }
+    },
+    {"$project": {"_id": 0, "sku": "$_id", "quantity": 1, "price": 1}},
+    {"$sort": {"sku": 1}},
+]
+
+
+async def raw_group(db: Any) -> list[dict[str, Any]]:
+    async with await db.orders.aggregate(GROUP) as cursor:
+        found: list[dict[str, Any]] = await cursor.to_list()
+    return found
+
+
 def pymongo_operations(db: Any) -> dict[str, Operation]:
     async def insert(i: int) -> Any:
         return await db.notes.insert_one(small(i))
@@ -146,6 +166,7 @@ def pymongo_operations(db: Any) -> dict[str, Operation]:
         "modify": modify,
         "page": lambda i: raw_page(db),
         "references": references,
+        "group": lambda i: raw_group(db),
     }
 
 
@@ -182,6 +203,9 @@ def pydantic_operations(db: Any) -> dict[str, Operation]:
         notes = [m.PlainNote.model_validate(d) for d in found]
         return with_titles(comments, {n.id: n.title for n in notes})
 
+    async def group(i: int) -> Any:
+        return [m.PlainSkuTotals.model_validate(d) for d in await raw_group(db)]
+
     # A direct update has nothing to validate by hand: it would be the PyMongo one again.
     return {
         "get": get,
@@ -192,6 +216,7 @@ def pydantic_operations(db: Any) -> dict[str, Operation]:
         "modify": modify,
         "page": page,
         "references": references,
+        "group": group,
     }
 
 
@@ -225,6 +250,7 @@ def odeem_operations(cursor: str | None) -> dict[str, Operation]:
         "modify": modify,
         "page": page,
         "references": references,
+        "group": lambda i: m.Order.find().group(m.SkuTotals).sort(m.SkuTotals.sku.asc()).to_list(),
     }
 
 
@@ -263,6 +289,7 @@ def beanie_operations(note: Any, order: Any, *, state: bool) -> dict[str, Operat
             b.Event.find_all().sort("at", "_id").skip(PAGE_AFTER).limit(PAGE).to_list()
         ),
         "references": references,
+        "group": lambda i: order.aggregate(GROUP, projection_model=m.PlainSkuTotals).to_list(),
     }
 
 
@@ -286,6 +313,7 @@ SCENARIOS = {
     "modify": ("Read one document, change a field and save", 30, 1),
     "page": (f"Read a page of {PAGE}, {PAGE_AFTER} documents after the first", 20, PAGE),
     "references": (f"Read {COMMENTS} documents and the {AUTHORS} they refer to", 3, COMMENTS),
+    "group": (f"Total 50 groups from {LARGE} documents with 50 embedded models", 5, 50),
     "concurrent": (f"Read {TOGETHER} documents by id at the same time", 2, TOGETHER),
 }
 

@@ -4,7 +4,7 @@ description: Summarize documents inside MongoDB, with a typed and validated resu
 author: Claude, at Uriel's request
 created: 2026-12-29
 updated: 2026-12-31
-status: Ready for Implementation
+status: Implemented
 tags:
   - core
   - queries
@@ -145,8 +145,8 @@ await Order.find().where(Order.status.eq("paid")).aggregate(stages, Report).to_l
 - Compiling needs no connection. The database and the transaction are resolved when it runs.
 - A model with `kind=` groups only its own documents. The base model of a collection follows
   [Unknown kinds in the base model](unknown-kinds.md): if the documents chosen by `find()`
-  include one of an unknown kind, `group()` and `aggregate()` fail with `UnknownKindError`, with the same two steps as
-  `count()`. `any_kind()` groups the whole collection.
+  include one of an unknown kind, `group()` and `aggregate()` fail with `UnknownKindError`, after looking for one in a
+  query of its own. `any_kind()` groups the whole collection.
 - Text is compared as the collection does. See "Text and collation".
 
 ### What is checked
@@ -192,6 +192,8 @@ Only the BSON type is checked, not the other rules of the model, such as a range
   group. A group left out for another reason does not have its total checked, because it decided nothing.
 - **The type of keys** is checked on the groups that are returned, before converting them. Without this, Pydantic
   would turn a key `"2"` into 2, and there would be two rows for the same key.
+- **A field with `nullable()` that is inside an embedded model** also has that model checked, even in a key. Otherwise a
+  number in place of the model would look like a missing field. A key like this cannot use an index.
 - **A group left out by a filter or a limit does not have its key checked**, as `find()` does not check the documents it
   does not return. The other rows are still right: a key that is not equal never joins their group.
 
@@ -325,7 +327,7 @@ Checking the key inside `$group` too would find every wrong key, but MongoDB cou
 
 ---
 
-## 🧩 Proposed decisions
+## 🧩 Decisions
 
 - **`unwind=` is explicit.** Unwinding a list as soon as one of its fields is used would be shorter, but it would
   multiply the totals of the document with nothing in the code to show it.
@@ -351,16 +353,13 @@ Checking the key inside `$group` too would find every wrong key, but MongoDB cou
 
 ## 📌 Considerations
 
-- `Order.address.at(Address.city)` looks like a `str` even if the address may be `null`. There must be a way to say so;
-  I propose `nullable()`.
+- `Order.address.at(Address.city)` looks like a `str` even if the address may be `null`. `nullable()` says so.
 - `FieldRef` gains methods that only work inside a `Group`, and they appear in the autocompletion of every field.
 
 ---
 
 ## 🔗 Implementation references
 
-- **[PR 37](https://github.com/UrielCuriel/odeem/pull/37)**: code written before this document. It is on hold and does
-  not meet it yet: it does not check the operands, accepts rounded sums, allows adding fields of the document with
-  `unwind=`, and a result field stored as `_id` replaces the key of the group. Without those checks it used 1.26 times
-  the CPU of PyMongo with Pydantic, against 1.42 for Beanie.
+- **Code**: `packages/odeem/src/odeem/aggregate.py`, with its tests in `packages/odeem/tests/test_aggregate.py`.
+- **[User guide](../guide/aggregations.md)**.
 - **[MongoDB: `$sum`](https://www.mongodb.com/docs/manual/reference/operator/aggregation/sum/)**: how it treats types.

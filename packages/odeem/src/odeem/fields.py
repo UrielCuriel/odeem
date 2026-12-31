@@ -7,13 +7,28 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Annotated, Any, NoReturn, Protocol, cast, get_args, overload
+from dataclasses import dataclass, field, replace
+from datetime import datetime
+from decimal import Decimal
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    NoReturn,
+    Protocol,
+    cast,
+    get_args,
+    overload,
+)
+from zoneinfo import ZoneInfo
 
 from bson import ObjectId
 from pydantic import Field, GetCoreSchemaHandler, GetJsonSchemaHandler
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema, core_schema
+
+from .errors import InvalidQueryError
 
 # --------------------------------------------------------------------------- markers
 
@@ -149,6 +164,34 @@ class Order[M]:
     direction: int
 
 
+type Unit = Literal["year", "quarter", "month", "week", "day", "hour", "minute", "second"]
+
+
+@dataclass(frozen=True, slots=True)
+class Reduction:
+    """How MongoDB obtains a field of a `Group`: a key, or a value from all of its documents."""
+
+    op: Literal["key", "count", "$sum", "$avg", "$min", "$max"]
+    field: FieldRef[Any, Any] | None = None
+    unit: Unit | None = None
+    timezone: str = "UTC"
+
+
+def _reduction(
+    op: Literal["key", "count", "$sum", "$avg", "$min", "$max"],
+    field: FieldRef[Any, Any] | None = None,
+    unit: Unit | None = None,
+    timezone: str = "UTC",
+) -> Any:
+    # `Group` takes it out of the class before Pydantic can see it as a default value.
+    return Reduction(op, field, unit, timezone)
+
+
+def count() -> Attr[int]:
+    """Number of documents in each group, or of items with `unwind=`. Only for a `Group`."""
+    return cast("Attr[int]", _reduction("count"))
+
+
 class _Inside[E, U](Protocol):
     """A `FieldRef[X, U]` for any `X` that is part of `E`. Only type checkers use it."""
 
@@ -169,6 +212,8 @@ class FieldRef[M, T]:
     path: tuple[str, ...]
     variants: tuple[tuple[int, type[Any]], ...] = ()
     """Position of each step into a union, and the model `at()` was given there."""
+    optional: bool = field(default=False, compare=False)
+    """Whether `nullable()` was called."""
 
     def _compare(self, op: str, value: object) -> Expr[M]:
         return Compare(self.model, op, self, value)
@@ -228,6 +273,73 @@ class FieldRef[M, T]:
         from .meta import nest
 
         return nest(self, cast("FieldRef[Any, Any]", field))
+
+    # What follows declares the fields of a `Group`. mypy warns that a `FieldRef[M, None]` would
+    # match two overloads with different results; no field has that type.
+
+    def nullable(self) -> FieldRef[M, T | None]:
+        """The same field, but a group accepts that it is null or missing.
+
+        `at()` gives the type inside the embedded model, which may itself be null.
+        """
+        return cast("FieldRef[M, T | None]", replace(self, optional=True))
+
+    @overload
+    def key[E](self: FieldRef[M, list[E]]) -> Attr[E]: ...
+    @overload
+    def key(self) -> Attr[T]: ...
+    def key(self) -> Any:
+        """One group for each value. For a list, for each item: it needs `unwind=`."""
+        return _reduction("key", self)
+
+    @overload
+    def trunc(
+        self: FieldRef[M, datetime], unit: Unit, timezone: ZoneInfo | None = None
+    ) -> Attr[datetime]: ...
+    @overload
+    def trunc(
+        self: FieldRef[M, datetime | None], unit: Unit, timezone: ZoneInfo | None = None
+    ) -> Attr[datetime | None]: ...
+    def trunc(self, unit: Unit, timezone: ZoneInfo | None = None) -> Any:
+        """One group for each day, month, etc. Its value is the instant when it starts.
+
+        Days start at midnight in `timezone`, which is UTC by default, and weeks on Monday.
+        """
+        if unit not in get_args(Unit.__value__):
+            raise InvalidQueryError(f"{self}: trunc() does not know that unit")
+        if timezone is not None and not (isinstance(timezone, ZoneInfo) and timezone.key):
+            raise InvalidQueryError(f"{self}: the time zone must be a ZoneInfo with a name")
+        return _reduction("key", self, unit, "UTC" if timezone is None else timezone.key)
+
+    @overload
+    def sum(self: FieldRef[M, int] | FieldRef[M, int | None]) -> Attr[int]: ...  # type: ignore[overload-overlap]
+    @overload
+    def sum(self: FieldRef[M, float] | FieldRef[M, float | None]) -> Attr[float]: ...  # type: ignore[overload-overlap]
+    @overload
+    def sum(self: FieldRef[M, Decimal] | FieldRef[M, Decimal | None]) -> Attr[Decimal]: ...
+    def sum(self) -> Any:
+        """Sum of the group. If the field may be null, those values add nothing."""
+        return _reduction("$sum", self)
+
+    @overload
+    def avg(self: FieldRef[M, int] | FieldRef[M, float]) -> Attr[float]: ...
+    @overload
+    def avg(self: FieldRef[M, Decimal]) -> Attr[Decimal]: ...
+    @overload
+    def avg(self: FieldRef[M, int | None] | FieldRef[M, float | None]) -> Attr[float | None]: ...  # type: ignore[overload-overlap]
+    @overload
+    def avg(self: FieldRef[M, Decimal | None]) -> Attr[Decimal | None]: ...
+    def avg(self) -> Any:
+        """Average of the group, ignoring the null values that the field allows."""
+        return _reduction("$avg", self)
+
+    def min(self) -> Attr[T]:
+        """Lowest value of the group, ignoring the null ones that the field allows."""
+        return cast("Attr[T]", _reduction("$min", self))
+
+    def max(self) -> Attr[T]:
+        """Highest value of the group, ignoring the null ones that the field allows."""
+        return cast("Attr[T]", _reduction("$max", self))
 
     def __bool__(self) -> NoReturn:
         raise TypeError("A field reference has no truth value")
