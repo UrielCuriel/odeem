@@ -7,7 +7,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from dataclasses import field as attribute  # Some steps have their own `field`.
+from typing import Any
 
 from bson import encode
 from bson.raw_bson import RawBSONDocument
@@ -26,6 +27,9 @@ from .errors import (
 
 HISTORY = "odeem_migrations"
 LOCK = "odeem_migrations_lock"
+ENVIRONMENT = "odeem_migrations_environment"
+SEEDS = "odeem_migrations_seeds"
+RESERVED = frozenset({HISTORY, LOCK, ENVIRONMENT, SEEDS})
 _MAX_PASSES = 10
 
 
@@ -84,8 +88,11 @@ class Step(ABC):
     """One change to the database. Running it again when nothing is pending does nothing."""
 
     __slots__ = ()
-    destructive: ClassVar[bool] = False
-    """It removes something that cannot be recovered, so it needs confirmation."""
+    destructive: bool = False
+    """It may remove something that cannot be recovered, so it needs confirmation.
+
+    It is not in the signature, because it does not change what the step does.
+    """
 
     def __str__(self) -> str:
         return f"{type(self).__name__}({getattr(self, 'collection', '')!r})"
@@ -116,12 +123,16 @@ class Update(Step):
 
     Here and in the other steps, `revision` names the field of `Revision()`, to raise it. Then a
     `save()` of what was read before the change fails instead of overwriting it.
+
+    With `destructive=True`, for example if it overwrites a value that is not kept anywhere, it
+    needs confirmation.
     """
 
     collection: str
     pending: Mapping[str, Any]
     set: Mapping[str, Any]
     revision: str | None = None
+    destructive: bool = attribute(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
         _check_collection(self, self.collection)
@@ -165,7 +176,7 @@ class Transform(Step):
 
     `apply` receives the `_id` and the declared `fields` of a document, and returns the ones to
     set. It cannot see or write any other. If one of them changes in the meantime, the document is
-    read and computed again instead of being overwritten.
+    read and computed again instead of being overwritten. `destructive` is as in `Update`.
     """
 
     collection: str
@@ -174,6 +185,7 @@ class Transform(Step):
     apply: Callable[[Document], Mapping[str, Any]]
     batch: int = 1000
     revision: str | None = None
+    destructive: bool = attribute(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
         _check_collection(self, self.collection)
@@ -382,10 +394,13 @@ class Run(Step):
 
     Both functions are asynchronous and receive the PyMongo database. `pending` returns how much is
     left, so that a run that stopped can continue; `apply` must leave nothing.
+
+    It needs confirmation unless it says `destructive=False`. Nothing checks that it is true.
     """
 
     apply: Callable[[AsyncDatabase[Document]], Awaitable[object]]
     pending: Callable[[AsyncDatabase[Document]], Awaitable[int]]
+    destructive: bool = attribute(default=True, kw_only=True)
 
     def __str__(self) -> str:
         return f"Run({_name(self.apply)})"
@@ -418,7 +433,7 @@ class DropField(Step):
     field: str
     requires: Mapping[str, Any] | None = None
     revision: str | None = None
-    destructive: ClassVar[bool] = True
+    destructive: bool = attribute(default=True, init=False, repr=False)
 
     def __post_init__(self) -> None:
         _check_collection(self, self.collection)
@@ -463,7 +478,7 @@ class DropIndex(Step):
     collection: str
     name: str
     keys: Sequence[tuple[str, int | str]]
-    destructive: ClassVar[bool] = True
+    destructive: bool = attribute(default=True, init=False, repr=False)
 
     def __post_init__(self) -> None:
         _check_collection(self, self.collection)
@@ -515,8 +530,8 @@ def _name(function: Any) -> str:
 
 
 def _check_collection(step: Step, name: str) -> None:
-    if name in (HISTORY, LOCK):
-        raise InvalidMigrationError(f"{step}: that collection keeps the history or the lock")
+    if name in RESERVED:
+        raise InvalidMigrationError(f"{step}: that collection belongs to odeem-migrations")
 
 
 def _check_pending(step: Step, pending: Mapping[str, Any]) -> None:

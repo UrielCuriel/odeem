@@ -1,6 +1,7 @@
 """Candidate A (chosen): dual-access descriptor `Attr[T]`."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Literal, assert_type
 
 from odeem import (
@@ -9,11 +10,13 @@ from odeem import (
     Embedded,
     FieldRef,
     Generated,
+    Group,
     Id,
     Kind,
     Model,
     Page,
     Ref,
+    count,
     default,
     default_factory,
     load_refs,
@@ -108,6 +111,49 @@ class WrongFilters(Filters[Note]):
     sort = sort_by(Note.title)  # error: P5 filters
 
 
+class Sale(Model):
+    id: Attr[int]
+    price: Attr[Decimal]
+    discount: Attr[Decimal | None] = default(None)
+    rating: Attr[int | None] = default(None)
+    at: Attr[datetime]
+    paid: Attr[bool] = default(False)
+
+
+class Sales(Group[Sale]):
+    day: Attr[datetime] = Sale.at.trunc("day")  # ok: P6 groups
+    sales: Attr[int] = count()  # ok: P6 groups
+    price: Attr[Decimal] = Sale.price.sum()  # ok: P6 groups
+    discount: Attr[Decimal] = Sale.discount.sum()  # ok: P6 groups
+    average: Attr[Decimal | None] = Sale.discount.avg()  # ok: P6 groups
+    rating: Attr[float | None] = Sale.rating.avg()  # ok: P6 groups
+    best: Attr[int | None] = Sale.rating.max()  # ok: P6 groups
+
+
+class WrongSales(Group[Sale]):
+    day: Attr[str] = Sale.at.trunc("day")  # error: P6 groups
+    unit: Attr[datetime] = Sale.at.trunc("days")  # error: P6 groups
+    sales: Attr[str] = count()  # error: P6 groups
+    price: Attr[float] = Sale.price.sum()  # error: P6 groups
+    rating: Attr[float] = Sale.rating.avg()  # error: P6 groups
+    paid: Attr[int] = Sale.paid.sum()  # error: P6 groups
+
+
+class Tags(Group[Note], unwind=Note.tags):
+    tag: Attr[str] = Note.tags.key()  # ok: P6 groups
+    author: Attr[str | None] = Note.author.at(Author.name).nullable().min()  # ok: P6 groups
+
+
+async def groups() -> None:
+    query = Sale.find().where(Sale.paid.eq(True)).group(Sales)
+    assert_type(await query.to_list(), list[Sales])  # ok: P6 groups
+    query.where(Sales.sales.gt(1)).sort(Sales.day.asc())  # ok: P6 groups
+    query.where(Sales.sales.gt("1"))  # error: P6 groups
+    query.where(Sale.paid.eq(True))  # error: P6 groups
+    query.sort(Tags.tag.asc())  # error: P6 groups
+    assert_type(await Note.find().aggregate([], Note).one(), Note)  # ok: P6 groups
+
+
 def instance(note: Note) -> None:
     assert_type(note.title, str)  # ok: S01
     assert_type(note.views, int)  # ok: S01
@@ -193,6 +239,16 @@ async def instance_writes(note: Note, other: Other) -> None:
     await Note.save()  # error: P3 save
     assert_type(await Note.save_many([note]), int)  # ok: P3 save in bulk
     await Note.save_many([other])  # error: P3 save in bulk
+
+
+async def upserts(note: Note) -> None:
+    query = Note.update().where(Note.title.eq("x"))
+    upsert = query.or_insert(NoteCreate(title="x"))  # ok: P3 upsert
+    assert_type(await upsert.one_and_return("after"), Note)  # ok: P3 upsert
+    assert_type(await upsert.one_and_return("before"), Note | None)  # ok: P3 upsert
+    await Note.upsert_many([upsert, query.or_insert(note)])  # ok: P3 upsert
+    query.or_insert(OtherCreate(title="x"))  # error: P3 upsert
+    await Other.upsert_many([upsert])  # error: P3 upsert
 
 
 async def references(link: Link, note: Note, other: Other) -> None:

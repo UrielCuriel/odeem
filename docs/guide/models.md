@@ -173,7 +173,7 @@ print(Event.find().where(Event.kind.in_(["click", "visit"])).compile().collectio
   Until then, the operations of `Event` that reach those documents fail in the old version.
 - To clean up a kind whose class no longer exists, ask for the whole collection with `any_kind()`:
   `Event.delete().any_kind().where(Event.kind.eq("old"))`. It also works in `update()`, `count()` and `select()`.
-- A subclass can add fields, and change the default of an inherited one, but nothing else about it.
+- A subclass can add fields, and change the default or the description of an inherited one, but nothing else about it.
 - A class between the two, without `kind=`, only shares fields. A model with a kind cannot be extended.
 
 An index that only one kind declares covers just its documents. Declare one that starts with `Event.kind` if you often

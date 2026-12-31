@@ -46,8 +46,11 @@ _EMPTY_SEED = '''\
 
 from odeem_migrations import Seed
 
-# Leave it empty to run it everywhere, or name where, such as ["dev", "test"].
+# Where it runs: ["*"] is everywhere, and ["dev", "test"] only there. It cannot be empty.
 environments = []
+
+# Run it only once in each database, so that it does not bring back what someone deletes.
+# once = True
 
 # Seed(Role, [Role(id="admin", name="Administrator")])
 seeds = []

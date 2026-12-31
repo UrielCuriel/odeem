@@ -54,7 +54,8 @@ down = [
   transactions, and works on a standalone server.
 - Steps: `AddField`, `Rename`, `Update`, `Transform` (a Python function), `Run` (your own code, for several
   collections), `DropField` and `DropIndex`.
-- What removes data or an index needs `--confirm` with the id of the migration.
+- What removes data or an index needs `--confirm` with the id of the migration. So does `Run`, unless it says
+  `destructive=False`.
 - Only one process migrates a database at a time.
 - Everything is also a Python function: `migrate()`, `revert()`, `inspect_migrations()`, `check_documents()`.
 - Nothing runs on import, on connection or on the first query.
@@ -68,14 +69,15 @@ Data that must exist, such as roles or examples, is kept apart from migrations, 
 from odeem_migrations import Seed
 from shop.models import Role
 
-environments = []  # or ["dev", "test"], to run only there
+environments = ["*"]  # everywhere; ["dev", "test"], only there
 
 seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 ```
 
 ```bash
-odeem-migrations seed             # add what is missing
-odeem-migrations seed --env dev   # and what is only for that environment
+odeem-migrations environment dev   # record once which environment this database is
+odeem-migrations seed              # add what is missing: what is for everywhere, and for dev
 ```
 
-It can be repeated, and leaves the documents that exist as they are unless you ask to update them.
+It can be repeated, and leaves the documents that exist as they are unless you name the fields to
+update. With `once = True` it does not run again after it finishes.

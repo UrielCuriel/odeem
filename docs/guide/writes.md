@@ -4,6 +4,7 @@
 from datetime import UTC, datetime
 from typing import Annotated
 
+from pydantic import Field
 from pymongo import AsyncMongoClient
 
 from odeem import (
@@ -16,6 +17,7 @@ from odeem import (
     Model,
     OdeemContext,
     Revision,
+    UniqueIndex,
     UpdatedAt,
     default,
     omitted,
@@ -41,6 +43,23 @@ class UserPatch(Contract[User]):
     name: str = omitted()
 
 
+class Setting(Model, collection="settings"):
+    id: Attr[Annotated[Id, Generated()]]
+    key: Attr[Annotated[str, UniqueIndex()]]
+    value: Attr[str]
+    changes: Attr[int] = default(0)
+
+
+class SettingCreate(Contract[Setting]):
+    key: str
+    value: str
+
+
+class Invoices(Model, collection="invoices"):
+    id: Attr[str]
+    last: Attr[int]
+
+
 client = AsyncMongoClient("mongodb://localhost:27017")
 db = OdeemContext(client["guide"])
 ```
@@ -52,6 +71,7 @@ db = OdeemContext(client["guide"])
 | New data | `User.insert()` |
 | Many new documents | `User.insert_many()` |
 | A change that does not depend on reading first | `User.update()` |
+| A change, or a new document if there is none | `User.update()...or_insert()` |
 | An entity you read and modified | `user.save()` |
 | Many entities you read and modified | `User.save_many()` |
 | A whole document to overwrite | `user.replace()` |
@@ -120,8 +140,35 @@ async with db:
 - `one()` changes at most one document, and `many()` all that match. Both need `where()`.
 - `unset(field)` removes the key, which is not the same as setting it to `None`.
 - `UpdatedAt()` and `Revision()` fields are updated too.
+- Writing inside an embedded model that is not stored does not match, unless the update gives all of its required fields.
+  Otherwise half an embedded model would be stored, and the document could not be read.
 - To change something inside a list or a dict, or inside an embedded model whose field has a validator, assign the whole
   field. An update that writes inside them is rejected.
+
+An increment is added in MongoDB, so Odeem does not know the result. If it can go past a limit of the field, `inc()` asks
+what to do:
+
+```python
+class Wallet(Model, collection="wallets"):
+    id: Attr[str]
+    coins: Attr[Annotated[int, Field(ge=0)]]
+
+
+async with db:
+    await Wallet.insert(Wallet(id="ada", coins=3))
+    wallet = Wallet.update().where(Wallet.id.eq("ada"))
+    result = await wallet.inc(Wallet.coins, -5, limits="check").one()
+    print(result.matched)  # 0
+    result = await wallet.inc(Wallet.coins, -2, limits="check").one()
+    print(result.matched)  # 1
+```
+
+- `limits="check"` leaves out a document where the result would go past the limits, or that does not have the field. The
+  check and the write are one atomic step. `matched=0` can also mean that the document does not exist.
+- `limits="ignore"` writes it anyway. The document cannot be read until the value is corrected.
+- Adding to a field with only `ge=0` needs neither.
+- A field with other rules, such as `multiple_of` or a validator, only accepts `limits="ignore"`.
+- `inc()` on a document that does not have the field starts from zero, and not from the default of the model.
 
 Two changes to the same field are an error, not a silent choice:
 
@@ -141,6 +188,72 @@ async with db:
     assert after is not None
     print(after.name, after.logins)  # Ada Lovelace 2
 ```
+
+## Update or insert
+
+`or_insert()` gives an update the document to insert if there is none, an upsert. The model needs a unique index: here,
+`Setting.key` has `UniqueIndex()`, and the index must exist in MongoDB, because Odeem
+[does not create it](references-and-indexes.md):
+
+```python
+def put(key: str, value: str):
+    query = Setting.update().where(Setting.key.eq(key))
+    change = query.set(Setting.value, value).inc(Setting.changes, 1)
+    return change.or_insert(SettingCreate(key=key, value=value))
+
+
+async with db:
+    await client["guide"]["settings"].create_index("key", unique=True)
+    print((await put("theme", "dark").one()).inserted)  # True
+    print((await put("theme", "light").one()).inserted)  # False
+
+    theme = await put("theme", "blue").one_and_return("after")
+    print(theme.value, theme.changes)  # blue 3
+```
+
+The changes apply in both cases. When inserting, they go on top of the document: `set()` wins over its value, and
+`inc()` adds to it. So a counter can start anywhere, and its first number is already incremented:
+
+```python
+def next_number(series: str):
+    query = Invoices.update().where(Invoices.id.eq(series)).inc(Invoices.last, 1)
+    return query.or_insert(Invoices(id=series, last=1000)).one_and_return("after")
+
+
+async with db:
+    print((await next_number("A")).last, (await next_number("A")).last)  # 1001 1002
+```
+
+Without changes it is a "get or create", and a document that exists is left as it was:
+
+```python
+async with db:
+    query = Setting.update().where(Setting.key.eq("theme"))
+    theme = await query.or_insert(SettingCreate(key="theme", value="dark")).one_and_return("after")
+    print(theme.value)  # blue
+```
+
+- `where()` only accepts `eq()`, on the identity or on every field of a unique index that the model declares. Without the
+  index, two simultaneous upserts would insert the document twice.
+- The document to insert must have the values that `where()` asks for, and it is validated with the changes applied.
+- It cannot leave out a document that exists because of its values. So `limits="check"` is an error, and so is a change
+  inside an embedded model that may be missing: assign it whole. For a limit, insert first without changes, and then use
+  `update()` with `limits="check"`.
+- Only one of several simultaneous upserts inserts, and the others change its document. In a transaction they cannot, and
+  raise `DuplicateKeyError`.
+- `one_and_return("before")` returns `None` if the document was inserted.
+
+To send many together, for example in an import, use `upsert_many()`. All of them compare the same key, each with another
+value. It checks everything first and fails like `insert_many()`; the `written` of its error has the upserts that were
+applied:
+
+```python
+async with db:
+    result = await Setting.upsert_many([put("theme", "red"), put("lang", "es")])
+    print(result.inserted, result.matched)  # (1,) 1
+```
+
+`inserted` has the positions of the upserts that inserted their document.
 
 ## Save
 
@@ -172,7 +285,9 @@ async with db:
 ```
 
 - A list or a dict is sent whole. An embedded model is sent field by field, unless it is now another variant of a
-  union.
+  union. It is also sent whole if its field has a validator and the model has no `Revision()`, because the validator only
+  sees complete values. Then, if two processes change different fields inside it, the last one wins and the other change
+  is lost. Add a `Revision()` to get an error instead.
 - `save()` only works on an entity that came from MongoDB. To create one, use `insert()`.
 - `save()` and `replace()` raise `UnknownFieldsError` rather than erase stored fields that the model does not declare.
   `save()` only knows about those that were there when the entity was read. If another process adds one later inside a

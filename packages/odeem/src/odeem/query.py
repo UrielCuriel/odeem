@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import cache
-from typing import Any, Literal, cast, get_args
+from typing import TYPE_CHECKING, Any, Literal, cast, get_args
 
 import bson
 from bson.raw_bson import RawBSONDocument
@@ -31,6 +31,7 @@ from .errors import (
     PartialWriteError,
 )
 from .fields import Compare, Expr, FieldRef, Logical, Order
+from .limits import Limits, increment_condition, parent_conditions
 from .meta import (
     Step,
     Variants,
@@ -62,6 +63,10 @@ from .pages import (
 )
 from .state import remember, restore
 from .stored import only_known_validation
+
+if TYPE_CHECKING:
+    from .aggregate import Group, Grouped, Pipeline
+    from .upsert import Upsert
 
 type Document = dict[str, Any]
 
@@ -121,6 +126,12 @@ def compile_expr(expr: Expr[Any]) -> Document:
         return {path: {"$in": [encode(_check(adapter, v, expr.field)) for v in expr.value]}}
     # Always an explicit `$eq`: a value is never read as an operator.
     return {path: {expr.op: encode(_check(adapter, expr.value, expr.field))}}
+
+
+def conjunction(predicates: tuple[Expr[Any], ...]) -> Document:
+    """Filter for documents that meet all of `predicates`, of which there is at least one."""
+    first, *others = predicates
+    return {"$and": [compile_expr(p) for p in predicates]} if others else compile_expr(first)
 
 
 def _filter(
@@ -270,6 +281,28 @@ class Find[M: Model, R: BaseModel]:
         """Let a base model count, or `select()`, documents of a kind that it does not know."""
         _require_base(self.model)
         return replace(self, unknown=True)
+
+    def group[G: Group[Any]](self, result: type[G]) -> Grouped[G]:
+        """Summarize the documents of the query as `result` declares.
+
+        `sort()`, `skip()` and `limit()` apply to the documents before this call, and to the
+        groups after it.
+        """
+        from .aggregate import group
+
+        return group(self, result)
+
+    def aggregate[A: BaseModel](
+        self, stages: Sequence[Mapping[str, Any]], result: type[A]
+    ) -> Pipeline[A]:
+        """Add aggregation stages written by hand, and validate what they return with `result`.
+
+        Stages use MongoDB names and operators and are not checked, so never build them from
+        external input.
+        """
+        from .aggregate import pipeline
+
+        return pipeline(self, stages, result)
 
     def compile(self) -> FindCommand:
         """Command that will be sent. Pure: needs no context or connection."""
@@ -716,7 +749,7 @@ def write_concern_error(details: Mapping[str, Any]) -> WriteConcernError | None:
 def partial_write(
     model: type[Model],
     total: int,
-    written: Sequence[Model],
+    written: Sequence[Any],
     failed: Mapping[int, Exception],
     unconfirmed: WriteConcernError | None,
 ) -> PartialWriteError:
@@ -750,6 +783,7 @@ class Assignment:
     op: Literal["$set", "$unset", "$inc"]
     field: FieldRef[Any, Any]
     value: Any = None
+    limits: Limits | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -790,9 +824,16 @@ class Update[M: Model]:
         """Assign a value, which is validated with the constraints of the field."""
         return self._assign(Assignment("$set", field, value))
 
-    def inc[N: (int, float)](self, field: FieldRef[M, N], value: N) -> Update[M]:
-        """Add `value` to a number in MongoDB. The constraints of the field are not checked."""
-        return self._assign(Assignment("$inc", field, value))
+    def inc[N: (int, float)](
+        self, field: FieldRef[M, N], value: N, *, limits: Limits | None = None
+    ) -> Update[M]:
+        """Add `value` to a number in MongoDB.
+
+        If the sum can go past a limit of the field, such as `ge=0`, say what to do: with
+        `limits="check"`, a document where it would does not match; with `limits="ignore"` it is
+        written, and then it cannot be read.
+        """
+        return self._assign(Assignment("$inc", field, value, limits))
 
     def unset(self, field: FieldRef[M, Any]) -> Update[M]:
         """Remove the key. Not the same as assigning `None`."""
@@ -808,28 +849,65 @@ class Update[M: Model]:
             result = result.set(FieldRef(self.model, (name,)), plain_value(self.model, name, value))
         return result
 
+    def or_insert(self, data: M | Contract[M], /, **internal: Any) -> Upsert[M]:
+        """Insert this document if `where()` finds none. An upsert, in MongoDB terms.
+
+        The changes apply in both cases, on top of `data` when inserting. `where()` compares with
+        `eq()` the identity, or every field of a declared unique index, which must exist in the
+        database. `internal` provides the values that the contract does not expose.
+        """
+        from .upsert import Upsert
+
+        return Upsert(self, data, internal)
+
     def compile(self, *, now: datetime) -> UpdateCommand:
         """Command that will be sent. `now` is explicit to make it reproducible."""
+        update, kinds, validity = self.changes(now)
+        return UpdateCommand(
+            collection=self.model.__odeem_collection__,
+            filter=_known_filter(
+                self.model,
+                _filter(self.model, self.predicates, [*kinds, *validity], writes=True),
+                self.unknown,
+            ),
+            update=update,
+        )
+
+    def changes(self, now: datetime) -> tuple[Document, list[Document], list[Document]]:
+        """Operators of the update, and the conditions they add to the filter.
+
+        The first ones choose the variants of unions. The last ones keep the document valid: it
+        may exist and not meet them.
+        """
         if not self.assignments:
             raise InvalidQueryError("The update has no changes")
         update: dict[str, Document] = {}
         paths: list[str] = []
         chosen: _Chosen = {}
+        limits: list[Document] = []
+        inside: list[list[Step]] = []
         for item in self.assignments:
             found = steps(item.field)
             leaf = found[-1]
             path = leaf.field.bson_name
             if len(found) > 1:
                 path = ".".join([step.field.bson_name for step in found])
+                if item.op != "$unset":
+                    inside.append(self._with_kinds(found))
             self._guard(item, found, path, paths, chosen)
             paths.append(path)
             value: Any = ""
             if item.op != "$unset":
                 # An increment is not the final value: only its type is checked.
                 adapter = query_adapter if item.op == "$inc" else write_adapter
-                value = encode(
-                    _check(adapter(leaf.owners[0], leaf.field.name), item.value, item.field)
-                )
+                checked = _check(adapter(leaf.owners[0], leaf.field.name), item.value, item.field)
+                value = encode(checked)
+                if item.op == "$inc":
+                    limit = increment_condition(
+                        item.field, path, self._with_kinds(found), checked, item.limits
+                    )
+                    if limit is not None:
+                        limits.append(limit)
             elif any(metadata(model)[leaf.field.name].required for model in leaf.owners):
                 raise InvalidQueryError(f"{item.field} is required and cannot be removed")
             update.setdefault(item.op, {})[path] = value
@@ -839,20 +917,18 @@ class Update[M: Model]:
             elif field.managed == "revision":
                 update.setdefault("$inc", {})[field.bson_name] = 1
         # A field of one variant must not end up inside another.
-        conditions = (
-            [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
-            if chosen
-            else ()
-        )
-        return UpdateCommand(
-            collection=self.model.__odeem_collection__,
-            filter=_known_filter(
-                self.model,
-                _filter(self.model, self.predicates, conditions, writes=True),
-                self.unknown,
-            ),
-            update=cast("Document", update),
-        )
+        chosen_kinds = [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
+        if inside:
+            limits += parent_conditions(inside)
+        return cast("Document", update), chosen_kinds, limits
+
+    def _with_kinds(self, found: list[Step]) -> list[Step]:
+        """An update of the base model also reaches the documents of its subclasses."""
+        if self.model.__odeem_root__ is not self.model:
+            return found
+        first = found[0]
+        owners = (*first.owners, *self.model.__odeem_kinds__.values())
+        return [Step(owners, first.field), *found[1:]]
 
     def _guard(
         self, item: Assignment, found: list[Step], path: str, paths: list[str], chosen: _Chosen

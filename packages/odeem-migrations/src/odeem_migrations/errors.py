@@ -18,6 +18,14 @@ class InvalidSeedError(MigrationError):
     """A seed is declared in a way that cannot run, or that would not be repeatable."""
 
 
+class ChangedSeedError(MigrationError):
+    """A seed that runs once was edited after it started in this database."""
+
+
+class EnvironmentMismatchError(MigrationError):
+    """The database is not of the environment that was asked for, or it is not known."""
+
+
 class ChangedMigrationError(MigrationError):
     """A migration was edited after it started in this database."""
 
@@ -27,7 +35,7 @@ class MigrationOrderError(MigrationError):
 
 
 class UnconfirmedMigrationError(MigrationError):
-    """A pending migration removes something and nobody confirmed it."""
+    """A migration removes something, or could, and nobody confirmed it."""
 
 
 class IrreversibleMigrationError(MigrationError):

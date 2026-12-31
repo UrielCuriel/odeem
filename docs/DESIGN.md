@@ -417,7 +417,7 @@ Find(model=Note,
 - `explain()` asks the server for the real plan, and is distinct from `compile()`.
 - Provide a deliberate, documented raw entry for operators the builder does not support; external input is never interpreted as that mode.
 
-The core will initially support equality, comparison, membership, logic, sorting, projection and simple pagination. Extend operators with tests. Do not aim to type MongoDB's whole aggregation language in v0.1; offer explicit pipelines and a result model in later stages.
+The core will initially support equality, comparison, membership, logic, sorting, projection and simple pagination. Extend operators with tests. Do not aim to type MongoDB's whole aggregation language in v0.1; offer explicit pipelines and a result model in later stages. Typed groups and pipelines with a result model are in their own [design doc](design-docs/aggregations.md).
 
 ## 9. Execution context, reading and references
 
@@ -548,7 +548,7 @@ Implemented in P3: [design doc](design-docs/saving-and-revision.md).
 
 Fields such as `created_at` and `updated_at` are materialized or updated in compiled paths that correspond to their semantics. Document insert, upsert, update, replace and bulk writes; incompatible paths must be rejected or announce limitations before running. Use a consistent policy of UTC and BSON precision.
 
-Bulk writes: [design doc](design-docs/bulk-writes.md).
+Bulk writes: [design doc](design-docs/bulk-writes.md). Upserts: [design doc](design-docs/upsert.md).
 
 Arbitrary hooks are not equated with declarative rules. A hook records which operations it covers and whether it runs per document or per command. Do not assume that a hook applied to an instance can run for each document of a bulk. The raw mode makes explicit that it does not automatically keep hooks, dates, revisions or validation of the complete document.
 

@@ -216,6 +216,26 @@ def test_text_paths_must_mean_the_same_in_every_variant() -> None:
         meta.resolve("payment.nope")
 
 
+def test_a_path_shared_by_variants_with_the_same_limits() -> None:
+    class Cash(Embedded):
+        kind: Attr[Literal["cash"]] = default("cash")
+        paid: Attr[Annotated[int, Field(ge=0, description="In coins")]]
+        code: Attr[Annotated[str, Field(pattern="a")]]
+
+    class Check(Embedded):
+        kind: Attr[Literal["check"]] = default("check")
+        paid: Attr[Annotated[int, Field(ge=0)]]
+        code: Attr[Annotated[str, Field(pattern="b")]]
+
+    class Bill(Model):
+        id: Attr[int]
+        payment: Attr[Annotated[Cash | Check, Field(discriminator="kind")]]
+
+    assert metadata(Bill).resolve("payment.paid")[1] == "payment.paid"
+    with pytest.raises(InvalidQueryError, match="not the same in every variant"):
+        metadata(Bill).resolve("payment.code")
+
+
 def test_page_does_not_sort_inside_a_union() -> None:
     with pytest.raises(InvalidQueryError, match="inside a union"):
         Order.find().sort(Order.payment.at(Card.amount).asc()).compile_page(10)

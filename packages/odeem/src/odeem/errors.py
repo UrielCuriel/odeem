@@ -60,6 +60,10 @@ class UnknownKindError(OdeemError):
     """A stored document is of a kind that no model declares, or whose module is not imported."""
 
 
+class StoredTypeError(OdeemError):
+    """A stored value that a group uses has a type that its field does not accept."""
+
+
 class UnknownFieldsError(OdeemError):
     """The write would erase stored fields that the model does not declare."""
 
@@ -73,7 +77,10 @@ class PartialWriteError(OdeemError):
     def __init__(self, message: str, *, written: Sequence[Any], failed: Mapping[int, Exception]):
         super().__init__(message)
         self.written = written
-        """Entities that were written. In a transaction, they are only stored if it commits."""
+        """What was written: entities, or the upserts of `upsert_many()`.
+
+        In a transaction, it is only stored if it commits.
+        """
         self.failed = failed
         """Error of each rejected document, by its position in what was passed."""
 
