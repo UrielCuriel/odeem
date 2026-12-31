@@ -20,12 +20,13 @@ from pymongo.errors import ConfigurationError, OperationFailure, PyMongoError
 
 from .check import check_documents
 from .drafts import draft_migrations, new_migration, new_seed
+from .environment import get_environment, set_environment
 from .errors import InvalidMigrationError, Note, explain
 from .indexes import create_indexes
 from .migration import Migration, load_migrations, required_by
 from .models import import_models, without_kinds
 from .runner import MigrationResult, inspect_migrations, migrate, revert
-from .seeds import SeedGroup, load_seeds, seed, select_seeds
+from .seeds import SeedGroup, load_seeds, seed
 
 _SETTINGS = {"directory", "seeds", "database", "url-env", "models"}
 
@@ -98,16 +99,19 @@ def _parser() -> argparse.ArgumentParser:
         command.add_argument(
             "--confirm", action="append", default=[], metavar="ID", help="it may remove data"
         )
-
+    sow = commands.add_parser("seed", help="add the data that must exist")
+    sow.add_argument("ids", nargs="*", metavar="id")
+    sow.add_argument("--env", help="fail unless the database is recorded as this environment")
+    sow.add_argument("--dry-run", action="store_true", help="count what it would do")
+    for command in (up, down, sow):
         command.add_argument(
             "--accept-edit", action="append", default=[], metavar="ID",
             help="it was edited after it started, and what it did is still right",
         )  # fmt: skip
 
-    sow = commands.add_parser("seed", help="add the data that must exist")
-    sow.add_argument("ids", nargs="*", metavar="id")
-    sow.add_argument("--env", help="also run the seeds that are only for this environment")
-    sow.add_argument("--dry-run", action="store_true", help="count what it would do")
+    where = commands.add_parser("environment", help="show or record which one the database is")
+    where.add_argument("name", nargs="?")
+    where.add_argument("--replace", metavar="OLD", help="change it, if it is still this one")
 
     check = commands.add_parser("check", help="find documents that the models cannot read")
     check.add_argument("--sample", type=int, help="read only this many of each collection")
@@ -164,6 +168,8 @@ async def _run(options: argparse.Namespace, settings: dict[str, Any]) -> int:
                     )
                     _show("reverted", result)
                     return 0
+                case "environment":
+                    return await _environment(options.name, options.replace)
                 case "seed":
                     return await _seed(groups, options)
                 case "check":
@@ -223,7 +229,7 @@ async def _up(migrations: Sequence[Migration], options: argparse.Namespace) -> i
             if status.migration.id in selected and status.counts is not None:
                 print(f"{status.state:9} {status.migration.id}")
                 for step, left in zip(status.migration.steps, status.counts, strict=False):
-                    print(f"  {left:>9} {step}{'  removes data' if step.destructive else ''}")
+                    print(f"  {left:>9} {step}{'  needs --confirm' if step.destructive else ''}")
         return 0
     results = await migrate(
         migrations, only=only, confirm=options.confirm, accept_edits=options.accept_edit
@@ -243,17 +249,34 @@ def _show(action: str, result: MigrationResult) -> None:
         print(f"  {left:>9} pending again: written meanwhile in the old form, or by a later step")
 
 
+async def _environment(name: str | None, replace: str | None) -> int:
+    if name is not None:
+        await set_environment(name, replace=replace)
+    elif replace is not None:
+        raise InvalidMigrationError("Give the new name too: environment NEW --replace OLD")
+    print(await get_environment() or "This database has no environment recorded.")
+    return 0
+
+
 async def _seed(groups: Sequence[SeedGroup], options: argparse.Namespace) -> int:
-    selected = select_seeds(groups, environment=options.env, only=options.ids)
-    if not options.ids:
-        for group in groups:
-            if group not in selected:
-                print(f"skipped   {group.id}  only for {', '.join(group.environments)}")
-    for result in await seed(selected, environment=options.env, dry_run=options.dry_run):
-        print(
-            f"{'would run' if options.dry_run else 'seeded':9} {result.id}  "
-            f"{result.inserted} added, {result.updated} updated, {result.unchanged} unchanged"
-        )
+    environments = {group.id: ", ".join(group.environments) for group in groups}
+    results = await seed(
+        groups,
+        environment=options.env,
+        only=options.ids,
+        accept_edits=options.accept_edit,
+        dry_run=options.dry_run,
+    )
+    for result in results:
+        if result.skipped == "environment":
+            print(f"skipped   {result.id}  only for {environments[result.id]}")
+        elif result.skipped:
+            print(f"skipped   {result.id}  it runs once, and it already did")
+        else:
+            print(
+                f"{'would run' if options.dry_run else 'seeded':9} {result.id}  "
+                f"{result.inserted} added, {result.updated} updated, {result.unchanged} unchanged"
+            )
     return 0
 
 

@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import AsyncIterator, Callable, Iterable
+from dataclasses import replace
 from typing import Annotated, Any
 
 import odeem_migrations.runner as runner
@@ -255,6 +256,43 @@ async def test_destructive_needs_its_name(db: OdeemContext) -> None:
     assert await products(db) == [{"_id": i, "price_cents": i * 100} for i in range(25)]
 
 
+async def test_what_needs_confirmation(db: OdeemContext) -> None:
+    """Your own code always, unless it says otherwise. The other steps, only if they say so."""
+
+    async def nothing(database: Any) -> int:
+        return 0
+
+    price = Update("products", NO_CENTS, {"price_cents": 1}, destructive=True)
+    pending, fields = {"x": None}, ["x"]
+    for step in (
+        Run(nothing, nothing),
+        price,
+        Transform("products", pending, fields, lambda _: {"x": 1}, destructive=True),
+    ):
+        first = Migration("0001", step)
+        with pytest.raises(UnconfirmedMigrationError, match="0001. Confirm it by its id"):
+            await migrate([first], using=db)
+        # It counts too when it comes only because another one requires it.
+        second = Migration("0002", CENTS, requires=["0001"], down=[Run(nothing, nothing)])
+        with pytest.raises(UnconfirmedMigrationError, match="0001"):
+            await migrate([first, second], only=["0002"], confirm=["0002"], using=db)
+        assert await db.database.list_collection_names() == []
+    chain = [Migration("0001", price), Migration("0002", price, requires=["0001"])]
+    with pytest.raises(UnconfirmedMigrationError, match="0001, 0002"):
+        await migrate(chain, only=["0002"], using=db)
+    with pytest.raises(UnconfirmedMigrationError, match="indexes: 0002"):
+        await migrate(chain, only=["0002"], confirm=["0001"], using=db)
+    assert len(await migrate(chain, confirm=["0001", "0002"], using=db)) == 2
+
+    back = Migration("0003", CENTS, down=[Run(nothing, nothing)])
+    await migrate([back], using=db)
+    with pytest.raises(UnconfirmedMigrationError, match="0003"):
+        await revert([back], "0003", using=db)
+    await revert([back], "0003", confirm=["0003"], using=db)
+    # Saying it later is not an edit, because the step does the same.
+    assert Migration("1", price).digest == Migration("1", replace(price, destructive=False)).digest
+
+
 async def test_drop_field_keeps_what_was_not_copied(db: OdeemContext) -> None:
     await db.database["products"].insert_many([{"_id": 1, "price": 1}, {"_id": 2, "price": 2}])
     await db.database["products"].update_one({"_id": 1}, {"$set": {"price_cents": 100}})
@@ -318,9 +356,11 @@ async def test_run_with_two_collections(db: OdeemContext) -> None:
     await db.database["stock"].insert_many([{"product": 1}, {"product": 1}])
     left = 1
     with pytest.raises(StillPendingError, match="copy"):
-        await migrate([Migration("0001", Run(copy, pending))], using=db)
+        await migrate([Migration("0001", Run(copy, pending, destructive=False))], using=db)
     left = 0
-    assert (await migrate([Migration("0001", Run(copy, pending))], using=db))[0].changed == (1,)
+    assert (await migrate([Migration("0001", Run(copy, pending, destructive=False))], using=db))[
+        0
+    ].changed == (1,)
     assert [p["stock"] for p in await products(db)] == [0, 2, 0]
 
 
@@ -402,7 +442,7 @@ async def test_failing_to_count_does_not_undo_what_is_done(
 
     for going_back in (False, True):
         calls = applied = 0
-        run = Run(apply, pending)
+        run = Run(apply, pending, destructive=False)
         migration = Migration("0001", run, down=[run])
         try:
             if going_back:
@@ -428,7 +468,7 @@ async def test_tells_what_is_pending_again(db: OdeemContext) -> None:
     async def once(database: Any) -> int:
         return 1 - int(await database["products"].count_documents({"_id": 99}))
 
-    migration = Migration("0001", CENTS, Run(old_code, once))
+    migration = Migration("0001", CENTS, Run(old_code, once, destructive=False))
     [result] = await migrate([migration], using=db)
     assert (result.changed, result.left) == ((25, 1), (1, 0))
 

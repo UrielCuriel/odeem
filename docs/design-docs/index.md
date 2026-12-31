@@ -47,5 +47,5 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Unknown kinds in the base model](unknown-kinds.md) | Implemented |
 | [Partial updates that keep the document valid](partial-updates.md) | Implemented |
 | [Aggregations](aggregations.md) | Implemented |
-| [Data migrations and seeds](migrations.md) | Ready for Implementation |
+| [Data migrations and seeds](migrations.md) | Implemented |
 | [Upsert](upsert.md) | Implemented |

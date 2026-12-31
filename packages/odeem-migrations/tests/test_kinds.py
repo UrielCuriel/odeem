@@ -65,7 +65,9 @@ async def test_seed_each_kind(db: OdeemContext) -> None:
     def groups(x: int) -> list[SeedGroup]:
         clicks = [Click(id=str(i), kind="click", user="a", x=x) for i in range(3)]
         views = [View(id="v", kind="view", user="a", url="/")]
-        return [SeedGroup("a", Seed(Click, clicks, update=True), Seed(View, views))]
+        return [
+            SeedGroup("a", Seed(Click, clicks, update=True), Seed(View, views), environments=["*"])
+        ]
 
     [first] = await seed(groups(1), using=db)
     [again] = await seed(groups(1), using=db)
@@ -76,6 +78,14 @@ async def test_seed_each_kind(db: OdeemContext) -> None:
     }  # fmt: skip
     with pytest.raises(InvalidSeedError, match="each of its kinds"):
         Seed(Event, [])
+    with pytest.raises(InvalidSeedError, match="cannot have kind"):
+        Seed(Click, [], update=[Click.kind])
+    clicks = [Click(id="0", kind="click", user="b", x=9)]
+    only = SeedGroup("a", Seed(Click, clicks, update=[Click.user]), environments=["*"])
+    assert (await seed([only], using=db))[0].updated == 1
+    assert await db.database["events"].find_one({"_id": "0"}) == {
+        "_id": "0", "kind": "click", "user": "b", "x": 2, "revision": 2,
+    }  # fmt: skip
 
 
 def models(kinds: dict[str, dict[str, Any]], **shared: Any) -> list[type[Model]]:
