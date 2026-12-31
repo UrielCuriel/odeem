@@ -3,6 +3,7 @@
 import json
 import os
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal, cast
 
 import pytest
@@ -202,6 +203,32 @@ def test_only_the_default_of_an_inherited_field_can_change() -> None:
     base = define("Base", Model, events(size=Attr[int]))
     leaf = define("Leaf", base, {"size": Attr[int]}, {"size": 3}, kind="leaf")
     assert leaf(id="a").size == 3
+
+
+LIMITS: list[tuple[Any, Any, Any]] = [
+    # The type, the same one written again, and a different one.
+    (*(Annotated[int, Field(ge=3)] for _ in range(2)), Annotated[int, Field(ge=4)]),
+    (*(Annotated[str, Field(pattern="a")] for _ in range(2)), Annotated[str, Field(pattern="b")]),
+    (*(list[Annotated[int, Field(ge=3)]] for _ in range(2)), list[Annotated[int, Field(ge=4)]]),
+    (*(Annotated[int, Field(ge=3)] | None for _ in range(2)), Annotated[int, Field(gt=3)] | None),
+    (Annotated[int, Field(description="a")], Annotated[int, Field(description="b")], int | None),
+    (
+        *(Annotated[Decimal, Field(max_digits=3)] for _ in range(2)),
+        Annotated[Decimal, Field(max_digits=3, decimal_places=1)],
+    ),
+]
+
+
+@pytest.mark.parametrize(("declared", "again", "different"), LIMITS)
+def test_limits_written_again_are_the_same(declared: Any, again: Any, different: Any) -> None:
+    """Pydantic compares each `Field()` by identity."""
+    base = define("Base", Model, events(size=Attr[declared]))
+    leaf = define("Leaf", base, {"size": Attr[again]}, {"size": default(None)}, kind="leaf")
+    assert not metadata(leaf)["size"].required
+    for other, same in ((different, declared), (declared, different)):
+        base = define("Base", Model, events(size=Attr[same]))
+        with pytest.raises(InvalidModelError, match="only its default can change"):
+            define("Leaf", base, {"size": Attr[other]}, {"size": default(None)}, kind="leaf")
 
 
 def test_a_class_defined_again_takes_its_place() -> None:

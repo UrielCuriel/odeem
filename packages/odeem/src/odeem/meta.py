@@ -81,6 +81,37 @@ def is_union(tp: Any) -> bool:
     return get_origin(tp) in (Union, types.UnionType)
 
 
+def same_declaration(one: Any, other: Any) -> bool:
+    """Whether two types, or their metadata, accept and store the same.
+
+    Pydantic compares each `Field()` by identity, so two equal ones are different with `==`. What
+    only documents the field, such as its description, does not count, nor what does nothing here.
+    """
+    if one == other:
+        return True
+    if isinstance(one, tuple):
+        return (
+            isinstance(other, tuple)
+            and len(one) == len(other)
+            and all(same_declaration(a, b) for a, b in zip(one, other, strict=True))
+        )
+    if isinstance(one, FieldInfo):
+        return isinstance(other, FieldInfo) and same_declaration(
+            (one.discriminator, *one.metadata),
+            (other.discriminator, *other.metadata),
+        )
+    if isinstance(one, BaseMetadata):
+        # What `Field(pattern=...)` stores has no `==` either.
+        state = getattr(one, "__dict__", None)
+        return type(one) is type(other) and bool(state) and state == vars(other)
+    origin = get_origin(one)
+    return (
+        origin is not None
+        and origin is get_origin(other)
+        and same_declaration(get_args(one), get_args(other))
+    )
+
+
 def has_validators(tp: Any) -> bool:
     """Whether `Annotated` declares functions that see the whole value, also in a union."""
     base, marks = unwrap(tp)
@@ -414,8 +445,8 @@ def _check_family(root: type[Model], model: type[Embedded], fields: dict[str, Fi
                     f"{where}: its kind is not a valid value of {root.__name__}.{name}"
                 ) from None
         elif (
-            own.annotation != base.annotation
-            or own.metadata != base.metadata
+            not same_declaration(own.annotation, base.annotation)
+            or not same_declaration(own.metadata, base.metadata)
             or own.method_validators != base.method_validators
             or (own.required and not base.required)
         ):
@@ -611,9 +642,11 @@ def _in_union(
         names = " | ".join(m.__name__ for m in owners)
         raise InvalidQueryError(f"{ref}: {names} has no field {name!r}")
     first, *others = found.values()
-    if any(
-        (f.bson_name, f.annotation, f.metadata)
-        != (first.bson_name, first.annotation, first.metadata)
+    if not all(
+        same_declaration(
+            (f.bson_name, f.annotation, f.metadata),
+            (first.bson_name, first.annotation, first.metadata),
+        )
         for f in others
     ):
         raise InvalidQueryError(
