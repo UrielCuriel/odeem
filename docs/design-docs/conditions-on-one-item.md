@@ -3,8 +3,8 @@ title: Conditions on one embedded value
 description: "Asking for several things of the same item of a list, or of one variant of a union"
 author: Claude, for Uriel
 created: 2026-12-30
-updated: 2026-12-30
-status: In Review
+updated: 2026-12-31
+status: Ready for Implementation
 tags:
   - queries
 ---
@@ -152,13 +152,13 @@ the implementation has to show it with `benchmarks/run.py`.
 - `matches()` in `odeem-filters`, for external clients.
 - Dictionaries: MongoDB has no operator for "some key".
 
-## Questions for the reviewer
+## Decisions
 
-1. Is one name, `matches()`, right for lists and for single values? Recommended: yes.
-2. In a union, should the variant be added without asking? Recommended: yes. Conditions about `Card` that a `Transfer`
-   meets are the mistake this avoids, and `at()` is still there for a plain path.
+Uriel approved this design on 2026-12-31, with both recommendations:
 
-The audit of the pull request recommended yes to both, as a recommendation and not as an approval.
+1. One name, `matches()`, for lists and for single values.
+2. In a union, the variant is added without asking. Conditions about `Card` that a `Transfer` meets are the mistake this
+   avoids, and `at()` is still there for a plain path.
 
 ## Acceptance tests
 
