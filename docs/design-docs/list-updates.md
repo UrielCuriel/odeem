@@ -4,13 +4,14 @@ description: "push(), add_to_set() and pull(): change a list in MongoDB without 
 author: Claude, for Uriel
 created: 2026-12-31
 updated: 2026-12-31
-status: In Review
+status: Ready for Implementation
 tags:
   - writes
 ---
 
 # Adding to and removing from a list
 
+- Approved by Uriel (2026-12-31), with the recommended answers
 - Requested in [issue 83](https://github.com/UrielCuriel/odeem/issues/83)
 - Builds on [partial updates](partial-updates.md), whose guarantee and `limits=` it keeps
 - Evidence: prototypes of the commands and of the signatures, on MongoDB 6.0, 7.0 and 8.3. The feature is not written
@@ -228,17 +229,12 @@ Nothing that works today changes.
 - Adding at a position, sorting, and keeping only the last N items. `max_length` rejects the new item, and does not
   remove the oldest one.
 
-## Questions for the reviewer
+## Questions answered
 
-1. Should a rule about the length use the same `limits="check"` and `limits="ignore"` as `inc()`? Recommended: yes.
-2. Should `null` stay an error? Recommended: yes.
-3. Is it enough that an upsert only accepts them when the new list is empty, and without a counter that starts
-   elsewhere? Recommended: yes, for now.
-4. Should `pull_where()` be part of this design, as a second pull request? Recommended: yes. Without it, removing an
-   embedded model needs all of its fields.
-
-The review of the pull request agreed with the four, on condition that sets are left out and that upserts and conditions
-follow the rules above. The final approval is pending.
+1. A rule about the length uses the same `limits="check"` and `limits="ignore"` as `inc()`.
+2. A stored `null` stays an error of MongoDB.
+3. An upsert only accepts them when the new list is empty, and without a counter that starts elsewhere.
+4. `pull_where()` is part of this design, as a second pull request.
 
 ## Acceptance tests
 
