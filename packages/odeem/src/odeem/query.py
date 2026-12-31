@@ -30,12 +30,14 @@ from .errors import (
 )
 from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import (
-    embedded_in,
+    Step,
+    Variants,
     is_nullable,
     metadata,
     owner_of,
     query_adapter,
     resolve,
+    steps,
     unwrap,
     write_adapter,
 )
@@ -112,10 +114,15 @@ def compile_expr(expr: Expr[Any]) -> Document:
     return {path: {expr.op: encode(_check(adapter, expr.value, expr.field))}}
 
 
-def _filter(model: type[Embedded], predicates: tuple[Expr[Any], ...]) -> Document:
-    if len(predicates) > 1:
-        return {"$and": [compile_expr(p) for p in predicates]}
-    return compile_expr(predicates[0]) if predicates else {}
+def _filter(
+    model: type[Embedded], predicates: tuple[Expr[Any], ...], conditions: Sequence[Document] = ()
+) -> Document:
+    """All of `predicates`, and the `conditions` that Odeem adds."""
+    if len(predicates) + len(conditions) > 1:
+        return {"$and": [*[compile_expr(p) for p in predicates], *conditions]}
+    if predicates:
+        return compile_expr(predicates[0])
+    return conditions[0] if conditions else {}
 
 
 def _add_predicates(
@@ -143,22 +150,23 @@ def _projection(model: type[Embedded], contract: type[Contract[Any]], prefix: st
         if name not in meta.fields:
             continue
         path = prefix + meta[name].bson_name
-        nested = _nested_contract(contract.model_fields[name].annotation)
-        embedded = embedded_in(meta[name].annotation)
-        if nested and embedded:
-            result |= _projection(embedded, nested, f"{path}.")
-        else:
+        nested = _nested_contracts(contract.model_fields[name].annotation)
+        for inner in nested:
+            assert inner.__odeem_source__ is not None
+            result |= _projection(inner.__odeem_source__, inner, f"{path}.")
+        if not nested:
             result[path] = 1
     if not prefix and "_id" not in result:
         result["_id"] = 0
     return result
 
 
-def _nested_contract(tp: Any) -> type[Contract[Any]] | None:
+def _nested_contracts(tp: Any) -> tuple[type[Contract[Any]], ...]:
+    """Contracts inside the type: several only for the variants of a union."""
     base, _ = unwrap(tp)
     if isinstance(base, type) and issubclass(base, Contract):
-        return base
-    return next((c for a in get_args(base) if (c := _nested_contract(a))), None)
+        return (base,)
+    return tuple(dict.fromkeys(c for a in get_args(base) for c in _nested_contracts(a)))
 
 
 # --------------------------------------------------------------------------- reads
@@ -390,43 +398,71 @@ def _cursor(scope: Scope, command: FindCommand) -> Any:
 def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
     missing: list[str] = []
     data = decode(model, document, missing)
-    if issubclass(result, Contract) and (nulls := _nulls(result)):
-        _restore_nulls(data, nulls)
+    if issubclass(result, Contract) and (repairs := _repairs(result)):
+        _repair(data, repairs)
     loaded = result.model_validate(data)
     if isinstance(loaded, Model):
         remember(loaded, document, filled=bool(missing))
     return loaded
 
 
-type _Nulls = tuple[tuple[str, bool, _Nulls], ...]
-"""Field, whether a missing value is null, and the same for the contract inside it."""
+type _Repairs = tuple[tuple[str, bool, _Repairs | _ByVariant], ...]
+"""Field, whether a missing value is null, and the same for what is inside it."""
+
+
+@dataclass(frozen=True, slots=True)
+class _ByVariant:
+    """A union projects the paths of all its contracts: each one only wants its own."""
+
+    variants: Variants
+    contracts: Mapping[Any, tuple[frozenset[str], _Repairs]]
+    """For each model: the fields its contract wants, and what to repair in them."""
 
 
 @cache
-def _nulls(contract: type[Contract[Any]]) -> _Nulls:
-    """Fields that MongoDB leaves out when they are null, because a path inside is projected."""
-    found: list[tuple[str, bool, _Nulls]] = []
+def _repairs(contract: type[Contract[Any]]) -> _Repairs:
+    """What projecting paths inside a field changes: MongoDB leaves out the ones that are null."""
+    found: list[tuple[str, bool, _Repairs | _ByVariant]] = []
+    source = contract.__odeem_source__
     for name, info in contract.model_fields.items():
-        nested = _nested_contract(info.annotation)
-        if nested is None:
+        nested = _nested_contracts(info.annotation)
+        if not nested or source is None:
             continue
         nullable = info.is_required() and is_nullable(unwrap(info.annotation)[0])
-        inner = _nulls(nested)
+        inner: _Repairs | _ByVariant
+        if (variants := metadata(source)[name].variants) is None:
+            inner = _repairs(nested[0])
+        else:
+            inner = _ByVariant(
+                variants,
+                {c.__odeem_source__: (frozenset(c.model_fields), _repairs(c)) for c in nested},
+            )
         if nullable or inner:
             found.append((name, nullable, inner))
     return tuple(found)
 
 
-def _restore_nulls(data: Document, nulls: _Nulls) -> None:
-    for name, nullable, inner in nulls:
+def _repair(data: Document, repairs: _Repairs) -> None:
+    for name, nullable, inner in repairs:
         value = data.get(name)
         if value is None:
             if nullable:
                 data[name] = None
         elif inner:
-            for item in value if isinstance(value, list) else (value,):
-                if isinstance(item, dict):
-                    _restore_nulls(item, inner)
+            _repair_inside(value, inner)
+
+
+def _repair_inside(value: Any, inner: _Repairs | _ByVariant) -> None:
+    for item in value if isinstance(value, list) else (value,):
+        if not isinstance(item, dict):
+            continue
+        if not isinstance(inner, _ByVariant):
+            _repair(item, inner)
+        elif model := inner.variants.model_for(item.get(inner.variants.discriminator)):
+            wanted, repairs = inner.contracts[model]
+            for key in item.keys() - wanted:
+                del item[key]
+            _repair(item, repairs)
 
 
 # --------------------------------------------------------------------------- writes
@@ -527,6 +563,10 @@ def partial_write(
     )
 
 
+type _Chosen = dict[str, tuple[Variants, tuple[type[Embedded], ...]]]
+"""Path of each discriminator, its union, and the variants that an update writes to."""
+
+
 @dataclass(frozen=True, slots=True)
 class Assignment:
     op: Literal["$set", "$unset", "$inc"]
@@ -590,16 +630,23 @@ class Update[M: Model]:
             raise InvalidQueryError("The update has no changes")
         update: dict[str, Document] = {}
         paths: list[str] = []
+        chosen: _Chosen = {}
         for item in self.assignments:
-            leaf, path = resolve(item.field)
-            self._guard(item, path, paths)
+            found = steps(item.field)
+            leaf = found[-1]
+            path = leaf.field.bson_name
+            if len(found) > 1:
+                path = ".".join([step.field.bson_name for step in found])
+            self._guard(item, found, path, paths, chosen)
             paths.append(path)
             value: Any = ""
             if item.op != "$unset":
                 # An increment is not the final value: only its type is checked.
                 adapter = query_adapter if item.op == "$inc" else write_adapter
-                value = encode(_check(adapter(*owner_of(item.field)), item.value, item.field))
-            elif leaf.required:
+                value = encode(
+                    _check(adapter(leaf.owners[0], leaf.field.name), item.value, item.field)
+                )
+            elif any(metadata(model)[leaf.field.name].required for model in leaf.owners):
                 raise InvalidQueryError(f"{item.field} is required and cannot be removed")
             update.setdefault(item.op, {})[path] = value
         for field in metadata(self.model).fields.values():
@@ -607,32 +654,58 @@ class Update[M: Model]:
                 update.setdefault("$set", {})[field.bson_name] = utc_ms(now)
             elif field.managed == "revision":
                 update.setdefault("$inc", {})[field.bson_name] = 1
+        # A field of one variant must not end up inside another.
+        conditions = (
+            [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
+            if chosen
+            else ()
+        )
         return UpdateCommand(
             collection=self.model.__odeem_collection__,
-            filter=_filter(self.model, self.predicates),
+            filter=_filter(self.model, self.predicates, conditions),
             update=cast("Document", update),
         )
 
-    def _guard(self, item: Assignment, path: str, paths: list[str]) -> None:
-        for name, model in _steps(item.field):
-            field = metadata(model)[name]
-            if field.managed or (model is self.model and field.bson_name == "_id"):
+    def _guard(
+        self, item: Assignment, found: list[Step], path: str, paths: list[str], chosen: _Chosen
+    ) -> None:
+        variants: Variants | None = None
+        for position, step in enumerate(found):
+            field = step.field
+            if variants is not None:
+                names = [s.field.bson_name for s in found[:position]]
+                self._choose(item, ".".join([*names, variants.bson_name]), variants, step, chosen)
+            if field.managed or (step.owners[0] is self.model and field.bson_name == "_id"):
                 raise InvalidQueryError(f"{item.field} is managed by Odeem")
             if field.method_validators:
                 raise InvalidQueryError(
                     f"{item.field}: a partial update does not run @field_validator; "
                     "declare the validator in Annotated"
                 )
-            if (rules := metadata(model).model_validators) and not self.unchecked:
-                raise InvalidQueryError(
-                    f"{item.field}: a partial update cannot check {rules} of "
-                    f"{model.__name__}; if this is deliberate, use without_model_validators()"
-                )
+            for model in step.owners:
+                if (rules := metadata(model).model_validators) and not self.unchecked:
+                    raise InvalidQueryError(
+                        f"{item.field}: a partial update cannot check {rules} of "
+                        f"{model.__name__}; if this is deliberate, use without_model_validators()"
+                    )
+            variants = field.variants
         for other in paths:
             if path == other or path.startswith(f"{other}.") or other.startswith(f"{path}."):
                 raise ConflictingUpdateError(
                     f"{self.model.__name__}: {other!r} and {path!r} overlap"
                 )
+
+    def _choose(
+        self, item: Assignment, path: str, variants: Variants, step: Step, chosen: _Chosen
+    ) -> None:
+        if item.op == "$unset" and step.field.name == variants.discriminator:
+            raise InvalidQueryError(f"{item.field} tells the variants apart and cannot be removed")
+        models = step.owners
+        if path in chosen:
+            models = tuple(m for m in chosen[path][1] if m in models)
+        if not models:
+            raise ConflictingUpdateError(f"{item.field}: the update writes to different variants")
+        chosen[path] = (variants, models)
 
     def _command(self) -> UpdateCommand:
         if not self.predicates:
@@ -719,16 +792,6 @@ class Delete[M: Model]:
                 command.filter, session=scope.session
             )
         return result.deleted_count
-
-
-def _steps(ref: FieldRef[Any, Any]) -> list[tuple[str, type[Embedded]]]:
-    steps: list[tuple[str, type[Embedded]]] = []
-    model: type[Embedded] | None = ref.model
-    for name in ref.path:
-        assert model is not None
-        steps.append((name, model))
-        model = metadata(model)[name].embedded
-    return steps
 
 
 def plain_value(model: type[Embedded], name: str, value: Any) -> Any:

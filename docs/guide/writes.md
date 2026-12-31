@@ -167,7 +167,8 @@ async with db:
         print("read it again")  # read it again
 ```
 
-- A list or a dict is sent whole. An embedded model is sent field by field.
+- A list or a dict is sent whole. An embedded model is sent field by field, unless it is now another variant of a
+  union.
 - `save()` only works on an entity that came from MongoDB. To create one, use `insert()`.
 - `save()` and `replace()` raise `UnknownFieldsError` rather than erase stored fields that the model does not declare.
 

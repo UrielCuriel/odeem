@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import annotationlib
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import GenericAlias, MethodType
 from typing import Annotated, Any, ClassVar, Literal, TypedDict, Union, cast, get_args
 
@@ -416,7 +416,7 @@ def _check_field(where: str, source: type[Model], ref: FieldRef[Any, Any]) -> No
     if not issubclass(source, ref.model):
         raise InvalidFilterError(f"{where}: {ref} does not belong to {source.__name__}")
     for size in range(1, len(ref.path) + 1):
-        model, name = owner_of(FieldRef(ref.model, ref.path[:size]))
+        model, name = owner_of(replace(ref, path=ref.path[:size]))
         if metadata(model)[name].internal:
             # Even without returning it, filtering or sorting by a value reveals it.
             raise InvalidFilterError(f"{where}: {ref} is internal")

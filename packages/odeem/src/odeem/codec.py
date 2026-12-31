@@ -16,7 +16,18 @@ from bson import Decimal128, Int64, ObjectId
 
 from .context import CODEC
 from .errors import InvalidValueError, UnsupportedBsonTypeError
-from .meta import FieldMeta, ModelMeta, embedded_in, is_union, metadata, unwrap
+from .meta import (
+    KINDS,
+    FieldMeta,
+    ModelMeta,
+    embedded_in,
+    embedded_models,
+    is_union,
+    metadata,
+    options,
+    unwrap,
+    variants_of,
+)
 from .model import Embedded
 from .refs import Ref
 
@@ -116,9 +127,9 @@ def _container(tp: Any) -> Any:
     """Type that describes the contents of a stored document or array."""
     base, _ = unwrap(tp)
     if is_union(base):
-        # `embedded_in` already guarantees a single embedded model per union.
-        options = [a for a in get_args(base) if a is not type(None)]
-        base = next((a for a in options if embedded_in(a)), options[0])
+        # Unions of several embedded models are handled before getting here.
+        members = options(base)
+        base = next((a for a in members if embedded_in(a)), members[0])
         base, _ = unwrap(base)
     return base
 
@@ -131,7 +142,7 @@ def _decoders(model: type[Embedded]) -> tuple[_Field, ...]:
         (
             f.name,
             f.bson_name,
-            _decoder(f.annotation),
+            _decoder(f.validation_type),
             frozenset() if _enum_members(f.annotation) else _UNCHANGED,
         )
         for f in fields
@@ -182,6 +193,19 @@ def _decoder(tp: Any) -> Decoder:
 
 
 def _decoder_of_contents(tp: Any) -> Decoder:
+    if (variants := variants_of(tp)) is not None:
+        name, models = variants.bson_name, variants.models
+
+        def variant(value: Any, missing: list[str]) -> Any:
+            # The same as `variants.of()`, without the calls: it runs for every item of a list.
+            if isinstance(value, dict) and type(kind := value.get(name)) in KINDS:
+                model = models.get(kind)
+                if model is not None:
+                    return decode(model, value, missing)
+            # Validation will report what is wrong with it.
+            return _decode_plain(value, missing)
+
+        return variant
     base = _container(tp)
     origin, args = get_origin(base), get_args(base)
     if origin is Ref:
@@ -215,19 +239,24 @@ def _decode_identity(model: type[Embedded], value: Any, missing: list[str]) -> A
 
 def _documents(
     tp: Any, value: Any, path: str = ""
-) -> Iterator[tuple[str, ModelMeta, Mapping[str, Any]]]:
-    """Every stored document that a model describes. `*` stands for an item or a key."""
-    if not isinstance(value, (dict, list)) or embedded_in(tp) is None:
+) -> Iterator[tuple[str, ModelMeta | None, Mapping[str, Any]]]:
+    """Every stored document that a model describes. `*` stands for an item or a key.
+
+    The metadata is `None` for a document that is none of the variants of its union.
+    """
+    if not isinstance(value, (dict, list)) or not embedded_models(tp):
         return
-    base = _container(tp)
+    variants = variants_of(tp)
+    base = _container(tp) if variants is None else None
     args = get_args(base)
     if isinstance(value, dict) and not args:
-        meta = metadata(base)
+        model = base if variants is None else variants.of(value)
+        meta = None if model is None else metadata(model)
         yield path, meta, value
-        for field in meta.fields.values():
-            if field.embedded is not None and field.bson_name in value:
+        for field in meta.fields.values() if meta else ():
+            if field.embedded_models and field.bson_name in value:
                 name = f"{path}{field.bson_name}."
-                yield from _documents(field.annotation, value[field.bson_name], name)
+                yield from _documents(field.validation_type, value[field.bson_name], name)
         return
     items = value.values() if isinstance(value, dict) else value
     if get_origin(base) is tuple and len(args) > 1 and args[1] is not Ellipsis:
@@ -244,10 +273,12 @@ def unknown_paths(tp: Any, value: Any) -> list[str]:
         path + key
         for path, meta, document in _documents(tp, value)
         for key in document
-        if key not in meta.by_bson
+        if meta is None or key not in meta.by_bson
     ]
 
 
 def embeds_one(field: FieldMeta) -> bool:
-    """`X` or `X | None`, but not a list or a dict of `X`."""
+    """`X`, `X | None` or `X | Y`, but not a list or a dict of them."""
+    if field.variants is not None:
+        return variants_of(field.validation_type) is not None
     return field.embedded is not None and _container(field.annotation) is field.embedded
