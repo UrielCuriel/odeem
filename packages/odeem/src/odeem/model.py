@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import annotationlib
+import re
+import warnings
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, Self, cast
 
 from pydantic import BaseModel, ConfigDict
 
 from .errors import InvalidModelError
-from .fields import Attr
-from .meta import metadata
+from .fields import Attr, Kind, Marker
+from .meta import annotate as annotate_type
+from .meta import metadata, unwrap
 
 if TYPE_CHECKING:
     from .context import OdeemContext
@@ -18,7 +22,36 @@ if TYPE_CHECKING:
     from .query import Delete, Find, Update
 
 
-class Embedded(BaseModel):
+_PydanticType: Any = type(BaseModel)
+
+
+class _Redefinable(_PydanticType):  # type: ignore[misc]
+    """Allow a subclass to declare an inherited field again, for its default or its `Kind()`.
+
+    Pydantic warns that it shadows an attribute, which is only the reference of the same field.
+    """
+
+    def __new__(
+        mcs, name: str, bases: tuple[type, ...], namespace: dict[str, Any], **kwargs: Any
+    ) -> Any:
+        fields = {field for base in bases for field in getattr(base, "model_fields", ())}
+        if not fields:
+            return super().__new__(mcs, name, bases, namespace, **kwargs)
+        names = "|".join(map(re.escape, fields))
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", f'Field name "({names})" in .* shadows', UserWarning)
+            return super().__new__(mcs, name, bases, namespace, **kwargs)
+
+
+if TYPE_CHECKING:
+    _Base = BaseModel  # Type checkers know its metaclass, and what it does with the fields.
+else:
+
+    class _Base(BaseModel, metaclass=_Redefinable):
+        pass
+
+
+class Embedded(_Base):
     """Subdocument: has fields and metadata, but no collection or identity."""
 
     model_config = ConfigDict(extra="forbid")
@@ -36,17 +69,79 @@ class Embedded(BaseModel):
         metadata(cls)
 
 
+def _kind_name(model: type[Model]) -> str | None:
+    """Name of the field with `Kind()`. The metadata may not be available yet."""
+    for name, info in model.model_fields.items():
+        if any(isinstance(m, Kind) for m in (*unwrap(info.annotation)[1], *info.metadata)):
+            return name
+    return None
+
+
+def _fix_kind(cls: type[Model], root: type[Model], kind: str | int) -> None:
+    """Narrow the inherited `Kind()` field to its only value, before Pydantic reads it."""
+    name = _kind_name(root)
+    assert name is not None
+    if type(kind) not in (str, int):
+        raise InvalidModelError(f"{cls.__name__}: a kind must be a str or an int")
+    if name in annotationlib.get_annotations(cls, format=annotationlib.Format.FORWARDREF):
+        raise InvalidModelError(f"{cls.__name__}.{name}: its value is given by kind=")
+    info = root.model_fields[name]
+    markers = [m for m in (*unwrap(info.annotation)[1], *info.metadata) if isinstance(m, Marker)]
+    literal: Any = Literal
+    attr: Any = Attr
+    narrowed = attr[annotate_type(literal[kind], tuple(markers))]
+    original: Any = cls.__annotate__
+
+    def annotate(format: annotationlib.Format, /) -> dict[str, Any]:
+        own = annotationlib.call_annotate_function(original, format, owner=cls) if original else {}
+        return {**own, name: narrowed}
+
+    if original is None and "__annotations__" in cls.__dict__:
+        cls.__annotations__[name] = narrowed  # `from __future__ import annotations`
+    else:
+        cls.__annotate__ = annotate
+    setattr(cls, name, kind)
+    cls.__odeem_kind__ = kind
+
+
 class Model(Embedded):
-    """Document with an `id` identity (`_id` in MongoDB) and a collection."""
+    """Document with an `id` identity (`_id` in MongoDB) and a collection.
+
+    A subclass inherits the fields, and has a collection of its own. If the model has a `Kind()`
+    field, its subclasses pass `kind=` and share its collection instead.
+    """
 
     # Read and written through `odeem.state`; a slot stays out of fields, dumps and equality.
     __slots__ = ("__odeem_snapshot__",)
 
     __odeem_collection__: ClassVar[str]
+    __odeem_root__: ClassVar[type[Model] | None] = None
+    """Model that declares the `Kind()` field, or `None` if the collection is not shared."""
+    __odeem_kind__: ClassVar[str | int | None] = None
+    __odeem_kinds__: ClassVar[dict[str | int, type[Model]]]
 
-    def __init_subclass__(cls, *, collection: str | None = None, **kwargs: Any) -> None:
+    def __init_subclass__(
+        cls, *, collection: str | None = None, kind: str | int | None = None, **kwargs: Any
+    ) -> None:
         super().__init_subclass__(**kwargs)
-        cls.__odeem_collection__ = collection or cls.__name__.lower()
+        root = cls.__odeem_root__
+        if root is None:
+            if kind is not None:
+                raise InvalidModelError(f"{cls.__name__}: no base model has a field with Kind()")
+            cls.__odeem_collection__ = collection or cls.__name__.lower()
+            return
+        if collection is not None:
+            raise InvalidModelError(
+                f"{cls.__name__}: it shares the collection of {root.__name__}, so it cannot have "
+                "another"
+            )
+        if cls.__odeem_kind__ is not None:
+            raise InvalidModelError(
+                f"{cls.__name__}: a model with a kind cannot be extended; move what is common to "
+                "a base model without one"
+            )
+        if kind is not None:
+            _fix_kind(cls, root, kind)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:
@@ -57,6 +152,29 @@ class Model(Embedded):
         if clash := reserved & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: reserved names {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
+        root = cls.__odeem_root__
+        if root is None:
+            if _kind_name(cls) is not None:
+                cls.__odeem_root__ = cls
+                cls.__odeem_kinds__ = {}
+        elif (kind := cls.__odeem_kind__) is not None:
+            other = root.__odeem_kinds__.get(kind)
+            # The same class defined again, as a notebook does, takes the place of the old one.
+            if other and (other.__module__, other.__qualname__) != (
+                cls.__module__,
+                cls.__qualname__,
+            ):
+                raise InvalidModelError(f"{cls.__name__} and {other.__name__} have the same kind")
+            root.__odeem_kinds__[kind] = cls
+
+    @classmethod
+    def __pydantic_on_complete__(cls) -> None:
+        try:
+            super().__pydantic_on_complete__()
+        except InvalidModelError:
+            if (root := cls.__odeem_root__) and cls.__odeem_kind__ is not None:
+                root.__odeem_kinds__.pop(cls.__odeem_kind__, None)
+            raise
 
     @classmethod
     def find(cls) -> Find[Self, Self]:

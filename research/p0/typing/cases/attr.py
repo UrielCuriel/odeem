@@ -10,6 +10,7 @@ from odeem import (
     FieldRef,
     Generated,
     Id,
+    Kind,
     Model,
     Page,
     Ref,
@@ -79,6 +80,20 @@ class Order(Model):
     tries: Attr[list[Method]] = default_factory(list[Method])
 
 
+class Event(Model, collection="events"):
+    id: Attr[Annotated[Id, Generated()]]
+    kind: Attr[Annotated[str, Kind()]]
+    user: Attr[str]
+
+
+class Click(Event, kind="click"):
+    x: Attr[int]
+
+
+class EventCreate(Contract[Event]):
+    user: str
+
+
 class NoteFilters(PagedFilters[Note]):
     title = filter_by(Note.title.eq, Note.title.in_)  # ok: P5 filtros
     subtitle = filter_by(Note.subtitle.eq)  # ok: P5 filtros
@@ -136,6 +151,18 @@ def unions(order: Order) -> None:
     Order.tries.at(Author.name)  # error: S08 uniones
     Order.payment.at(Card.last4).eq(1)  # error: S08 uniones
     Order.update().set(Order.payment, Author(name="x"))  # error: S08 uniones
+
+
+async def inheritance() -> None:
+    assert_type(await Event.find().to_list(), list[Event])  # ok: S09 herencia
+    assert_type(await Click.find().one(), Click)  # ok: S09 herencia
+    assert_type(Click.user, FieldRef[Click, str])  # ok: S09 herencia
+    Event.find().where(Event.kind.in_(["click"]))  # ok: S09 herencia
+    for event in await Event.find().to_list():
+        if isinstance(event, Click):
+            assert_type(event.x, int)  # ok: S09 herencia
+    Event.find().where(Click.x.gt(1))  # error: S09 herencia
+    Event.x  # error: S09 herencia
 
 
 def construct(now: datetime) -> None:

@@ -25,7 +25,7 @@ from .errors import (
     StaleDocumentError,
     UnknownFieldsError,
 )
-from .meta import FieldMeta, metadata
+from .meta import FieldMeta, kind_condition, metadata, require_kind
 from .model import Embedded, Model
 from .query import UpdateCommand, partial_write, write_errors
 from .state import Snapshot, restore, snapshot_of
@@ -155,6 +155,11 @@ def _revision(model: type[Model]) -> FieldMeta | None:
     return next((f for f in metadata(model).fields.values() if f.managed == "revision"), None)
 
 
+def _identity(model: type[Model], new: Mapping[str, Any]) -> Document:
+    """Filter for the document of an entity, which must still be of its model."""
+    return {"_id": {"$eq": new["_id"]}, **(kind_condition(model) or {})}
+
+
 def _refuse_managed_changes(
     model: type[Model], old: Mapping[str, Any], new: Mapping[str, Any]
 ) -> None:
@@ -187,7 +192,7 @@ def _plan(entity: Model, now: datetime) -> _Plan | None:
             "break it; add a field with Revision(), or use replace()"
         )
 
-    conditions: Document = {"_id": {"$eq": new["_id"]}}
+    conditions = _identity(model, new)
     conditions |= {path: {"$type": "object"} for path in diff.parents}
     conditions |= diff.variants
     update: Document = {"$set": dict(diff.changes)}
@@ -249,7 +254,8 @@ async def _send_one(scope: Scope, model: type[Model], command: UpdateCommand) ->
     # Never an upsert: it would bring back a deleted document, and incomplete.
     result = await collection.update_one(command.filter, command.update, session=scope.session)
     if not result.matched_count:
-        stored = await collection.find_one({"_id": command.filter["_id"]}, session=scope.session)
+        identity = _identity(model, {"_id": command.filter["_id"]["$eq"]})
+        stored = await collection.find_one(identity, session=scope.session)
         raise _mismatch(model, command.filter, stored)
 
 
@@ -374,6 +380,9 @@ async def _send_together(
         for index, identity in zip(missed, identities, strict=True):
             document = stored.get(_bytes({"_id": identity}))
             model, command = commands[index]
+            own = kind_condition(model) or {}
+            if document and any(document.get(k) != v["$eq"] for k, v in own.items()):
+                document = None  # Another model of the collection has taken its identity.
             failed[index] = _mismatch(model, command.filter, document)
     return sorted(written), dict(sorted(failed.items()))
 
@@ -401,13 +410,14 @@ def _conflict(model: type[Model]) -> RevisionConflictError:
 
 async def replace(entity: Model, drop_unknown: bool, using: OdeemContext | None) -> None:
     model = type(entity)
+    require_kind(model)
     async with operation(using) as scope:
         new = _validated(entity)
         snapshot = snapshot_of(entity)
         if snapshot is not None:
             _refuse_managed_changes(model, _values(model, snapshot), new)
         collection = scope.collection(model.__odeem_collection__)
-        identity = {"_id": {"$eq": new["_id"]}}
+        identity = _identity(model, new)
         stored = await collection.find_one(identity, session=scope.session)
         if stored is None:
             raise NotFoundError(f"{model.__name__}: there is no document to replace")

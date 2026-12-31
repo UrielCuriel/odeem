@@ -15,7 +15,7 @@ from .codec import embeds_one, same_bson
 from .context import OdeemContext, operation
 from .errors import InvalidIndexError, TransactionError
 from .fields import Compare, Expr, Logical, Order
-from .meta import FieldMeta, is_union, metadata, resolve, unwrap
+from .meta import FieldMeta, is_union, kind_condition, metadata, resolve, unwrap
 from .model import Embedded, Model
 from .query import compile_expr
 
@@ -146,12 +146,17 @@ class IndexPlan:
 
 
 def declared_indexes(model: type[Model]) -> tuple[IndexSpec, ...]:
-    """Indexes from `UniqueIndex()` and `Model.indexes()`. Performs no IO."""
-    specs = [
-        IndexSpec(f"{path}_1", ((path, 1),), MappingProxyType({"unique": True}))
-        for path in _unique_paths(model, model)
-    ]
-    specs += [_compile(model, index) for index in model.indexes()]
+    """Indexes from `UniqueIndex()` and `Model.indexes()`. Performs no IO.
+
+    Models that share a collection also share this result. The indexes that only one kind declares
+    are partial: they cover its documents and no others.
+    """
+    model = model.__odeem_root__ or model
+    specs = _specs(model)
+    if model.__odeem_root__ is not None:
+        inherited = tuple(specs)
+        for subclass in model.__odeem_kinds__.values():
+            specs += _specs_of_kind(subclass, inherited)
     for position, spec in enumerate(specs):
         if spec.keys == (("_id", 1),):
             raise InvalidIndexError(f"{model.__name__}: MongoDB always has a unique index on _id")
@@ -167,6 +172,35 @@ def declared_indexes(model: type[Model]) -> tuple[IndexSpec, ...]:
                     f"{model.__name__}: {other.name!r} and {spec.name!r} are the same index"
                 )
     return tuple(specs)
+
+
+def _specs(model: type[Model]) -> list[IndexSpec]:
+    specs = [
+        IndexSpec(f"{path}_1", ((path, 1),), MappingProxyType({"unique": True}))
+        for path in _unique_paths(model, model)
+    ]
+    return specs + [_compile(model, index) for index in model.indexes()]
+
+
+def _specs_of_kind(model: type[Model], inherited: tuple[IndexSpec, ...]) -> list[IndexSpec]:
+    """Indexes that the base model does not declare, limited to the documents of `model`."""
+    condition = kind_condition(model)
+    found: list[IndexSpec] = []
+    for spec in _specs(model):
+        if spec in inherited:
+            continue
+        options = dict(spec.options)
+        if "sparse" in options:
+            raise InvalidIndexError(
+                f"{model.__name__}: {spec.name!r} only covers one kind, which makes it partial, "
+                "and MongoDB does not support an index that is also sparse"
+            )
+        where = options.get("partialFilterExpression")
+        options["partialFilterExpression"] = {"$and": [condition, where]} if where else condition
+        generated = "_".join(f"{path}_{direction}" for path, direction in spec.keys)
+        name = f"{generated}_{model.__odeem_kind__}" if spec.name == generated else spec.name
+        found.append(IndexSpec(name, spec.keys, MappingProxyType(options)))
+    return found
 
 
 def _unique_paths(

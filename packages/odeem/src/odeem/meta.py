@@ -20,10 +20,10 @@ from typing import (
 
 from annotated_types import BaseMetadata, GroupedMetadata
 from bson import Int64
-from pydantic import Discriminator, TypeAdapter
+from pydantic import Discriminator, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
 
-from .errors import InvalidModelError, InvalidQueryError
+from .errors import InvalidModelError, InvalidQueryError, UnknownKindError
 from .fields import (
     Attr,
     BsonName,
@@ -31,6 +31,7 @@ from .fields import (
     FieldRef,
     Generated,
     Internal,
+    Kind,
     Marker,
     Revision,
     UniqueIndex,
@@ -44,12 +45,13 @@ if TYPE_CHECKING:
 DESCRIPTION_FORMAT = 1
 """Version of the `describe()` format."""
 
-type Managed = Literal["generated", "created_at", "updated_at", "revision"]
+type Managed = Literal["generated", "created_at", "updated_at", "revision", "kind"]
 _MANAGED: dict[type[Marker], Managed] = {
     Generated: "generated",
     CreatedAt: "created_at",
     UpdatedAt: "updated_at",
     Revision: "revision",
+    Kind: "kind",
 }
 
 
@@ -267,6 +269,16 @@ class ModelMeta:
     fields: Mapping[str, FieldMeta]
     model_validators: tuple[str, ...]
     by_bson: Mapping[str, FieldMeta] = field(repr=False)
+    kind_field: FieldMeta | None
+    """The field with `Kind()`, if the model shares its collection with others."""
+    kind: str | int | None
+    """Value of that field in every document of the model. `None` for a base model."""
+
+    @property
+    def kinds(self) -> Mapping[str | int, type[Model]]:
+        """Models that share the collection, by kind. Those defined later appear too."""
+        root = getattr(self.model, "__odeem_root__", None)
+        return types.MappingProxyType(root.__odeem_kinds__ if root else {})
 
     def __getitem__(self, name: str) -> FieldMeta:
         try:
@@ -284,6 +296,8 @@ class ModelMeta:
             "format": DESCRIPTION_FORMAT,
             "model": self.model.__name__,
             "collection": self.collection,
+            "kind": self.kind,
+            "kinds": [{"value": k, "model": m.__name__} for k, m in self.kinds.items()],
             "fields": [
                 {
                     "name": f.name,
@@ -334,13 +348,53 @@ def metadata(model: type[Embedded]) -> ModelMeta:
         fields[name] = by_bson[meta.bson_name] = meta
     if sum(f.managed == "revision" for f in fields.values()) > 1:
         raise InvalidModelError(f"{model.__name__}: only one field can be the revision")
+    kinds = [f for f in fields.values() if f.managed == "kind"]
+    if len(kinds) > 1:
+        raise InvalidModelError(f"{model.__name__}: only one field can be the kind")
+    root = getattr(model, "__odeem_root__", None)
+    if root is not None and root is not model:
+        _check_family(root, model, fields)
     return ModelMeta(
         model=model,
         collection=getattr(model, "__odeem_collection__", None),
         fields=types.MappingProxyType(fields),
         model_validators=tuple(decorators.model_validators),
         by_bson=types.MappingProxyType(by_bson),
+        kind_field=kinds[0] if kinds else None,
+        kind=getattr(model, "__odeem_kind__", None),
     )
+
+
+def _check_family(root: type[Model], model: type[Embedded], fields: dict[str, FieldMeta]) -> None:
+    """Operations on the base model must be right for the documents of every kind."""
+    where = model.__name__
+    for name, base in metadata(root).fields.items():
+        own = fields[name]
+        if base.managed == "kind":
+            kind = getattr(model, "__odeem_kind__", None)
+            try:
+                if kind is not None:
+                    write_adapter(root, name).validate_python(kind, strict=True)
+            except ValidationError:
+                raise InvalidModelError(
+                    f"{where}: its kind is not a valid value of {root.__name__}.{name}"
+                ) from None
+        elif (
+            own.annotation != base.annotation
+            or own.metadata != base.metadata
+            or own.method_validators != base.method_validators
+            or (own.required and not base.required)
+        ):
+            raise InvalidModelError(
+                f"{where}.{name}: {root.__name__} already declares it, and only its default can "
+                "change"
+            )
+    for name in fields.keys() - metadata(root).fields.keys():
+        if (rule := fields[name].managed) in ("updated_at", "revision"):
+            raise InvalidModelError(
+                f"{where}.{name}: declare it in {root.__name__}, whose updates would otherwise "
+                f"leave the {rule} as it was"
+            )
 
 
 def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -> FieldMeta:
@@ -364,6 +418,12 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
         raise InvalidModelError(f"{where}: a revision must be an int")
     if managed and managed[0] in ("created_at", "updated_at") and base is not datetime:
         raise InvalidModelError(f"{where}: a managed date must be a datetime")
+    if managed == ["kind"]:
+        values = get_args(base) if get_origin(base) is Literal else ()
+        if base not in (str, int) and not (values and all(type(v) in (str, int) for v in values)):
+            raise InvalidModelError(f"{where}: a kind must be a str or an int")
+        if not info.is_required() and getattr(model, "__odeem_kind__", None) is None:
+            raise InvalidModelError(f"{where}: a kind has no default; pass kind= to each subclass")
     if managed and not issubclass(model, Model):
         raise InvalidModelError(f"{where}: managed values are only supported on a Model")
     names = [m.name for m in markers if isinstance(m, BsonName)]
@@ -411,6 +471,44 @@ def _nested_marker(tp: Any) -> bool:
     return any(isinstance(m, Marker) for m in meta) or any(
         _nested_marker(a) for a in get_args(base)
     )
+
+
+# --------------------------------------------------------------------------- shared collections
+
+
+def kind_condition(model: type[Model]) -> dict[str, Any] | None:
+    """Filter that leaves out the other models of the collection. `None` if none is needed."""
+    root = model.__odeem_root__
+    if root is None or root is model:
+        return None
+    require_kind(model)
+    kind = metadata(model).kind_field
+    assert kind is not None
+    return {kind.bson_name: {"$eq": model.__odeem_kind__}}
+
+
+def require_kind(model: type[Model]) -> None:
+    """Fail for a base model, of which there are no documents."""
+    root = model.__odeem_root__
+    if root is not None and model.__odeem_kind__ is None:
+        raise InvalidQueryError(
+            f"{model.__name__} has no kind of its own: use {root.__name__} for reading all of "
+            "them, or a subclass with kind="
+        )
+
+
+def model_of(root: type[Model], document: Mapping[str, Any]) -> type[Model]:
+    """Model of a stored document, among those that share the collection."""
+    kind = metadata(root).kind_field
+    assert kind is not None
+    value: Any = document.get(kind.bson_name)
+    model = root.__odeem_kinds__.get(value) if type(value) in KINDS else None
+    if model is None:
+        raise UnknownKindError(
+            f"{root.__name__}: the {kind.name!r} of a stored document is of no known model; is "
+            "the module that declares it imported?"
+        )
+    return model
 
 
 # --------------------------------------------------------------------------- paths and types

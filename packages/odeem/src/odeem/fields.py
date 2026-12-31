@@ -44,6 +44,14 @@ class Revision(Marker):
 
 
 @dataclass(frozen=True, slots=True)
+class Kind(Marker):
+    """The field tells apart the models that share the collection: `class Click(Event, kind=...)`.
+
+    Each of them fixes its value, so it is not assigned by hand.
+    """
+
+
+@dataclass(frozen=True, slots=True)
 class Internal(Marker):
     """The field cannot appear in external contracts."""
 
