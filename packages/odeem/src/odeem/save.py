@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any
 
 import bson
@@ -25,7 +26,7 @@ from .errors import (
     StaleDocumentError,
     UnknownFieldsError,
 )
-from .meta import FieldMeta, kind_condition, metadata, require_kind
+from .meta import FieldMeta, has_validators, kind_condition, metadata, require_kind
 from .model import Embedded, Model
 from .query import UpdateCommand, partial_write, write_concern_error, write_errors
 from .state import Snapshot, kept_by, restore, snapshot_of
@@ -64,9 +65,13 @@ def _diff(
     old: Mapping[str, Any],
     new: Mapping[str, Any],
     diff: _Diff,
+    guarded: bool,
     prefix: str = "",
 ) -> Document:
-    """Collect the changes and return `stored` with them applied."""
+    """Collect the changes and return `stored` with them applied.
+
+    `guarded`: a revision prevents that another write completes a value nobody has validated.
+    """
     result = dict(stored)
     count = len(diff.changes)
     for meta in metadata(model).fields.values():
@@ -83,18 +88,26 @@ def _diff(
             and isinstance(before, dict)
             and isinstance(after, dict)
             and (inner := _same_model(meta, before, after)) is not None
+            and (guarded or not _validated_whole(model, meta.name))
         ):
             diff.parents.append(path)
             if meta.variants is not None:
                 key = f"{path}.{meta.variants.bson_name}"
                 diff.variants[key] = meta.variants.condition((inner,))
-            result[name] = _diff(inner, current, before, after, diff, f"{path}.")
+            result[name] = _diff(inner, current, before, after, diff, guarded, f"{path}.")
             continue
         _refuse_loss(model, path, unknown_paths(meta.validation_type, current))
         diff.changes[path] = result[name] = after
     if len(diff.changes) > count and metadata(model).model_validators:
         diff.validated.append(model)
     return result
+
+
+@cache
+def _validated_whole(model: type[Embedded], name: str) -> bool:
+    """Whether an embedded field has validators, which only see the complete value."""
+    meta = metadata(model)[name]
+    return bool(meta.method_validators) or has_validators(meta.validation_type)
 
 
 def _same_model(
@@ -181,10 +194,10 @@ def _plan(entity: Model, now: datetime) -> _Plan | None:
     old = _values(model, snapshot)
     _refuse_managed_changes(model, old, new)
     diff = _Diff()
-    stored = _diff(model, snapshot.stored, old, new, diff)
+    revision = _revision(model)
+    stored = _diff(model, snapshot.stored, old, new, diff, revision is not None)
     if not diff.changes:
         return None
-    revision = _revision(model)
     if diff.validated and revision is None:
         names = ", ".join(sorted({m.__name__ for m in diff.validated}))
         raise InvalidQueryError(

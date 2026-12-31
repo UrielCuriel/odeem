@@ -4,7 +4,7 @@ description: "What an increment, a write inside an embedded model and save() gua
 author: Claude, for Uriel
 created: 2026-12-30
 updated: 2026-12-31
-status: Ready for Implementation
+status: Implemented
 tags:
   - writes
 ---
@@ -12,6 +12,7 @@ tags:
 # Partial updates that keep the document valid
 
 - Approved by Uriel (2026-12-31), with the recommended answers
+- Evidence: `packages/odeem/tests/test_partial_updates.py`, against a real MongoDB
 
 ## Problem
 
@@ -42,7 +43,8 @@ What matters is whether the increment can leave the limits of the field:
 
 | Field and increment | Behaviour |
 | --- | --- |
-| No constraints, or limits on the other side: `ge=0` with `inc(views, 1)` | As today |
+| No constraints, or limits on the other side: `ge=0` with `inc(views, 1)` | As before |
+| A limit on the other side that zero plus the increment does not meet, if the field may be missing: `ge=5` with `inc(credit, 1)` | Error when it compiles, unless `limits=` is given |
 | A limit on that side: `ge=0` with `inc(balance, -5)` | Error when it compiles, unless `limits=` is given |
 | Any other rule about the value: `multiple_of`, a validator | Error when it compiles, unless `limits="ignore"` is given |
 
@@ -127,8 +129,8 @@ tell the two cases apart.
 - An increment that does not fit in 64 bits, or over `null`, is already an error of MongoDB, and nothing is written.
 - A `Decimal` without `limits="check"` that goes over 10^6144 is stored as infinity and cannot be read.
 - `inc()` on a document without the field starts from zero and not from the default of the model. With `default(10)`, a
-  document that lacks it reads as 10, and after `inc(1)` as 1. It is valid, so this design does not change it, and the
-  guide will say so.
+  document that lacks it reads as 10, and after `inc(1)` as 1. This design only prevents it if 1 is not valid, and the
+  guide says so.
 
 ## Performance
 

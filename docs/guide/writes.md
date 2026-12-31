@@ -4,6 +4,7 @@
 from datetime import UTC, datetime
 from typing import Annotated
 
+from pydantic import Field
 from pymongo import AsyncMongoClient
 
 from odeem import (
@@ -120,8 +121,35 @@ async with db:
 - `one()` changes at most one document, and `many()` all that match. Both need `where()`.
 - `unset(field)` removes the key, which is not the same as setting it to `None`.
 - `UpdatedAt()` and `Revision()` fields are updated too.
+- Writing inside an embedded model that is not stored does not match, unless the update gives all of its required fields.
+  Otherwise half an embedded model would be stored, and the document could not be read.
 - To change something inside a list or a dict, or inside an embedded model whose field has a validator, assign the whole
   field. An update that writes inside them is rejected.
+
+An increment is added in MongoDB, so Odeem does not know the result. If it can go past a limit of the field, `inc()` asks
+what to do:
+
+```python
+class Wallet(Model, collection="wallets"):
+    id: Attr[str]
+    coins: Attr[Annotated[int, Field(ge=0)]]
+
+
+async with db:
+    await Wallet.insert(Wallet(id="ada", coins=3))
+    wallet = Wallet.update().where(Wallet.id.eq("ada"))
+    result = await wallet.inc(Wallet.coins, -5, limits="check").one()
+    print(result.matched)  # 0
+    result = await wallet.inc(Wallet.coins, -2, limits="check").one()
+    print(result.matched)  # 1
+```
+
+- `limits="check"` leaves out a document where the result would go past the limits, or that does not have the field. The
+  check and the write are one atomic step. `matched=0` can also mean that the document does not exist.
+- `limits="ignore"` writes it anyway. The document cannot be read until the value is corrected.
+- Adding to a field with only `ge=0` needs neither.
+- A field with other rules, such as `multiple_of` or a validator, only accepts `limits="ignore"`.
+- `inc()` on a document that does not have the field starts from zero, and not from the default of the model.
 
 Two changes to the same field are an error, not a silent choice:
 
@@ -172,7 +200,9 @@ async with db:
 ```
 
 - A list or a dict is sent whole. An embedded model is sent field by field, unless it is now another variant of a
-  union.
+  union. It is also sent whole if its field has a validator and the model has no `Revision()`, because the validator only
+  sees complete values. Then, if two processes change different fields inside it, the last one wins and the other change
+  is lost. Add a `Revision()` to get an error instead.
 - `save()` only works on an entity that came from MongoDB. To create one, use `insert()`.
 - `save()` and `replace()` raise `UnknownFieldsError` rather than erase stored fields that the model does not declare.
   `save()` only knows about those that were there when the entity was read. If another process adds one later inside a

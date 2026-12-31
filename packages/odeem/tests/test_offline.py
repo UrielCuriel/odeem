@@ -302,7 +302,12 @@ def test_runtime_rejects_what_types_reject() -> None:
 
 def test_update_merges_and_detects_conflicts() -> None:
     update = Note.update().where(Note.title.eq("a"))
-    command = update.set(Note.title, "b").set(Note.body, "c").inc(Note.views, -1).compile(now=NOW)
+    command = (
+        update.set(Note.title, "b")
+        .set(Note.body, "c")
+        .inc(Note.views, -1, limits="ignore")
+        .compile(now=NOW)
+    )
     stamp = NOW.replace(microsecond=678000)
     assert command.update == {
         "$set": {"t": "b", "body": "c", "updated_at": stamp},

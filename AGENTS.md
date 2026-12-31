@@ -12,6 +12,7 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem/src/odeem/contracts.py` | `Contract`, creation and dynamic contracts |
 | `packages/odeem/src/odeem/context.py` | `OdeemContext`, scopes and transactions |
 | `packages/odeem/src/odeem/query.py` | Builders, compilation and execution |
+| `packages/odeem/src/odeem/limits.py` | What an update adds to its filter so that the result can be read |
 | `packages/odeem/src/odeem/save.py` | `save()`, `replace()` and the diff; `state.py` keeps what was read |
 | `packages/odeem/src/odeem/indexes.py` | Declared indexes and their read-only inspection |
 | `packages/odeem/src/odeem/refs.py` | `Ref` and `load_refs()` |
