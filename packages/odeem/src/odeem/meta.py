@@ -800,15 +800,19 @@ def write_adapter(model: type[Embedded], name: str) -> TypeAdapter[Any]:
 
 
 def operand_type(model: type[Embedded], name: str, item: bool = False) -> Any:
-    """Type of the values compared with the field, or with the items of a list, unconstrained."""
+    """Type of the values compared with the field, or with its items, unconstrained."""
     tp = metadata(model)[name].validation_type
     if item:
         base, _ = unwrap(tp)
         args = [a for a in get_args(base) if a is not type(None)]
         if is_union(base) and len(args) == 1:
             base, _ = unwrap(args[0])
-        if get_origin(base) is not list:
-            raise InvalidQueryError(f"{model.__name__}.{name} is not a list")
+        kind = get_origin(base)
+        same = kind is tuple and get_args(base)[1:] == (Ellipsis,)
+        if kind not in (list, set, frozenset) and not same:
+            raise InvalidQueryError(
+                f"{model.__name__}.{name} is not a list, a set or a tuple of one type"
+            )
         tp = get_args(base)[0]
     return _relax(tp)
 

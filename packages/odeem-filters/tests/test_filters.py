@@ -21,6 +21,7 @@ from odeem import (
     Page,
     Ref,
     default,
+    default_factory,
 )
 from odeem.errors import InvalidQueryError
 from odeem_filters import Filters, InvalidFilterError, PagedFilters, filter_by, sort_by
@@ -39,6 +40,7 @@ class Item(Model, collection="items"):
     color: Attr[Color]
     tag: Attr[Ref[Tag] | None] = default(None)
     codes: Attr[list[str]]
+    readers: Attr[set[str]] = default_factory(set[str])
 
 
 class ItemFilters(Filters[Item]):
@@ -47,6 +49,7 @@ class ItemFilters(Filters[Item]):
     color = filter_by(Item.color.ne)
     tag = filter_by(Item.tag.eq, Item.tag.gt, Item.tag.in_)
     codes = filter_by(Item.codes.contains)
+    readers = filter_by(Item.readers.contains)
 
 
 class NoteFilters(PagedFilters[Note]):
@@ -84,6 +87,7 @@ def where(value: Any, filters: Any = NoteFilters, model: type[Model] = Note) -> 
         ({"tag": {"eq": None}}, {"tag": {"$eq": None}}),
         ({"tag": {"in": ["x", None]}}, {"tag": {"$in": ["x", None]}}),
         ({"codes": {"contains": "a"}}, {"codes": {"$elemMatch": {"$eq": "a"}}}),
+        ({"readers": {"contains": "a"}}, {"readers": {"$elemMatch": {"$eq": "a"}}}),
     ],
 )
 def test_values_are_converted_by_the_field_type(condition: Any, expected: Any) -> None:

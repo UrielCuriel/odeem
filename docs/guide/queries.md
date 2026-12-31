@@ -44,7 +44,7 @@ print(command.sort)  # (('views', -1),)
 | `eq`, `ne` | Equal, or not equal |
 | `gt`, `gte`, `lt`, `lte` | Greater or less |
 | `in_([...])` | Any of the values |
-| `contains(value)` | A list that has the value |
+| `contains(value)` | A list, `set`, `frozenset` or `tuple[X, ...]` that has the value |
 
 Conditions are methods and not operators such as `==`, because type checkers could not check the operand of `==`.
 `Article.views.eq("100")` is a type error, and it also fails when the query is compiled.

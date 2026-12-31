@@ -68,7 +68,7 @@ Every key is optional.
 | `eq`, `ne` | Equal, not equal. `ne` also matches documents without the field |
 | `gt`, `gte`, `lt`, `lte` | Greater, greater or equal, less, less or equal |
 | `in` | Equal to any value of a list |
-| `contains` | The field is a list that has the value |
+| `contains` | The field is a list, a set or a `tuple[X, ...]` that has the value |
 | `and`, `or` | A list of groups like `where`: all of them, or at least one |
 | `not` | One group, which must not be met |
 
