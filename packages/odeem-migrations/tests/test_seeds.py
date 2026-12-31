@@ -30,6 +30,7 @@ from odeem.errors import OdeemError, TransactionError
 from odeem_migrations import (
     DuplicateValuesError,
     InvalidSeedError,
+    MigrationError,
     Seed,
     SeedGroup,
     SeedWriteError,
@@ -38,7 +39,6 @@ from odeem_migrations import (
     new_seed,
     seed,
 )
-from pydantic import ValidationError
 
 
 class Role(Model, collection="roles"):
@@ -168,9 +168,10 @@ async def test_mistakes(db: OdeemContext, build: Callable[[], Any], message: str
 async def test_nothing_is_written_if_one_is_invalid(db: OdeemContext) -> None:
     changed = Role(id="x", name="x")
     changed.level = "secret"  # type: ignore[assignment]
-    with pytest.raises(ValidationError) as caught:
+    with pytest.raises(InvalidSeedError, match="^Role: level: int_parsing") as caught:
         await counts(db, Seed(Role, [*ROLES, changed]))
-    assert caught.value.__notes__ == ["In seed 'a', model Role"]
+    assert caught.value.__notes__ == ["In seed 'a'"]
+    assert "secret" not in str(caught.value) and caught.value.__suppress_context__
     assert await db.database["roles"].count_documents({}) == 0
 
 
@@ -208,6 +209,16 @@ async def test_every_group_is_validated_first(db: OdeemContext) -> None:
     with pytest.raises(InvalidSeedError, match="a: two groups have the same id"):
         await seed([good, SeedGroup("a", Seed(Role, []))], using=db)
     assert await db.database["roles"].count_documents({}) == 0
+
+
+async def test_says_what_was_done_before_failing(db: OdeemContext) -> None:
+    await db.database.create_collection("plans", validator={"code": "a"})
+    async with db:
+        await create_indexes(await Plan.inspect_indexes())
+    plans = Seed(Plan, [plan("b", 1, region="mx")], key=[Plan.code, Plan.region])
+    with pytest.raises(SeedWriteError) as caught:
+        await seed([SeedGroup("a", Seed(Role, ROLES)), SeedGroup("b", plans)], using=db)
+    assert caught.value.__notes__[1:] == ["Already done in 'a': 2 added, 0 updated"]
 
 
 async def test_dry_run_does_not_need_the_lock(db: OdeemContext) -> None:
@@ -269,6 +280,23 @@ def test_files(tmp_path: Path) -> None:
         load_seeds(path.parent)
     with pytest.raises(InvalidSeedError, match="no directory"):
         load_seeds(tmp_path / "other")
+
+
+def test_an_invalid_file_does_not_show_the_value(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text(
+        "from odeem import Attr, Model\n"
+        "class Role(Model): id: Attr[int]\n"
+        "seeds = [Role(id='secret')]\n"
+    )
+    with pytest.raises(MigrationError, match="^a.py: Role: id: int_parsing$"):
+        load_seeds(tmp_path)
+    (tmp_path / "a.py").write_text(
+        "from odeem import Attr, Model\n"
+        "class Role(Model): id: Attr[dict[str, int]]\n"
+        "seeds = [Role(id={'secret@x': 'a'})]\n"
+    )
+    with pytest.raises(MigrationError, match=r"^a.py: Role: id\.\*: int_parsing$"):
+        load_seeds(tmp_path)
 
 
 async def test_command(db: OdeemContext, tmp_path: Path) -> None:

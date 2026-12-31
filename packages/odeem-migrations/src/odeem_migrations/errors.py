@@ -1,6 +1,9 @@
 """Migration errors. Messages name migrations, collections and fields, never stored values."""
 
+from collections.abc import Container, Iterable
+
 from odeem.errors import OdeemError
+from pydantic import ValidationError
 
 
 class MigrationError(OdeemError):
@@ -49,3 +52,31 @@ class SeedWriteError(MigrationError):
 
 class DuplicateValuesError(MigrationError):
     """Documents repeat the value of a unique index, so it or they cannot be added."""
+
+
+class Note(str):
+    """A note of this package, which has no values. The ones of other code may have them."""
+
+    __slots__ = ()
+
+
+def safe_path(location: Iterable[int | str], names: Container[int | str]) -> str:
+    """Path of an error with `*` for whatever is not the name of a field, such as a key."""
+    return ".".join(str(part) if part in names else "*" for part in location) or "(model)"
+
+
+def explain(error: ValidationError, names: Container[int | str] | None = None) -> str:
+    """Say where a model rejects a value and why. The message of Pydantic has the value.
+
+    Without the `names` of its fields, only the first part of each path is known to be one.
+    """
+    found = []
+    for each in error.errors(include_input=False, include_context=False, include_url=False):
+        location, kind = each["loc"], each["type"]
+        if names is None:
+            first = () if kind == "extra_forbidden" else location[:1]
+            path = safe_path(first, first) + ".*" * (len(location) - len(first))
+        else:
+            path = safe_path(location, names)
+        found.append(f"{path}: {kind}")
+    return f"{error.title}: {', '.join(found)}"

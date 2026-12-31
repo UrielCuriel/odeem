@@ -216,6 +216,8 @@ async def test_command(db: OdeemContext, tmp_path: Path) -> None:
 
     assert run("new", "stock", "--from-models").count("created") == 2
     assert "TODO" in run("up", code=1)
+    # The description of the models moved on, although nothing is applied.
+    assert "up to date" in run("new", "again", "--from-models")
     draft = tmp_path / "migrations" / "0001_stock.py"
     draft.write_text(draft.read_text().replace(", TODO)", ", 5)"))
 
@@ -231,6 +233,28 @@ async def test_command(db: OdeemContext, tmp_path: Path) -> None:
     assert "created   products.name_1" in run("indexes", "--create")
     assert "equivalent" in run("indexes")
     assert "revert first 0002" in run("down", "0001_stock", "--confirm", "0001_stock", code=1)
+    bad = tmp_path / "migrations" / "0003_bad.py"
+    bad.write_text(
+        "from odeem_migrations import Update\n"
+        'up = [Update("products", {"n": None}, {"n": {"$toInt": "$name"}})]\n'
+    )
+    await products.update_one({"_id": 1}, {"$set": {"name": "secret"}})
+    out = run("up", "0003_bad", code=1)
+    assert "MongoDB refused it: OperationFailure, code 241 (ConversionFailure)" in out
+    assert "In migration '0003_bad', step 1" in out and "secret" not in out
+    bad.write_text(
+        "from odeem_migrations import Transform\n"
+        "def apply(document):\n"
+        "    try:\n"
+        "        return {'n': int(document['name'])}\n"
+        "    except ValueError as error:\n"
+        "        error.add_note(document['name'])\n"
+        "        raise\n"
+        'up = [Transform("products", {"_id": 1, "n": None}, ["name", "n"], apply)]\n'
+    )
+    out = run("up", "0003_bad", "--accept-edit", "0003_bad", code=1)
+    assert "error: ValueError in " in out and "0003_bad.py:4, apply" in out
+    assert "In migration '0003_bad', step 1" in out and "secret" not in out
     assert "no `down`" in run("down", "0002_stock_cleanup", code=1)
 
 
@@ -258,6 +282,26 @@ def test_command_mistakes(
     Path("pyproject.toml").write_text(f"[tool.odeem-migrations]\n{settings}\n")
     assert main(arguments) == 1
     assert message in capsys.readouterr().err
+
+
+class Settings(Model, collection="settings"):
+    id: Attr[int]
+    limits: Attr[dict[str, int]]
+    owners: Attr[dict[str, Address]] = default({})
+
+
+async def test_check_does_not_show_keys(db: OdeemContext) -> None:
+    """The keys of a dictionary are data too."""
+    await db.database["settings"].insert_one(
+        {"_id": 1, "limits": {"secret@x": "a"}, "owners": {"secret@x": {}}}
+    )
+    [found] = await check_documents([Settings], using=db)
+    assert found.unreadable == 1 and "limits.*" in {path for path, _ in found.problems}
+    assert "secret" not in repr(found)
+    owner = {"city": "a", "country": "b", "other": 1}
+    await db.database["settings"].replace_one({}, {"limits": {}, "owners": {"secret@x": owner}})
+    [found] = await check_documents([Settings], using=db)
+    assert (found.unreadable, found.unknown) == (0, {"owners.*.other": 1})
 
 
 def test_snapshot_is_json(tmp_path: Path) -> None:

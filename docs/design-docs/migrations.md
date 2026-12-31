@@ -3,7 +3,7 @@ title: Data migrations and seeds
 description: "Data migrations and seeds, in the odeem-migrations package"
 author: Claude, for Uriel
 created: 2026-12-28
-updated: 2026-12-29
+updated: 2026-12-30
 status: In Review
 tags:
   - migrations
@@ -103,6 +103,14 @@ until the end.
 - **Running application:** with `revision="revision"`, each step raises `Revision()`, and a `save()` of what was read before
   fails instead of overwriting the change. The draft writes it if the model has one. It does not protect from whoever does
   not check the revision.
+- **Who needs it:** what an applied migration requires is kept in the history, so that it counts when reverting even if its
+  file is gone. A record without it, from an older version, is refused until it is accepted: not knowing is not having none.
+- **What is left:** at the end, each step counts again and the command says so if anything is pending. It is a warning and
+  not an error, because a later step may legitimately undo an earlier one. It does not stop the old code.
+  It is counted once the migration is recorded: failing to count cannot make something applied look unfinished.
+- **Values:** the command does not show the messages of MongoDB, Pydantic or the project's own code, nor notes that others add
+  to an error, because they may have them. In a path, whatever is not the name of a field is `*`, also in `check`. The URL is only taken from
+  an environment variable.
 - **Durability:** it writes with `majority`, so that a change of primary does not leave something lost marked as applied.
 
 ### Indexes
@@ -170,6 +178,7 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - A seed of 10,000 documents takes 0.14 s to add them, against 0.03 s for `insert_many` without validating, and 0.10 s when
   they already exist. Updating them all takes 0.74 s from MongoDB 8, and 12.8 s on MongoDB 6, where `save_many()` sends
   them one by one.
+- Counting again at the end is not noticeable either: `Update` takes 0.43 s, against 0.40 without it.
 - Raising the revision is not noticeable: 0.51 s in `Update` with and without it, and 3.06 against 2.98 in `Transform`.
 - With nothing pending, `migrate()` is a single read: 0.4 ms.
 - Whoever does not install the package pays nothing: the core does not change.

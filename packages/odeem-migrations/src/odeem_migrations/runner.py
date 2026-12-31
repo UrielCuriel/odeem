@@ -23,13 +23,12 @@ from .errors import (
     IrreversibleMigrationError,
     MigrationLockedError,
     MigrationOrderError,
+    Note,
     UnconfirmedMigrationError,
 )
 from .migration import Migration, required_by, sort_migrations
-from .steps import LEASE, Lease, Step, durable, lock_lost
+from .steps import HISTORY, LEASE, LOCK, Lease, Step, durable, lock_lost
 
-HISTORY = "odeem_migrations"
-LOCK = "odeem_migrations_lock"
 _LEASE = 60.0
 _LOCK_ID = "migrate"
 
@@ -73,6 +72,14 @@ class MigrationResult:
 
     id: str
     changed: tuple[int, ...]
+    left: tuple[int, ...] | None = ()
+    """What each step had pending again when all of them ended, or `None` if counting failed.
+
+    It is counted after recording the migration, so that a failure here does not undo that.
+
+    It is not zero if something else was writing in the old form, or if a later step undid it.
+    That it is zero does not prevent new ones: the old code has to stop first.
+    """
 
 
 async def inspect_migrations(
@@ -144,7 +151,7 @@ async def migrate(
             history = await _history(scope)
             pending = choose(history)
             for migration in edited(history):
-                await _record(scope, migration.id, {"$set": {"digest": migration.digest}})
+                await _record(scope, migration.id, {"$set": _identity(migration)})
             return tuple([await _apply(scope, m) for m in pending])
 
         return await locked(scope, work)
@@ -178,29 +185,39 @@ async def revert(
             if _state(history, id) == "pending":
                 raise MigrationOrderError(f"{id}: it is not applied in this database")
             _check_edited(history, migration, _ids(accept_edits))
-            users = [m.id for m in declared if id in m.requires and m.id in history]
+            # From the history, because the file of an applied one may have been removed.
+            if unknown := [other for other, entry in history.items() if "requires" not in entry]:
+                raise ChangedMigrationError(
+                    f"{id}: the history does not say what {', '.join(unknown)} require, because an "
+                    "older version wrote it; accept them by their id with `up`, with their files"
+                )
+            users = [other for other, entry in history.items() if id in entry["requires"]]
             if users:
                 raise MigrationOrderError(f"{id}: revert first {', '.join(users)}")
-            start = {"digest": migration.digest, "reverting": True}
+            start = {**_identity(migration), "reverting": True}
             await _record(scope, id, {"$set": start, "$unset": {"finished_at": ""}})
             changed = await _run_steps(scope, id, down)
             finished = {"_id": id, "token": _token()}
             if not (await durable(scope, HISTORY).delete_one(finished)).deleted_count:
                 raise lock_lost()
-            return MigrationResult(id, changed)
+            return MigrationResult(id, changed, await _left(scope, down))
 
         return await locked(scope, work)
 
 
 async def _apply(scope: Scope, migration: Migration) -> MigrationResult:
     start = {
-        "$set": {"digest": migration.digest},
+        "$set": _identity(migration),
         "$setOnInsert": {"started_at": datetime.now(UTC)},
     }
     await _record(scope, migration.id, start)
     changed = await _run_steps(scope, migration.id, migration.steps)
     await _record(scope, migration.id, {"$currentDate": {"finished_at": True}})
-    return MigrationResult(migration.id, changed)
+    return MigrationResult(migration.id, changed, await _left(scope, migration.steps))
+
+
+def _identity(migration: Migration) -> Document:
+    return {"digest": migration.digest, "requires": list(migration.requires)}
 
 
 def _token() -> int:
@@ -221,13 +238,20 @@ async def _record(scope: Scope, id: str, change: Document) -> None:
         raise lock_lost() from None
 
 
+async def _left(scope: Scope, steps: Iterable[Step]) -> tuple[int, ...] | None:
+    try:
+        return tuple([await step.count(scope) for step in steps])
+    except Exception:  # Everything is written and recorded: it must not look like a failure.
+        return None
+
+
 async def _run_steps(scope: Scope, id: str, steps: Iterable[Step]) -> tuple[int, ...]:
     changed = []
     for position, step in enumerate(steps, 1):
         try:
             changed.append(await step.run(scope))
         except Exception as error:
-            error.add_note(f"In migration {id!r}, step {position}: {step}")
+            error.add_note(Note(f"In migration {id!r}, step {position}: {step}"))
             raise
     return tuple(changed)
 
@@ -259,7 +283,9 @@ def _state(history: Mapping[str, Document], id: str) -> State:
 
 def _edited(history: Mapping[str, Document], migration: Migration) -> bool:
     entry = history.get(migration.id)
-    return entry is not None and entry["digest"] != migration.digest
+    return entry is not None and (
+        entry.get("digest") != migration.digest or "requires" not in entry
+    )
 
 
 def _ids(ids: Iterable[str]) -> set[str]:
@@ -300,8 +326,9 @@ def _check_edited(
 ) -> None:
     if migration.id not in accepted and _edited(history, migration):
         raise ChangedMigrationError(
-            f"{migration.id}: it was edited after it started here; restore it and write another "
-            "one, or accept the edit by its id if what is already done is still right"
+            f"{migration.id}: it was edited after it started here, or an older version recorded "
+            "it; restore it and write another one, or accept the edit by its id if what is "
+            "already done is still right"
         )
 
 

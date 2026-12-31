@@ -15,7 +15,8 @@ from pydantic import ValidationError
 from pymongo.asynchronous.command_cursor import AsyncCommandCursor
 from pymongo.asynchronous.cursor import AsyncCursor
 
-from .models import by_collection
+from .errors import safe_path
+from .models import by_collection, field_names
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +29,9 @@ class CollectionCheck:
     unreadable: int
     """How many the model rejects."""
     problems: Mapping[tuple[str, str], int]
-    """Documents by path and kind of error, such as `("price", "missing")`. `*` is a list item."""
+    """Documents by path and kind of error, such as `("price", "missing")`.
+
+    `*` is a list item, or a key of a dictionary."""
     unknown: Mapping[str, int]
     """Documents by path that the model does not declare. They can be read."""
 
@@ -73,7 +76,7 @@ async def check_documents(
                             model.model_validate(decode(model, document))
                         except ValidationError as error:
                             errors = errors or {
-                                (_path(e["loc"]), e["type"]): None
+                                (safe_path(e["loc"], field_names(model)), e["type"]): None
                                 for e in error.errors(include_input=False, include_context=False)
                             }
                         else:
@@ -84,7 +87,3 @@ async def check_documents(
                         problems.update(errors.keys())
             found.append(CollectionCheck(name, documents, unreadable, problems, unknown))
     return tuple(found)
-
-
-def _path(location: tuple[int | str, ...]) -> str:
-    return ".".join("*" if isinstance(part, int) else part for part in location) or "(model)"
