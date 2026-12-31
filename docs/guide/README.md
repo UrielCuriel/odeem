@@ -9,6 +9,7 @@ How to use Odeem, one topic per page. For installation and a complete first prog
 | [Contracts](contracts.md) | Define what goes in and out: create, patch and public views |
 | [Context and transactions](context.md) | Choose the database, and group writes |
 | [Queries](queries.md) | Filter, sort, project, paginate and stream |
+| [Aggregations](aggregations.md) | Count, add and group documents inside MongoDB |
 | [Writes](writes.md) | Insert, update, save, replace and delete |
 | [References and indexes](references-and-indexes.md) | Point to other documents, and check indexes |
 | [Filters](filters.md) | Declare what an external client may filter and sort by (`odeem-filters`) |

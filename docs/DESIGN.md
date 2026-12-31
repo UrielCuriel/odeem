@@ -417,7 +417,7 @@ Find(model=Note,
 - `explain()` asks the server for the real plan, and is distinct from `compile()`.
 - Provide a deliberate, documented raw entry for operators the builder does not support; external input is never interpreted as that mode.
 
-The core will initially support equality, comparison, membership, logic, sorting, projection and simple pagination. Extend operators with tests. Do not aim to type MongoDB's whole aggregation language in v0.1; offer explicit pipelines and a result model in later stages.
+The core will initially support equality, comparison, membership, logic, sorting, projection and simple pagination. Extend operators with tests. Do not aim to type MongoDB's whole aggregation language in v0.1; offer explicit pipelines and a result model in later stages. Typed groups and pipelines with a result model are in their own [design doc](design-docs/aggregations.md).
 
 ## 9. Execution context, reading and references
 

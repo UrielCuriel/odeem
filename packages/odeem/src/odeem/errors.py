@@ -60,6 +60,10 @@ class UnknownKindError(OdeemError):
     """A stored document is of a kind that no model declares, or whose module is not imported."""
 
 
+class StoredTypeError(OdeemError):
+    """A stored value that a group uses has a type that its field does not accept."""
+
+
 class UnknownFieldsError(OdeemError):
     """The write would erase stored fields that the model does not declare."""
 

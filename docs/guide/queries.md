@@ -143,5 +143,7 @@ async with db:
 
 ## What is not covered
 
-There is no builder for aggregation pipelines, text search or regular expressions. For those, use PyMongo directly:
-`db.database["articles"]` is its collection. Odeem's validation does not apply there.
+To summarize documents, or to write a pipeline by hand, see [Aggregations](aggregations.md).
+
+There is no builder for text search or regular expressions. For those, use PyMongo directly: `db.database["articles"]`
+is its collection. Odeem's validation does not apply there.
