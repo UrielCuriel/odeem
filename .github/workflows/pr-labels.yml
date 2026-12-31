@@ -1,4 +1,4 @@
-# Exige la etiqueta y la sección Changelog de las que salen la versión y el changelog.
+# Requires the label and the Changelog section that the version and the changelog come from.
 name: PR labels
 
 on:

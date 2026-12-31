@@ -1,4 +1,4 @@
-# Mantiene un pull request de release por paquete y, al fusionarlo, crea la etiqueta de git. Pasos en docs/RELEASING.md.
+# Keeps one release pull request per package and, when it is merged, creates the git tag. Steps in docs/RELEASING.md.
 name: Prepare release
 
 on:
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   prepare:
-    # Entre los eventos de pull requests, sólo interesa un cambio de etapa en uno de release.
+    # Among pull request events, only a change of stage in a release one matters.
     if: >-
       (github.event_name != 'pull_request' && github.ref == 'refs/heads/main') ||
       (github.event_name == 'pull_request' &&
@@ -28,8 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: write # iniciar release.yml
-      contents: write # las ramas release/* y las etiquetas
+      actions: write # start release.yml
+      contents: write # the release/* branches and the tags
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
@@ -44,7 +44,7 @@ jobs:
       - run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      - name: Etiquetar los releases fusionados
+      - name: Tag the merged releases
         run: uv run --no-project --python 3.14 scripts/release.py tag
-      - name: Preparar los siguientes
+      - name: Prepare the next ones
         run: uv run --no-project --python 3.14 scripts/release.py prepare

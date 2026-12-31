@@ -1,4 +1,4 @@
-"""Recorrido de Odeem de principio a fin.
+"""Walkthrough of Odeem from start to finish.
 
 ODEEM_MONGO_RS='mongodb://127.0.0.1:27117/?directConnection=true' \
     uv run python research/p0/demo.py
@@ -53,25 +53,25 @@ class UserPublic(Contract[User]):
 
 async def main() -> None:
     query = User.find().where(User.name.eq("Ada")).select(UserPublic)
-    print("Sin conexión:", query.compile())
+    print("Without a connection:", query.compile())
     try:
         await query.to_list()
     except NoActiveContextError as error:
-        print("Sin contexto:", error)
+        print("Without a context:", error)
 
     client: AsyncMongoClient = AsyncMongoClient(os.environ["ODEEM_MONGO_RS"])
     left, right = OdeemContext(client["odeem_demo_a"]), OdeemContext(client["odeem_demo_b"])
     try:
         async with left:
             user = await User.insert(UserCreate(name="Ada"), password_hash="<hash>")
-            print("Insertado:", user)
-            print("Público:", (await query.one()).model_dump_json())
+            print("Inserted:", user)
+            print("Public:", (await query.one()).model_dump_json())
             async with right:
-                print("En la otra base:", await query.to_list())
+                print("In the other database:", await query.to_list())
             async with transaction():
                 await User.update().where(User.id.eq(user.id)).apply(UserPatch(name="Ada L.")).one()
             bump = User.update().where(User.id.eq(user.id)).inc(User.logins, 1)
-            print("Atómico:", await bump.one_and_return("after"))
+            print("Atomic:", await bump.one_and_return("after"))
     finally:
         await client.drop_database("odeem_demo_a")
         await client.drop_database("odeem_demo_b")

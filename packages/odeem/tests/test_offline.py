@@ -1,4 +1,4 @@
-"""R1 y R2 sin MongoDB: metadatos, contratos, creación y compilación."""
+"""R1 and R2 without MongoDB: metadata, contracts, creation and compilation."""
 
 import json
 import subprocess
@@ -38,7 +38,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 NOW = datetime(2026, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
 
 
-# ---------------------------------------------------------------- modelos y metadatos
+# ---------------------------------------------------------------- models and metadata
 
 
 def test_model_is_validated_offline() -> None:
@@ -193,7 +193,7 @@ def test_output_does_not_expose_nested_internals() -> None:
     assert public.author == AuthorPublic(name="Ada")
 
 
-# ---------------------------------------------------------------- creación
+# ---------------------------------------------------------------- creation
 
 
 def test_materialize_returns_complete_entity() -> None:
@@ -224,7 +224,7 @@ def test_materialize_requires_explicit_internals_and_rejects_managed() -> None:
         materialize(Note, NoBody(title="a"), now=NOW)
 
 
-# ---------------------------------------------------------------- compilación
+# ---------------------------------------------------------------- compilation
 
 
 def test_find_compiles_offline_with_bson_names() -> None:
@@ -393,7 +393,7 @@ def test_growing_the_model_does_not_widen_a_contract() -> None:
     assert "secret" not in str(Wider.find().select(NoteSummary).compile().projection)
 
 
-# ---------------------------------------------------------------- P2: invariantes y borrado
+# -------------------------------------------------------------- P2: invariants and deletion
 
 
 class Range(Model):

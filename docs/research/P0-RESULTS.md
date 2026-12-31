@@ -1,30 +1,29 @@
 ---
-title: Odeem — Resultados del spike P0 (R1, R2 y R3)
+title: "Odeem: Results of the P0 spike (R1, R2 and R3)"
 date: 2026-12-24
 status: Proposed
 design_baseline: 0.4.0-draft
 ---
 
-# Resultados del spike P0
+# Results of the P0 spike
 
-Los gates de tipado, contratos y contexto de [RESEARCH.md](../RESEARCH.md) §9 pasan con el prototipo de
-`packages/odeem`. Uriel decidió **Go**
-([ADR-0009](../adr/0009-go-despues-de-p0.md)). Este documento describe P0; lo que cambió después está al
-final.
+The typing, contract and context gates of [RESEARCH.md](../RESEARCH.md) §9 pass with the prototype in `packages/odeem`.
+Uriel decided **Go** ([ADR-0009](../adr/0009-go-after-p0.md)). This document describes P0; what changed afterwards is at the
+end.
 
-| Gate | Resultado | Condición o límite |
+| Gate | Result | Condition or limit |
 | --- | --- | --- |
-| Tipado (R1) | Pasa S01–S07 en Pyright estricto | Los campos se declaran `title: Attr[str]`, no `title: str` |
-| Contratos (R2) | Pasa | Un `@field_validator` del modelo no se hereda: se rechaza con un error |
-| Contexto (R3) | Pasa | Un generador que activa un contexto lo deja visible a su llamador mientras está suspendido |
-| Alternativas (R0) | Evaluado aparte, en `R0-COMPARATIVA.md` | Go en R4 |
+| Typing (R1) | Passes S01–S07 in strict Pyright | Fields are declared `title: Attr[str]`, not `title: str` |
+| Contracts (R2) | Passes | A `@field_validator` of the model is not inherited: it is rejected with an error |
+| Context (R3) | Passes | A generator that activates a context leaves it visible to its caller while it is suspended |
+| Alternatives (R0) | Evaluated separately, in [R0-COMPARISON.md](R0-COMPARISON.md) | Go in R4 |
 
-## Entorno
+## Environment
 
-Python 3.14.6, Pydantic 2.14.4, PyMongo 4.20.3, FastAPI 0.168.4, MongoDB 8.3.18 (un replica set de un
-nodo y un servidor suelto), Pyright 1.1.414 en modo estricto, mypy 2.5.0 `--strict`, ty 1.5.0, uv
-0.11.32, Ubuntu 24.04. Las versiones exactas de las dependencias están en `uv.lock`. No se probaron
-otras versiones de MongoDB, Pydantic o PyMongo, ni un clúster fragmentado.
+Python 3.14.6, Pydantic 2.14.4, PyMongo 4.20.3, FastAPI 0.168.4, MongoDB 8.3.18 (a single-node replica set and a
+standalone server), Pyright 1.1.414 in strict mode, mypy 2.5.0 `--strict`, ty 1.5.0, uv 0.11.32, Ubuntu 24.04. The exact
+versions of the dependencies are in `uv.lock`. No other versions of MongoDB, Pydantic or PyMongo were tested, nor a sharded
+cluster.
 
 ```bash
 docker run -d --name odeem-rs -p 127.0.0.1:27117:27017 mongo:8 --replSet rs0 --bind_ip_all
@@ -35,104 +34,102 @@ export ODEEM_MONGO_RS='mongodb://127.0.0.1:27117/?directConnection=true'
 export ODEEM_MONGO_STANDALONE='mongodb://127.0.0.1:27118'
 
 uv sync --all-packages --locked
-uv run pytest                                     # sin las variables omite las de MongoDB
-uv run python research/p0/typing/run.py --strict  # matriz de tipado
-uv run python research/p0/demo.py                 # recorrido completo
+uv run pytest                                     # without the variables it skips the MongoDB tests
+uv run python research/p0/typing/run.py --strict  # typing matrix
+uv run python research/p0/demo.py                 # complete walkthrough
 ```
 
-## R1 — Selector de campos
+## R1: Field selector
 
-Se compararon tres candidatos. Cada caso es una línea que debe pasar o fallar; un error en otra línea
-cuenta como fallo, para que un caso negativo no se apruebe por un error ajeno.
+Three candidates were compared. Each case is a line that must pass or fail; an error on another line counts as a failure,
+so that a negative case is not approved because of an unrelated error.
 
-| Caso | A: `Attr[T]` | B: `fields(Note)` + `col()` | C: `Note.title == x` (control) |
+| Case | A: `Attr[T]` | B: `fields(Note)` + `col()` | C: `Note.title == x` (control) |
 | --- | --- | --- | --- |
-| S01 valor en la instancia | Pasa en los tres | Pasa en los tres | No probado |
-| S02 selector y valor correctos | Pasa en los tres | Pasa en los tres | Pasa en los tres |
-| S03 campo inexistente | Pasa en los tres | Pasa en los tres | Pasa en los tres |
-| S04 valor incompatible | Pasa en los tres | Pasa en los tres | Falla en ty; en Pyright y mypy depende del modo estricto |
-| S05 campo de otro modelo | Pasa en los tres | Falla en los tres | Falla en los tres |
-| S06 constructor | Pasa en los tres | No probado | No probado |
-| S07 anidados, listas y nullable | Pasa en los tres | Falla al atravesar un subdocumento opcional | No probado |
+| S01 value on the instance | Passes in all three | Passes in all three | Not tested |
+| S02 correct selector and value | Passes in all three | Passes in all three | Passes in all three |
+| S03 nonexistent field | Passes in all three | Passes in all three | Passes in all three |
+| S04 incompatible value | Passes in all three | Passes in all three | Fails in ty; in Pyright and mypy it depends on strict mode |
+| S05 field of another model | Passes in all three | Fails in all three | Fails in all three |
+| S06 constructor | Passes in all three | Not tested | Not tested |
+| S07 nested, lists and nullable | Passes in all three | Fails when traversing an optional embedded document | Not tested |
 
-"Los tres" son Pyright, mypy y ty. Las formas con plugin, stubs o un namespace escrito a mano no se
-prototiparon: los criterios de P0 las excluyen como requisito.
+"All three" are Pyright, mypy and ty. The forms with a plugin, stubs or a hand-written namespace were not prototyped: the
+P0 criteria exclude them as a requirement.
 
-Se elige A ([ADR-0002](../adr/0002-selector-de-campos.md), aceptado). B conserva las anotaciones normales de
-Pydantic, que es su ventaja real, pero no distingue el modelo al que pertenece un campo.
+A is chosen ([ADR-0002](../adr/0002-field-selector.md), accepted). B keeps Pydantic's normal annotations, which is its real
+advantage, but does not tell which model a field belongs to.
 
-En A, ty no detecta que se inserte un contrato de otro modelo (`Note.insert(OtherCreate(...))`).
-Pyright y mypy sí, y en ejecución se rechaza siempre.
+In A, ty does not detect inserting a contract of another model (`Note.insert(OtherCreate(...))`). Pyright and mypy do, and
+at runtime it is always rejected.
 
-## R2 — Contratos y creación
+## R2: Contracts and creation
 
-| Comprobación | Resultado |
+| Check | Result |
 | --- | --- |
-| La clase declarada repite nombre y tipo, y hereda restricciones y validadores de `Annotated` | Pasa |
-| Campo inexistente, tipo o nulabilidad distintos, o campo interno | Error al definir la clase |
-| Subdocumento con campos internos | Error; exige un `Contract` anidado |
-| Patch: omitido frente a `null` | Pasa con `title: str = omitted()`, sin volver nullable el campo |
-| Contrato dinámico `Note.contract(...)` | Valida en ejecución; sin inferencia estática de campos |
-| FastAPI: entrada, `response_model`, 422 y OpenAPI | Pasa; los campos internos no aparecen en el esquema |
-| Creación sin id ni fechas, que devuelve la entidad completa | Pasa, offline y contra MongoDB |
+| The declared class repeats name and type, and inherits constraints and validators from `Annotated` | Passes |
+| Nonexistent field, different type or nullability, or internal field | Error when defining the class |
+| Embedded document with internal fields | Error; requires a nested `Contract` |
+| Patch: omitted against `null` | Passes with `title: str = omitted()`, without making the field nullable |
+| Dynamic contract `Note.contract(...)` | Validates at runtime; no static inference of fields |
+| FastAPI: input, `response_model`, 422 and OpenAPI | Passes; internal fields do not appear in the schema |
+| Creation without id or dates, which returns the complete entity | Passes, offline and against MongoDB |
 
-Límites:
+Limits:
 
-- Los validadores de modelo (`@model_validator`) se ejecutan al insertar, con la entidad completa, pero
-  **no en una actualización parcial**. Falta decidir si `update()` debe avisarlo o rechazarlo.
-- Leer un campo omitido lanza `AttributeError`, aunque el analizador lo vea como `str`.
-- Dos contratos con el mismo nombre y forma distinta todavía no producen un error (DESIGN.md §6.1).
-- `metadata()` lee `__pydantic_decorators__`. Pydantic lo documenta en `BaseModel`, pero su tipo está en
-  un módulo interno, así que es el punto más frágil ante versiones nuevas.
+- Model validators (`@model_validator`) run on insert, with the complete entity, but **not in a partial update**. Whether
+  `update()` should warn about it or reject it is still to be decided.
+- Reading an omitted field raises `AttributeError`, although the type checker sees it as `str`.
+- Two contracts with the same name and different shapes do not produce an error yet (DESIGN.md §6.1).
+- `metadata()` reads `__pydantic_decorators__`. Pydantic documents it on `BaseModel`, but its type is in an internal
+  module, so it is the most fragile point with regard to new versions.
 
-## R3 — Contexto y concurrencia
+## R3: Context and concurrency
 
-| Comprobación, contra MongoDB real | Resultado |
+| Check, against a real MongoDB | Result |
 | --- | --- |
-| Sin contexto, toda operación falla antes de llegar al driver | Pasa |
-| Una consulta construida en un ámbito usa el ámbito en que se ejecuta | Pasa |
-| Restauración tras salida normal, excepción y cancelación | Pasa |
-| Veinte tareas con el mismo `OdeemContext`, dos bases y anidamiento | Pasa |
-| Una tarea hija opera dentro del bloque y recibe `ExpiredContextError` después | Pasa |
-| Salir del bloque espera las operaciones en curso | Pasa |
-| `using=` suple la falta de ámbito, pero no lo contradice ni revive uno expirado | Pasa |
-| Transacción: commit, rollback por error y por cancelación | Pasa |
-| `gather` o `TaskGroup` dentro de una transacción | Se rechaza |
-| Servidor sin transacciones | Error antes de escribir |
-| Cursor: cierre anticipado, cierre con el ámbito y no migra a otro | Pasa |
-| FastAPI: activación por petición y `StreamingResponse` | Pasa |
+| Without a context, every operation fails before reaching the driver | Passes |
+| A query built in one scope uses the scope in which it runs | Passes |
+| Restoration after normal exit, exception and cancellation | Passes |
+| Twenty tasks with the same `OdeemContext`, two databases and nesting | Passes |
+| A child task operates inside the block and receives `ExpiredContextError` afterwards | Passes |
+| Leaving the block waits for operations in progress | Passes |
+| `using=` makes up for the lack of a scope, but neither contradicts it nor revives an expired one | Passes |
+| Transaction: commit, rollback on error and on cancellation | Passes |
+| `gather` or `TaskGroup` inside a transaction | Rejected |
+| Server without transactions | Error before writing |
+| Cursor: early closing, closing with the scope, and no migration to another | Passes |
+| FastAPI: activation per request and `StreamingResponse` | Passes |
 
-Dos hallazgos que cambian el diseño ([ADR-0005](../adr/0005-contexto-de-ejecucion.md)):
+Two findings that change the design ([ADR-0005](../adr/0005-execution-context.md)):
 
-1. `async with db:` no puede cerrarse bien desde otra tarea, porque `db` es compartido y no sabe qué
-   activación termina. Ocurre con generadores abandonados. Se detecta con un error y se añade
-   `async with db.scope():`, de un solo uso, que sí se cierra desde cualquier tarea.
-2. Python no aísla un `ContextVar` dentro de un generador asíncrono. Si un generador activa un contexto,
-   quien lo consume también lo ve entre un `yield` y el siguiente. FastAPI depende de ese mismo
-   comportamiento para sus dependencias con `yield`, así que no se puede prohibir. Los cursores de Odeem
-   (`query.stream()`) no activan nada y no tienen el problema.
+1. `async with db:` cannot close properly from another task, because `db` is shared and does not know which activation is
+   ending. It happens with abandoned generators. It is detected with an error, and `async with db.scope():` is added:
+   single-use, and it does close from any task.
+2. Python does not isolate a `ContextVar` inside an asynchronous generator. If a generator activates a context, whoever
+   consumes it also sees it between one `yield` and the next. FastAPI depends on that same behavior for its dependencies
+   with `yield`, so it cannot be forbidden. Odeem's cursors (`query.stream()`) activate nothing and do not have the problem.
 
-## Lo que el prototipo adelanta de P2
+## What the prototype brings forward from P2
 
-R3 necesitaba operaciones reales, por lo que hay una versión mínima de codec, consultas, inserción,
-actualización y `find_one_and_update`. Cubre A03, A04, A08, A09, A13, A14, A21–A26 y A32–A36 en los casos
-probados, pero es código de prototipo.
+R3 needed real operations, so there is a minimal version of codec, queries, insert, update and `find_one_and_update`. It
+covers A03, A04, A08, A09, A13, A14, A21–A26 and A32–A36 in the cases tested, but it is prototype code.
 
-No incluye: borrado, `save()`, diff, revisión optimista, índices reales, `Ref[T]`, agregaciones, upsert ni
-`replace()`. `UniqueIndex` se lee como metadato y no crea nada. Las claves desconocidas de un documento se
-ignoran al leer y se conservan al actualizar.
+It does not include: delete, `save()`, diff, optimistic revision, real indexes, `Ref[T]`, aggregations, upsert or
+`replace()`. `UniqueIndex` is read as metadata and creates nothing. A document's unknown keys are ignored when reading and
+kept when updating.
 
-A28 se cumple. La wheel también se instaló e importó en un entorno limpio, sin FastAPI; la sdist se
-construyó, pero no se probó instalada (A29).
+A28 is met. The wheel was also installed and imported in a clean environment, without FastAPI; the sdist was built, but was
+not tested installed (A29).
 
-## Resuelto en P1 y P2
+## Resolved in P1 and P2
 
-- `update()` rechaza un modelo con `@model_validator`, salvo que se pida `without_model_validators()`.
-- Dos contratos dinámicos del mismo modelo con igual nombre y distinta forma dan error. En las clases
-  declaradas no se comprueba, porque el mismo nombre en módulos distintos es legítimo.
-- Un tipo sin resolver, o un `Field(default=..., alias=...)` dentro de `Attr`, da un error claro.
-- `insert()` vuelve a validar la entidad antes de escribir, por si cambió después de crearse.
-- Se añadieron `delete()`, `explain()` y `contract_metadata()`.
+- `update()` rejects a model with `@model_validator`, unless `without_model_validators()` is requested.
+- Two dynamic contracts of the same model with the same name and different shapes give an error. It is not checked in
+  declared classes, because the same name in different modules is legitimate.
+- An unresolved type, or a `Field(default=..., alias=...)` inside `Attr`, gives a clear error.
+- `insert()` validates the entity again before writing, in case it changed after it was created.
+- `delete()`, `explain()` and `contract_metadata()` were added.
 
-Queda un detalle conocido: redefinir en una subclase un campo heredado funciona, pero Pydantic emite el
-aviso "shadows an attribute in parent".
+One known detail remains: redefining an inherited field in a subclass works, but Pydantic emits the warning "shadows an
+attribute in parent".

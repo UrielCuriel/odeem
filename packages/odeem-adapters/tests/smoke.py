@@ -1,4 +1,4 @@
-"""Comprueba un paquete ya instalado, sin dependencias de desarrollo ni MongoDB.
+"""Checks an installed package, without development dependencies or MongoDB.
 
 uv run --isolated --no-project --with "$(echo dist/*.whl)[fastapi]" \\
     packages/odeem-adapters/tests/smoke.py 0.1.0a1
@@ -19,7 +19,7 @@ from pymongo import AsyncMongoClient
 info = metadata("odeem-adapters")
 assert info["Version"] == sys.argv[1], info["Version"]
 assert info["License-Expression"] == "Apache-2.0" and info["License-File"] == "LICENSE"
-assert "site-packages" in str(files("odeem_adapters")), "se importó el código fuente"
+assert "site-packages" in str(files("odeem_adapters")), "the source code was imported"
 assert files("odeem_adapters").joinpath("py.typed").is_file()
 assert files("odeem_adapters").joinpath("fastapi.py").is_file()
 assert info.get_all("Provides-Extra") == ["fastapi"]
@@ -55,6 +55,6 @@ async def main() -> None:
 if find_spec("fastapi"):
     asyncio.run(main())
 else:
-    print("sin el extra fastapi: sólo se comprueba el paquete")
+    print("without the fastapi extra: only the package is checked")
     assert not {"fastapi", "starlette"} & {*sys.modules}
 print("ok", info["Version"])

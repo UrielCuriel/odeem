@@ -1,4 +1,4 @@
-"""Comprueba un paquete ya instalado, sin dependencias de desarrollo ni MongoDB.
+"""Checks an installed package, without development dependencies or MongoDB.
 
 uv run --isolated --no-project --with dist/*.whl packages/odeem-filters/tests/smoke.py 0.1.0a1
 """
@@ -25,7 +25,7 @@ class ItemFilters(PagedFilters[Item]):
 info = metadata("odeem-filters")
 assert info["Version"] == sys.argv[1], info["Version"]
 assert info["License-Expression"] == "Apache-2.0" and info["License-File"] == "LICENSE"
-assert "site-packages" in str(files("odeem_filters")), "se importó el código fuente"
+assert "site-packages" in str(files("odeem_filters")), "the source code was imported"
 assert files("odeem_filters").joinpath("py.typed").is_file()
 
 command = ItemFilters.model_validate({"where": {"count": {"gte": 5}}}).apply(Item.find()).compile()
@@ -35,4 +35,4 @@ try:
 except ValidationError:
     print("ok", info["Version"])
 else:
-    raise AssertionError("se aceptó un campo sin declarar")
+    raise AssertionError("an undeclared field was accepted")

@@ -1,4 +1,4 @@
-"""R3: ámbito, vigencia, tareas, transacciones y cursores, contra MongoDB real."""
+"""R3: scope, validity, tasks, transactions and cursors, against a real MongoDB."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -29,7 +29,7 @@ async def seed(db: OdeemContext, *ids: str) -> None:
             await Tag.insert(Tag(id=key, label=key))
 
 
-# ------------------------------------------------------------ resolución y restauración
+# ----------------------------------------------------------- resolution and restoration
 
 
 async def test_without_context_fails_before_touching_the_driver() -> None:
@@ -251,7 +251,7 @@ async def test_unsupported_topology_fails_before_writing(standalone: OdeemContex
         assert await labels() == []
 
 
-# ------------------------------------------------------------ cursores y generadores
+# ------------------------------------------------------------ cursors and generators
 
 
 async def test_stream_closes_early_and_does_not_migrate(
@@ -277,7 +277,7 @@ async def test_stream_closes_early_and_does_not_migrate(
 
 
 async def test_abandoned_generator_needs_a_single_use_scope(db: OdeemContext) -> None:
-    """Un generador abandonado se cierra desde otra tarea."""
+    """An abandoned generator is closed from another task."""
 
     async def shared() -> AsyncIterator[int]:
         async with db:
@@ -304,7 +304,7 @@ async def test_abandoned_generator_needs_a_single_use_scope(db: OdeemContext) ->
 
 
 async def test_known_limit_suspended_generator_leaks_scope_to_its_caller(db: OdeemContext) -> None:
-    """Python no aísla `ContextVar` en generadores: el llamador ve el ámbito entre `yield`."""
+    """Python does not isolate `ContextVar` in generators: the caller sees it between `yield`s."""
 
     async def rows() -> AsyncIterator[int]:
         async with db:

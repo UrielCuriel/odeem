@@ -142,5 +142,5 @@ since you read it, declare `revision: Attr[Annotated[int, Revision()]] = default
 
 [Guide](https://github.com/UrielCuriel/odeem/tree/main/docs/guide) ·
 [Changelog](https://github.com/UrielCuriel/odeem/blob/main/packages/odeem/CHANGELOG.md) ·
-[Design documents (Spanish)](https://github.com/UrielCuriel/odeem/tree/main/docs) ·
+[Design documents](https://github.com/UrielCuriel/odeem/tree/main/docs) ·
 [Apache-2.0](https://github.com/UrielCuriel/odeem/blob/main/LICENSE)

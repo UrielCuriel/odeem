@@ -1,0 +1,155 @@
+{
+ "library": "lightodm",
+ "environment": {
+  "python": "3.14.6",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "lightodm": "0.2.0",
+  "motor": "3.7.1",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "cases": {
+  "R01": {
+   "title": "Complete model, valid/invalid, without MongoDB",
+   "facts": {
+    "valid": "ok: Note(id='6b2d7d5c08df96c5abffdf7a', title='Hello', body='', internal_tag='default', info=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 12, 24, 20, 15, 24, 544812, tzinfo=datetime.timezone.utc), updated_at=datetime.datetime(2026, 12, 24, 20, 15, 24, 544815, tzinfo=datetime.timezone.utc))",
+    "invalid": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short",
+    "type_of_the_id": "str",
+    "operating_unconfigured": "ValueError: MongoDB connection parameters are not set. Please set MONGO_URL, MONGO_USER, and MONGO_PASSWORD environment variables."
+   }
+  },
+  "R02": {
+   "title": "Public metadata without a connection",
+   "facts": {
+    "pydantic_fields": {
+     "id": [
+      "str | None",
+      "_id"
+     ],
+     "title": [
+      "<class 'str'>",
+      null
+     ],
+     "body": [
+      "<class 'str'>",
+      null
+     ],
+     "internal_tag": [
+      "<class 'str'>",
+      "itag"
+     ],
+     "info": [
+      "<class '__main__.Meta'>",
+      null
+     ],
+     "created_at": [
+      "<class 'datetime.datetime'>",
+      null
+     ],
+     "updated_at": [
+      "<class 'datetime.datetime'>",
+      null
+     ]
+    },
+    "collection": "notes",
+    "indexes": "the concept does not exist"
+   }
+  },
+  "R06": {
+   "title": "Inspecting a filter/update without running it",
+   "facts": {
+    "builder": "none: filters are MongoDB dictionaries",
+    "Class.title": "AttributeError: title"
+   }
+  },
+  "R03": {
+   "title": "Contracts",
+   "facts": {
+    "contracts": "none; a normal Pydantic model",
+    "Field(exclude=True)_en_bson": {
+     "_id": "6b2d7d5c08df96c5abffdf7f",
+     "title": "s"
+    }
+   }
+  },
+  "R04": {
+   "title": "Same model in two databases at once (with the ContextVar extension)",
+   "facts": {
+    "concurrent": {
+     "r0_a": [
+      "in r0_a"
+     ],
+     "r0_b": [
+      "in r0_b"
+     ]
+    },
+    "out_of_the_box": "a single database per process (singleton and environment variables)"
+   }
+  },
+  "R08": {
+   "title": "Disjoint changes from two readers, and unknown fields",
+   "facts": {
+    "save_command": {
+     "update": "plain",
+     "ordered": true,
+     "updates": [
+      {
+       "q": {
+        "_id": "6b2d7d5c08df96c5abffdf8c"
+       },
+       "u": {
+        "_id": "6b2d7d5c08df96c5abffdf8c",
+        "title": "from A",
+        "body": "b",
+        "other_service": 1
+       },
+       "multi": false,
+       "upsert": true
+      }
+     ],
+     "$db": "r0_a"
+    },
+    "default_save": {
+     "_id": "6b2d7d5c08df96c5abffdf8c",
+     "title": "t",
+     "body": "from B",
+     "other_service": 1
+    },
+    "save_of_a_deleted_document": "reinserts it"
+   }
+  },
+  "R10": {
+   "title": "Dates and encoding",
+   "facts": {
+    "save()": "does NOT update updated_at",
+    "time_-06:00_read": "datetime.datetime(2026, 1, 1, 18, 0, tzinfo=FixedOffset(datetime.timedelta(0), 'UTC'))",
+    "submodel_in_update": "InvalidDocument: Invalid document: cannot encode object: Meta(source='web', rating=0), of type: <class '__main__.Meta'>"
+   }
+  },
+  "R12": {
+   "title": "Filter, sort, projection and count with an alias",
+   "facts": {
+    "filter_by_python_name": 0,
+    "filter_by_bson_key": [
+     "n4",
+     "n2"
+    ],
+    "count": 3,
+    "partial_projection": "ValidationError: 1 validation error for Note\ntitle\n  Field required [type=missing, input_value={'_id': '6b2d7d5d08df96c5abffdf90', 'body': ''}, input_type=dict]\n    For further information visit https://errors.pydantic.dev/2.14/v/missing"
+   }
+  },
+  "R13": {
+   "title": "find_one_and_update",
+   "facts": {
+    "method": "does not exist; the raw collection is used"
+   }
+  },
+  "R14": {
+   "title": "Transactions",
+   "facts": {
+    "asave(session=)": "TypeError: MongoBaseModel.asave() got an unexpected keyword argument 'session'"
+   }
+  }
+ }
+}

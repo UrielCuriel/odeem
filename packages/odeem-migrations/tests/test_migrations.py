@@ -67,12 +67,12 @@ async def assert_migrated(db: OdeemContext, count: int = 25) -> None:
 
 @pytest.fixture(params=["ODEEM_MONGO_RS", "ODEEM_MONGO_STANDALONE"])
 async def anywhere(request: pytest.FixtureRequest) -> AsyncIterator[OdeemContext]:
-    """Nada depende de transacciones, así que también vale un servidor suelto."""
+    """Nothing depends on transactions, so a standalone server also works."""
     async for context in _database(request.param):
         yield context
 
 
-# ---------------------------------------------------------------------------- declaración
+# ---------------------------------------------------------------------------- declaration
 
 
 @pytest.mark.parametrize(
@@ -116,7 +116,7 @@ async def test_needs_a_context_and_no_transaction(db: OdeemContext) -> None:
             await migrate([Migration("0001", CENTS)])
 
 
-# ------------------------------------------------------------------------------ ejecución
+# ------------------------------------------------------------------------------ execution
 
 
 @pytest.mark.parametrize("step", [CENTS, transform()], ids=["update", "transform"])
@@ -144,7 +144,7 @@ async def test_empty_database(db: OdeemContext) -> None:
 
 @pytest.mark.parametrize("cancel", [False, True])
 async def test_resumes_after_stopping_halfway(anywhere: OdeemContext, cancel: bool) -> None:
-    """No se repite lo ya escrito: multiplicar dos veces daría otro valor."""
+    """What is already written is not repeated: multiplying twice would give another value."""
     await seed(anywhere)
     seen: list[int] = []
 
@@ -170,7 +170,7 @@ async def test_resumes_after_stopping_halfway(anywhere: OdeemContext, cancel: bo
 
 
 async def test_transform_keeps_concurrent_changes(db: OdeemContext) -> None:
-    """Un documento que cambia entre la lectura y la escritura se vuelve a leer."""
+    """A document that changes between the read and the write is read again."""
     from pymongo import MongoClient
 
     await seed(db)
@@ -191,7 +191,7 @@ async def test_transform_keeps_concurrent_changes(db: OdeemContext) -> None:
 
 
 async def test_transform_guards_what_it_read_even_if_modified(db: OdeemContext) -> None:
-    """`apply` puede modificar lo que recibe; null y ausente no se confunden."""
+    """`apply` may modify what it receives; null and missing are not confused."""
     collection = db.database["products"]
     await collection.insert_many([{"tags": ["b", "a"]}, {"tags": None}, {"other": 1}])
 
@@ -213,12 +213,12 @@ async def test_transform_guards_what_it_read_even_if_modified(db: OdeemContext) 
 @pytest.mark.parametrize(
     ("step", "written"),
     [
-        # Repetirlo multiplicaría otra vez, y nunca terminaría.
+        # Repeating it would multiply again, and never end.
         (Update("products", {"price": {"$gt": 0}}, {"price": {"$multiply": ["$price", 100]}}), 0),
         (Update("products", NO_CENTS, {"price_cents": "$missing"}), 0),
         (Transform("products", {"price": {"$gt": 0}}, ["price"], lambda d: {"price": 5}), 0),
         (transform(lambda d: {}), 0),
-        # Sólo falla en algunos documentos: se detiene en ese lote.
+        # It only fails on some documents: it stops at that batch.
         (transform(lambda d: to_cents(d) if d["_id"] != 5 else {"price": 1}), 9),
     ],
 )
@@ -339,7 +339,7 @@ async def test_apply_and_revert_one_alone(db: OdeemContext) -> None:
     assert await names(db, migrations, only=["2"]) == ["2"]
     assert await products(db) == [{"_id": 0, "price": 0, "f2": 0}]
     assert await names(db, migrations, only=["3"]) == ["1", "3"]
-    # Revertir no depende del orden en que se aplicaron, sólo de quién la necesita.
+    # Reverting does not depend on the order of application, only on who needs it.
     with pytest.raises(MigrationOrderError, match="revert first 3"):
         await revert(migrations, "1", confirm=["1"], using=db)
     await revert(migrations, "2", confirm=["2"], using=db)
@@ -359,7 +359,7 @@ async def test_requires_sets_the_order(db: OdeemContext) -> None:
         await migrate([add("1")], only=["9"], using=db)
     with pytest.raises(MigrationOrderError, match="9: required"):
         await migrate([add("5", "9")], using=db)
-    # Un archivo antiguo se puede borrar cuando ya se aplicó.
+    # An old file can be deleted once it has been applied.
     assert await names(db, [add("3", "2")]) == ["3"]
     assert (await inspect_migrations([add("3", "2")], using=db)).unknown == ("2", "1")
 
@@ -689,7 +689,7 @@ async def test_lock_is_renewed_and_its_loss_stops(
             await runner._with_heartbeat(scope, lease, long_work())
 
 
-# --------------------------------------------------------------------------------- índices
+# --------------------------------------------------------------------------------- indexes
 
 
 class Account(Model, collection="accounts"):

@@ -1,10 +1,10 @@
-"""Ejecuta los casos con Pyright, mypy y ty y compara cada línea con lo que declara.
+"""Runs the cases with Pyright, mypy and ty, and compares each line with what it declares.
 
-Cada línea termina en `# ok: ID` o `# error: ID`. Un diagnóstico fuera de una línea
-`# error:` cuenta como fallo, así que un caso negativo no pasa por un error ajeno.
+Each line ends in `# ok: ID` or `# error: ID`. A diagnostic outside an `# error:`
+line counts as a failure, so a negative case does not pass because of an unrelated error.
 
-    uv run python research/p0/typing/run.py            # tabla
-    uv run python research/p0/typing/run.py --strict   # falla si `attr` no pasa en Pyright
+    uv run python research/p0/typing/run.py            # table
+    uv run python research/p0/typing/run.py --strict   # fails if `attr` does not pass in Pyright
 """
 
 import json
@@ -22,7 +22,7 @@ MARK = re.compile(r"# (ok|error): (\w+)")
 def run(*command: str) -> str:
     done = subprocess.run(command, cwd=HERE, capture_output=True, text=True)
     if done.returncode not in (0, 1):
-        sys.exit(f"{command[0]} falló ({done.returncode}):\n{done.stdout}{done.stderr}")
+        sys.exit(f"{command[0]} failed ({done.returncode}):\n{done.stdout}{done.stderr}")
     return done.stdout
 
 
@@ -68,10 +68,10 @@ def main() -> None:
                 else:
                     table[key][tool] += []
             for n in lines.keys() - expected.keys():
-                table["fuera de caso"][tool].append(f"L{n} {lines[n][:90]}")
-        print(f"\n{case.stem}\n{'caso':<15}" + "".join(f"{t:<28}" for t in found))
+                table["outside a case"][tool].append(f"L{n} {lines[n][:90]}")
+        print(f"\n{case.stem}\n{'case':<15}" + "".join(f"{t:<28}" for t in found))
         for key, row in table.items():
-            cells = [("falla: " + ", ".join(row[t])) if row[t] else "pasa" for t in found]
+            cells = [("fails: " + ", ".join(row[t])) if row[t] else "passes" for t in found]
             print(f"{key:<15}" + "".join(f"{c:<28}" for c in cells))
             failed |= case.stem == "attr" and bool(row["pyright"])
     if "--strict" in sys.argv and failed:

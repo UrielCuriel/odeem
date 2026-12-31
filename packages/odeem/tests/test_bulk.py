@@ -1,4 +1,4 @@
-"""Escrituras en bloque sobre MongoDB real."""
+"""Bulk writes on a real MongoDB."""
 
 import asyncio
 from contextvars import copy_context
@@ -54,7 +54,7 @@ async def test_insert_many_returns_what_was_stored(db: OdeemContext) -> None:
         assert await Note.find().sort(Note.id.asc()).to_list() == notes
         assert len({n.created_at for n in notes}) == 1
 
-        # Las entidades devueltas se pueden guardar, como las de insert().
+        # The returned entities can be saved, like those of insert().
         notes[3].body = "c"
         assert await notes[3].save()
 
@@ -182,7 +182,7 @@ async def test_save_many_sends_only_changes(db: OdeemContext) -> None:
         assert {j.owner.name for j in stored if j.owner} == {"B"}
         assert await Job.save_many(jobs) == 0 and await Job.save_many([]) == 0
 
-        # El estado queda al día: se puede volver a guardar.
+        # The state is up to date: it can be saved again.
         jobs[1].name = "again"
         assert await jobs[1].save() and jobs[1].revision == 2
 
@@ -210,7 +210,7 @@ async def test_save_many_tells_what_was_not_saved(db: OdeemContext) -> None:
         assert [j.revision for j in jobs] == [0, 0, 0, 1, 0]
         assert await Job.find().count() == 4
 
-        # Lo rechazado sigue pendiente.
+        # What was rejected is still pending.
         jobs[4].name = "free"
         assert await Job.save_many(jobs[4:]) == 1
 
@@ -248,7 +248,7 @@ async def test_save_many_in_a_transaction(db: OdeemContext) -> None:
         jobs = await add_jobs(3)
         await db.database["jobs"].create_index("name", unique=True)
         jobs[0].name, jobs[1].name, jobs[2].name = "x", "j2", "z"
-        # Con cualquier rechazo se deshace todo, también en memoria.
+        # Any rejection undoes everything, also in memory.
         with pytest.raises(PartialWriteError) as caught:
             async with in_transaction():
                 await Job.save_many(jobs)

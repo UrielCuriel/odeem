@@ -85,7 +85,7 @@ class CountryCreate(Contract[Country]):
 
 
 roles = [Role(id="admin", name="Administrator"), Role(id="reader", name="Reader")]
-countries = [CountryCreate(code="mx", name="México")]
+countries = [CountryCreate(code="mx", name="Mexico")]
 
 client = AsyncMongoClient("mongodb://localhost:27017")
 db = OdeemContext(client["guide"])

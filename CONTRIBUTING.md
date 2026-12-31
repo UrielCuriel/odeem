@@ -1,16 +1,16 @@
 # Contributing
 
-Issues and pull requests are welcome, in English or Spanish. Open an issue before a large change: Odeem keeps a
-small scope on purpose, described in [docs/REFERENCE.md](docs/REFERENCE.md) (Spanish).
+Issues and pull requests are welcome. Issues may be in English or Spanish. Open an issue before a large change:
+Odeem keeps a small scope on purpose, described in [docs/REFERENCE.md](docs/REFERENCE.md).
 
 Use the issue forms: a bug needs an example that someone else can run. Report vulnerabilities
 [privately](SECURITY.md).
 
-Code, public documentation and error messages are in English. Contributions must be your own work, or work you
-may submit under [Apache-2.0](LICENSE).
+Everything in the repository is in English, including comments, tests, design documents and pull requests.
+Contributions must be your own work, or work you may submit under [Apache-2.0](LICENSE).
 
 A new feature needs an approved design before any code. Open a pull request with only its design doc, as
-[docs/design-docs/index.md](docs/design-docs/index.md) explains (Spanish).
+[docs/design-docs/index.md](docs/design-docs/index.md) explains.
 
 ## Setup
 
@@ -70,7 +70,7 @@ Items belong to the core, `odeem`. Put those of another package under a heading 
 ```
 
 A pull request may be stacked on another one. Its entry appears in the release that takes the whole stack to `main`.
-Maintainers can find the release steps in [docs/RELEASING.md](docs/RELEASING.md) (Spanish).
+Maintainers can find the release steps in [docs/RELEASING.md](docs/RELEASING.md).
 
 ## Sign your pull request
 

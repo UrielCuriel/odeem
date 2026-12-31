@@ -1,6 +1,6 @@
-"""Coste de odeem-migrations frente a hacer lo mismo con PyMongo, sin sus comprobaciones.
+"""Cost of odeem-migrations against doing the same with PyMongo, without its checks.
 
-ODEEM_MONGO_RS=... uv run --all-packages benchmarks/migrations.py [documentos]
+ODEEM_MONGO_RS=... uv run --all-packages benchmarks/migrations.py [documents]
 """
 
 import asyncio
@@ -76,7 +76,7 @@ async def main() -> None:
                 await run()
                 times[name].append(time.perf_counter() - started)
                 assert not await products.count_documents(PENDING)
-        print(f"{COUNT} documentos de 1 KB, segundos (mediana, mínimo y máximo de {ROUNDS})")
+        print(f"{COUNT} documents of 1 KB, seconds (median, minimum and maximum of {ROUNDS})")
         for name, found in times.items():
             print(f"{name:20} {median(found):6.2f} {min(found):6.2f} {max(found):6.2f}")
 
@@ -88,7 +88,7 @@ async def main() -> None:
             started = time.perf_counter()
             await migrate(transform, using=db)
             idle.append(time.perf_counter() - started)
-        print(f"sin nada pendiente   {median(idle) * 1000:6.2f} ms")
+        print(f"nothing pending      {median(idle) * 1000:6.2f} ms")
         await client.drop_database(database.name)
 
 

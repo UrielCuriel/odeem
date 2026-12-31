@@ -1,4 +1,4 @@
-"""Candidato B: `fields(Note)` tipado como instancia y `col()` para fijar el tipo."""
+"""Candidate B: `fields(Note)` typed as an instance, and `col()` to fix the type."""
 
 from typing import assert_type
 
@@ -42,7 +42,7 @@ def selector() -> None:
 
 
 def nested() -> None:
-    col(n.author.name)  # ok: S07 anidado
-    col(n.tags[0]).eq(1)  # error: S07 lista
+    col(n.author.name)  # ok: S07 nested
+    col(n.tags[0]).eq(1)  # error: S07 list
     col(n.subtitle).eq(None)  # ok: S07 nullable
     col(n.title).eq(None)  # error: S07 nullable

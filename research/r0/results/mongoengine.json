@@ -1,0 +1,322 @@
+{
+ "library": "mongoengine",
+ "environment": {
+  "python": "3.14.6",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "mongoengine": "0.29.3",
+  "pymongo": "4.20.3",
+  "pydantic": null
+ },
+ "cases": {
+  "R01": {
+   "title": "Complete model, valid/invalid, without MongoDB",
+   "facts": {
+    "valid": "ok: None",
+    "constructor_accepts_invalid": "ok: <Note: Note object>",
+    "validate_of_invalid": "ValidationError: ValidationError (Note:None) (String value is too short: ['title'])",
+    "unknown_field": "FieldDoesNotExist: The fields \"{'titel'}\" do not exist on the document \"Note\""
+   }
+  },
+  "R02": {
+   "title": "Public metadata without a connection",
+   "facts": {
+    "fields": {
+     "title": [
+      "StringField",
+      "title",
+      true
+     ],
+     "body": [
+      "StringField",
+      "body",
+      false
+     ],
+     "internal_tag": [
+      "StringField",
+      "itag",
+      false
+     ],
+     "status": [
+      "StringField",
+      "status",
+      false
+     ],
+     "info": [
+      "EmbeddedDocumentField",
+      "info",
+      false
+     ],
+     "created_at": [
+      "DateTimeField",
+      "created_at",
+      false
+     ],
+     "updated_at": [
+      "DateTimeField",
+      "updated_at",
+      false
+     ],
+     "id": [
+      "ObjectIdField",
+      "_id",
+      false
+     ]
+    },
+    "collection": "ok: 'notes'",
+    "indexes": "ok: [{'fields': [('code', 1)], 'name': 'code_a', 'unique': True, 'partialFilterExpression': {'kind': 'a'}}, {'fields': [('code', 1)], 'name': 'code_b', 'unique': True, 'partialFilterExpression': {'kind': 'b'}}]",
+    "note": "_fields and _meta have an underscore; there is no documented public API"
+   }
+  },
+  "R06": {
+   "title": "Inspecting a filter/update without running it",
+   "facts": {
+    "filter_without_connection": "ConnectionFailure: You have not defined a default connection",
+    "filter_with_connection": "ok: {'info.rating': {'$gt': 3}, 'itag': 'x'}",
+    "commands": [],
+    "value_of_wrong_type": "ValueError: invalid literal for int() with base 10: 'not int'",
+    "missing_field": "InvalidQueryError: Cannot resolve field \"titel\"",
+    "missing_nested_field": "InvalidQueryError: Cannot resolve field \"ratign\"",
+    "inspectable_update": "no public way; transform.update is internal"
+   }
+  },
+  "R03": {
+   "title": "Contracts",
+   "facts": {
+    "pydantic_integration": "none",
+    "to_json": "ok: '{\"title\": \"a\", \"body\": \"\", \"itag\": \"default\", \"status\": \"new\", \"info\": {\"source\": \"web\", \"rating\": 0}, \"created_at\": {\"$date\": 1798143792017}, \"updated_at\": {\"$date\": 1798143792017}}'",
+    "json_schema": "AttributeError: type object 'Note' has no attribute 'schema'"
+   }
+  },
+  "R04": {
+   "title": "Same model in two databases at once",
+   "facts": {
+    "switch_db_in_2_threads": {
+     "r0_a": [],
+     "r0_b": [
+      "in b",
+      "in default"
+     ]
+    },
+    "query_with_using": "ok: <Plain: Plain object>",
+    "using_saves_to": [
+     "r0_a"
+    ]
+   }
+  },
+  "R07": {
+   "title": "Two chained sets and a parent/child conflict",
+   "facts": {
+    "two_sets": {
+     "$set": {
+      "title": "t1",
+      "body": "b1",
+      "itag": "z"
+     }
+    },
+    "parent_and_child": "OperationError: Update failed (Updating the path 'info.rating' would create a conflict at 'info', full error: {'index': 0, 'code': 40, 'errmsg': \"Updating the path 'info.rating' would create a conflict at 'info'\"})",
+    "reached_the_server": true
+   }
+  },
+  "R08": {
+   "title": "Disjoint changes from two readers, and unknown fields",
+   "facts": {
+    "save_command": {
+     "update": "plain",
+     "ordered": true,
+     "updates": [
+      {
+       "q": {
+        "_id": "ObjectId('6b2d7f307a62095ff5fbc152')"
+       },
+       "u": {
+        "$set": {
+         "title": "from A"
+        }
+       },
+       "multi": false,
+       "upsert": true
+      }
+     ],
+     "$db": "r0_a"
+    },
+    "default_save": {
+     "_id": "ObjectId('6b2d7f307a62095ff5fbc152')",
+     "title": "from A",
+     "body": "from B",
+     "other_service": 1
+    },
+    "reading_an_unknown_field_in_strict_mode": "FieldDoesNotExist: The fields \"{'body', 'other_service'}\" do not exist on the document \"Strict\"",
+    "disjoint_submodel": {
+     "source": "A",
+     "rating": 9
+    },
+    "save_of_a_deleted_document": [
+     "ok: <Plain: Plain object>",
+     {
+      "_id": "ObjectId('6b2d7f307a62095ff5fbc154')",
+      "title": "change"
+     }
+    ],
+    "optimistic_revision": "by hand, with save(save_condition={...})"
+   }
+  },
+  "R09": {
+   "title": "Partial indexes with the same keys",
+   "facts": {
+    "ensure_indexes": "ok: None",
+    "on_the_server": [
+     "_id_",
+     "code_a",
+     "code_b"
+    ],
+    "compare_indexes": "ok: {'missing': [], 'extra': []}",
+    "same_name_other_options": "OperationFailure: An existing index has the same name as the requested index. When index names are not specified, they are auto generated and can cause conflicts. Please refer to our documentation. Requested index: { v: 2, unique: true, key: { email: 1 }, name: \"email_1\", background: false, sparse: false }, existing index: { v: 2, key: { email: 1 }, name: \"email_1\" }, full error: {'ok': 0.0, 'errm",
+    "commands_on_first_use": [
+     "createIndexes",
+     "find"
+    ],
+    "log_warnings": []
+   }
+  },
+  "R10": {
+   "title": "Managed dates and encoding",
+   "facts": {
+    "save()": "does NOT update updated_at",
+    "time_-06:00_read": "datetime.datetime(2026, 1, 1, 18, 0)",
+    "submodel_in_raw_collection": "InvalidDocument: Invalid document: cannot encode object: <Meta: Meta object>, of type: <class '__main__.Meta'>"
+   }
+  },
+  "R11": {
+   "title": "Reference by id without implicit loading",
+   "facts": {
+    "bson": {
+     "_id": "ObjectId('6b2d7f307a62095ff5fbc162')",
+     "title": "x0",
+     "tag": "ObjectId('6b2d7f307a62095ff5fbc15f')"
+    },
+    "queries_when_reading_3": 1,
+    "extra_queries_when_accessing_.tag": 3,
+    "LazyReferenceField_queries": 1,
+    "orphan_reference": "DoesNotExist: Trying to dereference unknown document DBRef('tags', ObjectId('6b2d7f307a62095ff5fbc15f'))"
+   }
+  },
+  "R12": {
+   "title": "Filter, sort, projection and count with an alias",
+   "facts": {
+    "titles": [
+     "n4",
+     "n2"
+    ],
+    "count": 3,
+    "count_with_limit": 2,
+    "only()_field_not_read": "'default'",
+    "sort_with_alias": [
+     "n1",
+     "n3",
+     "n5",
+     "n0",
+     "n2",
+     "n4"
+    ],
+    "commands": [
+     {
+      "find": "notes",
+      "filter": {
+       "itag": "a"
+      },
+      "sort": {
+       "title": -1
+      },
+      "limit": 2,
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": "a"
+        }
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "aggregate": "notes",
+      "pipeline": [
+       {
+        "$match": {
+         "itag": "a"
+        }
+       },
+       {
+        "$limit": 2
+       },
+       {
+        "$group": {
+         "_id": 1,
+         "n": {
+          "$sum": 1
+         }
+        }
+       }
+      ],
+      "cursor": {},
+      "$db": "r0_a"
+     },
+     {
+      "find": "notes",
+      "filter": {
+       "itag": "a"
+      },
+      "projection": {
+       "title": 1
+      },
+      "limit": 1,
+      "singleBatch": true,
+      "$db": "r0_a"
+     },
+     {
+      "find": "notes",
+      "filter": {},
+      "sort": {
+       "itag": -1,
+       "title": 1
+      },
+      "$db": "r0_a"
+     }
+    ]
+   }
+  },
+  "R13": {
+   "title": "find_one_and_update and concurrent claiming",
+   "facts": {
+    "commands": [
+     "findAndModify"
+    ],
+    "won": 10,
+    "distinct": 10
+   }
+  },
+  "R14": {
+   "title": "Real transaction, rollback and a server without support",
+   "facts": {
+    "left_after_rollback": [
+     "previous",
+     "save() inside the block"
+    ],
+    "save_accepts_session": "ok: <Plain: Plain object>"
+   }
+  }
+ }
+}

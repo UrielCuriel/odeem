@@ -1,4 +1,4 @@
-"""Archivos, borradores, comprobación de documentos y el comando, de principio a fin."""
+"""Files, drafts, checking documents and the command, from start to finish."""
 
 import json
 import os
@@ -26,8 +26,8 @@ from odeem_migrations.cli import main
 
 def test_new_file_loads_once_it_has_steps(tmp_path: Path) -> None:
     folder = tmp_path / "migrations"
-    first = new_migration(folder, 'Añadir "stock"')
-    assert first.name == "0001_añadir_stock.py"
+    first = new_migration(folder, 'Café "stock"')
+    assert first.name == "0001_café_stock.py"
     with pytest.raises(InvalidMigrationError, match="a step"):
         load_migrations(folder)
     first.write_text(first.read_text().replace("up = []", 'up = [AddField("p", "stock", 0)]'))
@@ -38,8 +38,8 @@ def test_new_file_loads_once_it_has_steps(tmp_path: Path) -> None:
     (folder / "0003_x.py").write_text(first.read_text())
     (folder / "helpers.py").write_text("raise RuntimeError")
     loaded = load_migrations(folder)
-    assert [m.id for m in loaded] == ["0001_añadir_stock", "0003_x", "0002_rename"]
-    assert loaded[0].description == "Añadir stock." and loaded[0].down is not None
+    assert [m.id for m in loaded] == ["0001_café_stock", "0003_x", "0002_rename"]
+    assert loaded[0].description == "Café stock." and loaded[0].down is not None
     assert new_migration(folder, "next").name == "0004_next.py"
     with pytest.raises(InvalidMigrationError, match="no directory"):
         load_migrations(tmp_path / "missing")
@@ -49,7 +49,7 @@ def test_new_file_loads_once_it_has_steps(tmp_path: Path) -> None:
     "page", ["docs/guide/migrations.md", "packages/odeem-migrations/README.md"]
 )
 async def test_documented_file(db: OdeemContext, tmp_path: Path, page: str) -> None:
-    """El archivo de ejemplo se carga, se aplica y se revierte sin perder precisión."""
+    """The example file loads, applies and reverts without losing precision."""
     text = (Path(__file__).parents[3] / page).read_text()
     code = next(b for b in re.findall(r"```py(?:thon)?\n(.*?)```", text, re.S) if "up = [" in b)
     (tmp_path / "0001_price_in_cents.py").write_text(code)
@@ -191,7 +191,7 @@ class Product(Model, collection="products"):
 
 
 async def test_command(db: OdeemContext, tmp_path: Path) -> None:
-    """El recorrido completo, en otro proceso y sin tocar el proyecto que lo usa."""
+    """The complete walkthrough, in another process and without touching the project using it."""
     (tmp_path / "pyproject.toml").write_text(
         f'[tool.odeem-migrations]\ndatabase = "{db.database.name}"\nmodels = ["shop"]\n'
     )

@@ -1,0 +1,65 @@
+{
+ "library": "beanie3_ref",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"titel\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"titel\" for class \"type[Note]\"",
+   "mypy_strict": "matches: error: \"type[Note]\" has no attribute \"titel\"  [attr-defined]",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `titel`"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T8": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T9": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

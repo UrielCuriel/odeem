@@ -1,0 +1,107 @@
+{
+ "library": "odeem_p0",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"titel\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"titel\" for class \"type[Note]\"",
+   "mypy_strict": "matches: error: \"type[Note]\" has no attribute \"titel\"  [attr-defined]",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `titel`"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Literal['x']\" cannot be assigned to parameter \"value\" of type \"int\" in function \"gt\"",
+   "pyright_strict": "matches: Argument of type \"Literal['x']\" cannot be assigned to parameter \"value\" of type \"int\" in function \"gt\"",
+   "mypy_strict": "matches: error: Argument 1 to \"gt\" of \"FieldRef\" has incompatible type \"str\"; expected \"int\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Argument to bound method `FieldRef.gt` is incorrect: Expected `int`, found `Literal[\"x\"]`"
+  },
+  "T4": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Literal['x']\" cannot be assigned to parameter \"value\" of type \"T@set\" in function \"set\"",
+   "pyright_strict": "matches: Argument of type \"Literal['x']\" cannot be assigned to parameter \"value\" of type \"T@set\" in function \"set\"",
+   "mypy_strict": "matches: error: Cannot infer value of type parameter \"T\" of \"set\" of \"Update\"  [misc]",
+   "ty": "matches: error[invalid-argument-type] Argument to bound method `Update.set` is incorrect: Expected `FieldRef[Note, int | Literal[\"x\"]]`, found `FieldRef[Note, int]`"
+  },
+  "T5": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T6": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T7": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "pyright_strict": "matches: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "mypy_strict": "matches: error: Argument \"title\" to \"Note\" has incompatible type \"int\"; expected \"str\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Argument is incorrect: Expected `LaxStr`, found `Literal[1]`"
+  },
+  "T8": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Expr[Other]\" cannot be assigned to parameter \"exprs\" of type \"Expr[Note]\" in function \"where\"",
+   "pyright_strict": "matches: Argument of type \"Expr[Other]\" cannot be assigned to parameter \"exprs\" of type \"Expr[Note]\" in function \"where\"",
+   "mypy_strict": "matches: error: Argument 1 to \"where\" of \"Find\" has incompatible type \"Expr[Other]\"; expected \"Expr[Note]\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Argument to bound method `Find.where` is incorrect: Expected `Expr[Note]`, found `Expr[Other]`"
+  },
+  "T9": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"sourze\" for class \"type[Meta]\"",
+   "pyright_strict": "matches: Cannot access attribute \"sourze\" for class \"type[Meta]\"",
+   "mypy_strict": "matches: error: \"type[Meta]\" has no attribute \"sourze\"  [attr-defined]",
+   "ty": "matches: error[missing-attribute] Class `Meta` has no attribute `sourze`"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T11": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Literal['x']\" cannot be assigned to parameter \"value\" of type \"int\" in function \"eq\"",
+   "pyright_strict": "matches: Argument of type \"Literal['x']\" cannot be assigned to parameter \"value\" of type \"int\" in function \"eq\"",
+   "mypy_strict": "matches: error: Argument 1 to \"eq\" of \"FieldRef\" has incompatible type \"str\"; expected \"int\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Argument to bound method `FieldRef.eq` is incorrect: Expected `int`, found `Literal[\"x\"]`"
+  },
+  "T13": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

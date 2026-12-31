@@ -1,4 +1,4 @@
-"""Recorrido completo sobre MongoDB real: codec, lectura y escritura."""
+"""Complete walkthrough on a real MongoDB: codec, reading and writing."""
 
 import asyncio
 from datetime import UTC, datetime
@@ -39,20 +39,20 @@ async def test_note_lifecycle(db: OdeemContext) -> None:
 
         await asyncio.sleep(0.002)
         update = Note.update().where(Note.id.eq(note.id))
-        result = await update.apply(NotePatch(title="Adiós")).set(Note.body, "c").one()
+        result = await update.apply(NotePatch(title="Café")).set(Note.body, "c").one()
         assert (result.matched, result.modified) == (1, 1)
 
         await update.set(Note.author, Author(name="Ada", email="a@example.org")).one()
         stored = await db.database["notes"].find_one({})
         assert stored is not None
-        assert stored["t"] == "Adiós" and stored["body"] == "c"
+        assert stored["t"] == "Café" and stored["body"] == "c"
         assert stored["author"] == {"n": "Ada", "email": "a@example.org"}
         assert stored["updated_at"] > stored["created_at"]
 
         by_author = Note.find().where(Note.author.at(Author.name).eq("Ada"))
         summary = await by_author.select(NoteSummary).one()
         assert summary.model_dump(exclude={"id", "created_at"}) == {
-            "title": "Adiós",
+            "title": "Café",
             "author": {"name": "Ada"},
         }
 
@@ -86,7 +86,7 @@ class PersonCities(Contract[Person]):
 
 
 async def test_projecting_inside_a_null_embedded_model(db: OdeemContext) -> None:
-    """MongoDB omite `home` si es null y se proyecta `home.city.name`."""
+    """MongoDB leaves out `home` if it is null and `home.city.name` is projected."""
     empty = Address(street="s", city=None)
     full = Address(street="s", city=City(name="x"))
     async with db:

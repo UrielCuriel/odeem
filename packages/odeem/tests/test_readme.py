@@ -1,4 +1,4 @@
-"""El ejemplo del README se ejecuta tal cual."""
+"""The README example runs as it is."""
 
 import os
 import re
@@ -17,7 +17,7 @@ async def test_readme_example(
 ) -> None:
     blocks = re.findall(r"```python\n(.*?)```", README.read_text(), re.S)
     assert len(blocks) == 1
-    # Usa la base de la prueba, que se borra al terminar.
+    # Use the test's database, which is deleted at the end.
     source = blocks[0].replace('client["example"]', f'client["{db.database.name}"]')
     module = ModuleType("readme")
     monkeypatch.setitem(sys.modules, "readme", module)

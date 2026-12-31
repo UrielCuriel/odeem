@@ -1,4 +1,4 @@
-"""Candidato A (elegido): descriptor de acceso dual `Attr[T]`."""
+"""Candidate A (chosen): dual-access descriptor `Attr[T]`."""
 
 from datetime import datetime
 from typing import Annotated, Literal, assert_type
@@ -95,17 +95,17 @@ class EventCreate(Contract[Event]):
 
 
 class NoteFilters(PagedFilters[Note]):
-    title = filter_by(Note.title.eq, Note.title.in_)  # ok: P5 filtros
-    subtitle = filter_by(Note.subtitle.eq)  # ok: P5 filtros
-    tags = filter_by(Note.tags.contains)  # ok: P5 filtros
-    author = filter_by(Note.author.at(Author.name).eq)  # ok: P5 filtros
-    sort = sort_by(Note.views.desc(), Note.title.asc())  # ok: P5 filtros
+    title = filter_by(Note.title.eq, Note.title.in_)  # ok: P5 filters
+    subtitle = filter_by(Note.subtitle.eq)  # ok: P5 filters
+    tags = filter_by(Note.tags.contains)  # ok: P5 filters
+    author = filter_by(Note.author.at(Author.name).eq)  # ok: P5 filters
+    sort = sort_by(Note.views.desc(), Note.title.asc())  # ok: P5 filters
 
 
 class WrongFilters(Filters[Note]):
-    title = filter_by(Note.title)  # error: P5 filtros
-    order = filter_by(Note.title.asc)  # error: P5 filtros
-    sort = sort_by(Note.title)  # error: P5 filtros
+    title = filter_by(Note.title)  # error: P5 filters
+    order = filter_by(Note.title.asc)  # error: P5 filters
+    sort = sort_by(Note.title)  # error: P5 filters
 
 
 def instance(note: Note) -> None:
@@ -132,37 +132,37 @@ def selector() -> None:
 
 
 def nested() -> None:
-    assert_type(Note.author.at(Author.name), FieldRef[Note, str])  # ok: S07 anidado
-    Note.author.at(Author.name).eq(1)  # error: S07 anidado
-    Note.tags.contains("a")  # ok: S07 lista
-    Note.tags.contains(1)  # error: S07 lista
+    assert_type(Note.author.at(Author.name), FieldRef[Note, str])  # ok: S07 nested
+    Note.author.at(Author.name).eq(1)  # error: S07 nested
+    Note.tags.contains("a")  # ok: S07 list
+    Note.tags.contains(1)  # error: S07 list
     Note.subtitle.eq(None)  # ok: S07 nullable
     Note.title.eq(None)  # error: S07 nullable
 
 
 def unions(order: Order) -> None:
-    assert_type(Order.payment.at(Card.last4), FieldRef[Order, str])  # ok: S08 uniones
-    assert_type(Order.refund.at(Transfer.iban), FieldRef[Order, str])  # ok: S08 uniones
-    assert_type(Order.tries.at(Card.last4), FieldRef[Order, str])  # ok: S08 uniones
-    Order.update().set(Order.payment, Card(last4="1"))  # ok: S08 uniones
+    assert_type(Order.payment.at(Card.last4), FieldRef[Order, str])  # ok: S08 unions
+    assert_type(Order.refund.at(Transfer.iban), FieldRef[Order, str])  # ok: S08 unions
+    assert_type(Order.tries.at(Card.last4), FieldRef[Order, str])  # ok: S08 unions
+    Order.update().set(Order.payment, Card(last4="1"))  # ok: S08 unions
     if isinstance(order.payment, Card):
-        assert_type(order.payment.last4, str)  # ok: S08 uniones
-    Order.payment.at(Author.name)  # error: S08 uniones
-    Order.tries.at(Author.name)  # error: S08 uniones
-    Order.payment.at(Card.last4).eq(1)  # error: S08 uniones
-    Order.update().set(Order.payment, Author(name="x"))  # error: S08 uniones
+        assert_type(order.payment.last4, str)  # ok: S08 unions
+    Order.payment.at(Author.name)  # error: S08 unions
+    Order.tries.at(Author.name)  # error: S08 unions
+    Order.payment.at(Card.last4).eq(1)  # error: S08 unions
+    Order.update().set(Order.payment, Author(name="x"))  # error: S08 unions
 
 
 async def inheritance() -> None:
-    assert_type(await Event.find().to_list(), list[Event])  # ok: S09 herencia
-    assert_type(await Click.find().one(), Click)  # ok: S09 herencia
-    assert_type(Click.user, FieldRef[Click, str])  # ok: S09 herencia
-    Event.find().where(Event.kind.in_(["click"]))  # ok: S09 herencia
+    assert_type(await Event.find().to_list(), list[Event])  # ok: S09 inheritance
+    assert_type(await Click.find().one(), Click)  # ok: S09 inheritance
+    assert_type(Click.user, FieldRef[Click, str])  # ok: S09 inheritance
+    Event.find().where(Event.kind.in_(["click"]))  # ok: S09 inheritance
     for event in await Event.find().to_list():
         if isinstance(event, Click):
-            assert_type(event.x, int)  # ok: S09 herencia
-    Event.find().where(Click.x.gt(1))  # error: S09 herencia
-    Event.x  # error: S09 herencia
+            assert_type(event.x, int)  # ok: S09 inheritance
+    Event.find().where(Click.x.gt(1))  # error: S09 inheritance
+    Event.x  # error: S09 inheritance
 
 
 def construct(now: datetime) -> None:
@@ -170,58 +170,58 @@ def construct(now: datetime) -> None:
     assert_type(Tag.id, str)  # ok: S06 constructor
     Other(id="a")  # error: S06 constructor
     Other(id="a", title=1)  # error: S06 constructor
-    NoteCreate(title="x")  # ok: C01 contrato
-    NoteCreate()  # error: C01 contrato
-    NoteCreate(title=1)  # error: C01 contrato
-    NotePatch()  # ok: C02 contrato parcial
+    NoteCreate(title="x")  # ok: C01 contract
+    NoteCreate()  # error: C01 contract
+    NoteCreate(title=1)  # error: C01 contract
+    NotePatch()  # ok: C02 partial contract
 
 
 async def results() -> None:
-    assert_type(await Note.find().to_list(), list[Note])  # ok: S07 resultado
-    assert_type(await Note.find().one_or_none(), Note | None)  # ok: S07 resultado
-    assert_type(Note.find().select(NoteCreate), Find[Note, NoteCreate])  # ok: S07 proyección
-    assert_type(await Note.insert(NoteCreate(title="x")), Note)  # ok: C03 creación
-    await Note.insert(OtherCreate(title="x"))  # error: C03 creación
-    assert_type(await Note.insert_many([NoteCreate(title="x")]), list[Note])  # ok: C03 en bloque
-    await Note.insert_many([OtherCreate(title="x")])  # error: C03 en bloque
-    await Note.insert_many(NoteCreate(title="x"))  # error: C03 en bloque
+    assert_type(await Note.find().to_list(), list[Note])  # ok: S07 result
+    assert_type(await Note.find().one_or_none(), Note | None)  # ok: S07 result
+    assert_type(Note.find().select(NoteCreate), Find[Note, NoteCreate])  # ok: S07 projection
+    assert_type(await Note.insert(NoteCreate(title="x")), Note)  # ok: C03 creation
+    await Note.insert(OtherCreate(title="x"))  # error: C03 creation
+    assert_type(await Note.insert_many([NoteCreate(title="x")]), list[Note])  # ok: C03 in bulk
+    await Note.insert_many([OtherCreate(title="x")])  # error: C03 in bulk
+    await Note.insert_many(NoteCreate(title="x"))  # error: C03 in bulk
 
 
 async def instance_writes(note: Note, other: Other) -> None:
-    assert_type(await note.save(), bool)  # ok: P3 guardar
-    await note.save(note)  # error: P3 guardar
-    await Note.save()  # error: P3 guardar
-    assert_type(await Note.save_many([note]), int)  # ok: P3 guardar en bloque
-    await Note.save_many([other])  # error: P3 guardar en bloque
+    assert_type(await note.save(), bool)  # ok: P3 save
+    await note.save(note)  # error: P3 save
+    await Note.save()  # error: P3 save
+    assert_type(await Note.save_many([note]), int)  # ok: P3 save in bulk
+    await Note.save_many([other])  # error: P3 save in bulk
 
 
 async def references(link: Link, note: Note, other: Other) -> None:
-    assert_type(link.note, Ref[Note])  # ok: P4 referencias
-    link.note = Ref.to(note)  # ok: P4 referencias
-    Link.note.eq(Ref(Note, note.id))  # ok: P4 referencias
-    Link.note.eq(Ref(Other, "a"))  # error: P4 referencias
-    Link.note.eq(note)  # error: P4 referencias
-    link.note.title  # error: P4 referencias
+    assert_type(link.note, Ref[Note])  # ok: P4 references
+    link.note = Ref.to(note)  # ok: P4 references
+    Link.note.eq(Ref(Note, note.id))  # ok: P4 references
+    Link.note.eq(Ref(Other, "a"))  # error: P4 references
+    Link.note.eq(note)  # error: P4 references
+    link.note.title  # error: P4 references
     assert_type(
         await load_refs([link.note, link.maybe]), dict[Ref[Note], Note]
-    )  # ok: P4 referencias
-    link.note = Ref.to(other)  # error: P4 referencias
+    )  # ok: P4 references
+    link.note = Ref.to(other)  # error: P4 references
 
 
 async def pages() -> None:
     page = await Note.find().select(NoteCreate).page(20)
-    assert_type(page, Page[NoteCreate])  # ok: P4 paginación
-    assert_type(page.items, list[NoteCreate])  # ok: P4 paginación
-    await Note.find().page(20, page.next)  # ok: P4 paginación
-    await Note.find().page(20, 5)  # error: P4 paginación
+    assert_type(page, Page[NoteCreate])  # ok: P4 pagination
+    assert_type(page.items, list[NoteCreate])  # ok: P4 pagination
+    await Note.find().page(20, page.next)  # ok: P4 pagination
+    await Note.find().page(20, 5)  # error: P4 pagination
 
 
 async def filters(params: NoteFilters) -> None:
-    assert_type(params.sort, list[str])  # ok: P5 filtros
-    assert_type(params.apply(Note.find()), Find[Note, Note])  # ok: P5 filtros
+    assert_type(params.sort, list[str])  # ok: P5 filters
+    assert_type(params.apply(Note.find()), Find[Note, Note])  # ok: P5 filters
     assert_type(
         await params.page(Note.find().select(NoteCreate)), Page[NoteCreate]
-    )  # ok: P5 filtros
-    params.apply(Other.find())  # error: P5 filtros
-    Other.find().where(*params.predicates())  # error: P5 filtros
-    NoteFilters(sort=1)  # error: P5 filtros
+    )  # ok: P5 filters
+    params.apply(Other.find())  # error: P5 filters
+    Other.find().where(*params.predicates())  # error: P5 filters
+    NoteFilters(sort=1)  # error: P5 filters
