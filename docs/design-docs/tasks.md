@@ -4,7 +4,7 @@ description: "A task queue on MongoDB, in the odeem-tasks package"
 author: Claude, for Uriel
 created: 2026-12-31
 updated: 2026-12-31
-status: In Review
+status: Ready for Implementation
 tags:
   - tasks
   - integrations
@@ -12,7 +12,7 @@ tags:
 
 # Background tasks
 
-- Uriel asked for it (2026-12-31), as an extension outside the core. The design is waiting for approval
+- Uriel asked for it, as an extension outside the core, and approved it (2026-12-31)
 - Evidence: throwaway scripts against MongoDB 6.0 and 8.3. They are not the implementation, and nothing of it is written
 - Revised the same day after two reviews in its pull request: ownership, final attempt, durability, keys and limits
 
@@ -321,9 +321,9 @@ Until they pass, the package is published as experimental.
 - **Periodic tasks are left for a second design.** Meanwhile, an external cron can enqueue with a `key`.
 - REFERENCE.md still leaves a queue out of the core. With the implementation, it goes in its list of extensions.
 
-## To decide
+## Decided with the approval
 
-1. Is a task that ends well deleted by default? The proposal is yes, with `keep=` for whoever wants a history or
-   needs to repeat a lost `enqueue()` safely.
-2. Can periodic tasks wait for a second design? The proposal is yes: they need to decide what happens with the runs missed
-   while no worker was running.
+1. A task that ends well is deleted by default, with `keep=` for whoever wants a history or needs to repeat a lost
+   `enqueue()` safely.
+2. Periodic tasks wait for a second design: they need to decide what happens with the runs missed while no worker was
+   running.
