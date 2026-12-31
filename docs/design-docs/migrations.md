@@ -3,16 +3,16 @@ title: Data migrations and seeds
 description: "Data migrations and seeds, in the odeem-migrations package"
 author: Claude, for Uriel
 created: 2026-12-28
-updated: 2026-12-30
-status: In Review
+updated: 2026-12-31
+status: Ready for Implementation
 tags:
   - migrations
 ---
 
 # Data migrations and seeds
 
-- Status: migrations accepted by Uriel (2026-12-28). He asked for seeds later (2026-12-29); their design is waiting for
-  approval
+- Status: migrations accepted by Uriel (2026-12-28). He asked for seeds later (2026-12-29), and accepted the
+  five changes below on 2026-12-31. The rest is implemented; those changes are not yet
 - Evidence: `packages/odeem-migrations/tests/`, against MongoDB 6 and 8, on a replica set and on a standalone server; cost
   with `benchmarks/migrations.py`
 
@@ -149,7 +149,7 @@ seeds = [Seed(Role, [Role(id="admin", name="Administrator")])]
 - The documents of all the seeds are validated before any is written. If MongoDB rejects some, the others stay, and
   repeating the command continues.
 
-## Proposed changes, to approve
+## Approved changes, not implemented yet
 
 They answer the second audit of the pull request #29, and the review of the proposal in #61. None is implemented: the text
 above describes the code as it is. In that review Uriel agreed with explicit environments (2) and with choosing the fields
@@ -266,9 +266,11 @@ not kept anywhere.
   after finishing, and an edited file in each state.
 - **Confirmation:** `up`, `down`, a chain with a destructive dependency, and `--dry-run`.
 
-### Decisions to approve
+### Decisions
 
-| | Question | Proposal |
+Uriel approved the five on 2026-12-31.
+
+| | Question | Decision |
 | --- | --- | --- |
 | 1 | Does the database record its environment? | Yes, as a guardrail |
 | 2 | Must "everywhere" be explicit? | Yes, with `["*"]` |
