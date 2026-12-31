@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
 from typing import Annotated, Any, Literal, Self
+from uuid import UUID, uuid4
 
 from bson import Decimal128, Int64, ObjectId
 from odeem import (
@@ -21,8 +22,15 @@ from odeem import (
 )
 from odeem.codec import decode
 from odeem.query import _entity, _load
-from odeem.stored import as_stored, only_known_validation
-from pydantic import AfterValidator, BeforeValidator, ConfigDict, Field, model_validator
+from odeem.stored import as_stored, constant_defaults, only_known_validation
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -42,6 +50,20 @@ class Note(Embedded):
     text: Attr[str]
     tags: Attr[list[str]] = default_factory(list[str])
     line: Attr[Line | None] = default(None)
+
+
+class Stamped(Embedded):
+    name: Attr[str]
+    token: Attr[UUID] = default_factory(uuid4)
+    count: Attr[int] = default(0)
+    tags: Attr[list[str]] = default_factory(list[str])
+    price: Attr[float] = default(1.5)
+
+
+class Validated(Embedded):
+    model_config = ConfigDict(validate_default=True)
+    a: Attr[int] = default(0)
+    b: Attr[int] = Field(default=0, validate_default=False)
 
 
 class Priced(Embedded):
@@ -125,7 +147,7 @@ def outcome(read: Any) -> tuple[Any, ...]:
     except ValueError as error:
         return (type(error), str(error))
     # `repr` too: equality does not tell 1 from 1.0 or True.
-    return entity, repr(entity), bool(missing)
+    return entity, repr(entity)
 
 
 def test_the_result_is_the_same_whatever_is_stored() -> None:
@@ -148,7 +170,14 @@ def test_the_result_is_the_same_whatever_is_stored() -> None:
 def test_what_is_not_decoded() -> None:
     assert as_stored(list[Line]) == ()
     assert as_stored(Line | None) == ()
-    assert as_stored(list[Note]) == ("tags", "line")
+    assert as_stored(list[Line | Note]) == ()
+    assert as_stored(Line | Stamped) is None
+    assert as_stored(Line | Priced) is None
+    # A document without these can be read again with the same result; without `token`, not.
+    assert as_stored(list[Note]) == ()
+    assert as_stored(list[Stamped]) == ("token",)
+    assert constant_defaults(Stamped) == {"count", "tags", "price"}
+    assert constant_defaults(Validated) == {"b"}
     for tp in (Priced, Renamed, Tree, Decimal, Any, dict[str, Line], Color):
         assert as_stored(tp) is None
     lazy = decode(Order, document := stored(), lazy=True)
@@ -180,6 +209,15 @@ def test_a_user_validator_always_gets_decoded_values() -> None:
         id: Attr[int]
         name: Attr[Annotated[str, AfterValidator(str.strip)]]
 
+    class AfterMethod(Model, collection="after_method"):
+        id: Attr[int]
+        name: Attr[str]
+
+        @field_validator("name")
+        @classmethod
+        def strip(cls, value: str) -> str:
+            return value.strip()
+
     class Loose(Model, collection="open"):
         model_config = ConfigDict(extra="allow")
         id: Attr[int]
@@ -200,7 +238,7 @@ def test_a_user_validator_always_gets_decoded_values() -> None:
         assert not only_known_validation(model)
         _entity(model, {"_id": 1, "lines": [line | {"unknown": 1}]}, [])
     assert seen == [[line], [line]]
-    assert not any(map(only_known_validation, (After, Loose, Built)))
+    assert not any(map(only_known_validation, (After, AfterMethod, Loose, Built)))
 
 
 def test_a_contract_only_decodes_its_fields() -> None:
