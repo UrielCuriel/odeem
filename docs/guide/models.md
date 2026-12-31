@@ -199,6 +199,11 @@ print([f["name"] for f in meta.describe()["fields"] if f["unique"]])  # ['slug']
 Datetimes must have a time zone. They are stored in UTC with millisecond precision, as BSON does. `Decimal`, `UUID` and
 `Enum` are supported; `date` is not, because BSON has no such type.
 
+A field whose type can never be stored fails with `InvalidModelError` when the class is defined, also inside a list, a
+dict or a union: `date`, `time`, `timedelta`, a dict whose keys are not `str`, or a Pydantic `BaseModel` that is not
+`Embedded`. With `Any`, or a class of your own, it cannot be known until there is a value, so that error comes when it
+is stored.
+
 ```python
 from datetime import UTC
 
