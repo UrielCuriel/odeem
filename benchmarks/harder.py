@@ -4,8 +4,9 @@
 
 Documents written before the model had all its fields, models whose validators rule out the fast
 read, unions, writes that are rejected, a page that crosses into the null values, and a context
-activated for every request. The reference does the same by hand with PyMongo and Pydantic, with
-the same guarantees, and both must return the same.
+activated for every request, and upserts and bulk writes of which some are rejected. The reference
+does the same by hand with PyMongo and Pydantic, with the same guarantees, and both must return the
+same.
 
 It also counts the commands sent, which weigh more than CPU when the server is far. Only what the
 two do is timed: these are not tests of what happens when the server fails.
@@ -27,14 +28,26 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from bson import ObjectId
-from odeem import Attr, Embedded, Id, Model, OdeemContext, Revision, default, default_factory
-from odeem.errors import RevisionConflictError
+from odeem import (
+    Attr,
+    Embedded,
+    Id,
+    Model,
+    OdeemContext,
+    Revision,
+    UniqueIndex,
+    default,
+    default_factory,
+)
+from odeem.errors import PartialWriteError, RevisionConflictError
 from pydantic import BaseModel, Field, InstanceOf, field_validator
-from pymongo import AsyncMongoClient
+from pymongo import AsyncMongoClient, ReturnDocument, UpdateOne
+from pymongo.errors import BulkWriteError
 from pymongo.monitoring import CommandListener
 from run import IDS, NOW, Operation, as_data, spread
 
 DOCUMENTS, DRAWINGS, SHAPES, PAGE, TENANTS = 1000, 100, 50, 20, 4
+REJECTED = DOCUMENTS // 10
 TASKS, LAST = 10_000, 10
 """Half of the tasks have no date. The page starts after the one with this date."""
 
@@ -90,6 +103,32 @@ class Task(Model, collection="tasks"):
     due: Attr[int | None]
 
 
+class Person(Model, collection="people"):
+    id: Attr[int]
+    email: Attr[Annotated[str, UniqueIndex()]]
+    nick: Attr[Annotated[str, UniqueIndex()]]
+    name: Attr[str]
+    revision: Attr[Annotated[int, Revision()]] = default(0)
+
+
+class Counter(Model, collection="counters"):
+    id: Attr[str]
+    last: Attr[int]
+
+
+class PlainPerson(BaseModel):
+    id: int = Field(alias="_id")
+    email: str
+    nick: str
+    name: str
+    revision: int = 0
+
+
+class PlainCounter(BaseModel):
+    id: str = Field(alias="_id")
+    last: int
+
+
 class PlainNote(BaseModel):
     id: InstanceOf[ObjectId] = Field(alias="_id")
     title: str
@@ -139,6 +178,12 @@ def drawing(i: int) -> dict[str, Any]:
     return {"_id": IDS[i], "shapes": [kinds[n % 2] for n in range(SHAPES)]}
 
 
+def person(i: int, name: str) -> dict[str, Any]:
+    """The last ones do not exist, and cannot: another person has their nick."""
+    taken = i - REJECTED if i >= DOCUMENTS - REJECTED else i
+    return {"_id": i, "email": f"{i}@x", "nick": f"nick {taken}", "name": name, "revision": 1}
+
+
 def task_id(i: int) -> ObjectId:
     return ObjectId(f"{i:024x}")
 
@@ -153,6 +198,9 @@ SCENARIOS = {
     "validators": ("The same, for a model with a `@field_validator`", 1),
     "unions": (f"Read {DRAWINGS} documents with {SHAPES} embedded models of two types", 1),
     "conflict": ("Save an entity that someone else changed, which is rejected", 40),
+    "counter": ("Take the next number of a counter that starts at 1000", 40),
+    "upsert_many": (f"Upsert {DOCUMENTS} documents, {REJECTED} of which are rejected", 1),
+    "save_many": (f"Read and save {DOCUMENTS} entities, {REJECTED} of which are stale", 1),
     "null_page": (f"Read a page of {PAGE} that starts with values and ends with nulls", 20),
     "tenants": (f"Read one document from one of {TENANTS} databases, with its context", 40),
 }
@@ -186,6 +234,55 @@ def by_hand(client: Any, names: list[str], stale: PlainNote) -> dict[str, Operat
             return "conflict"
         raise RuntimeError("It should have been rejected")
 
+    async def counter(i: int) -> int:
+        start = PlainCounter.model_validate({"_id": "hand", "last": 1000})
+        last = {"$add": [{"$ifNull": ["$last", start.last]}, 1]}
+        found = await db.counters.find_one_and_update(
+            {"_id": start.id},
+            [{"$set": {"last": last}}],
+            upsert=True,
+            return_document=ReturnDocument.AFTER,
+        )
+        return PlainCounter.model_validate(found).last
+
+    async def upsert_many(i: int) -> Any:
+        writes = []
+        for n in range(DOCUMENTS):
+            data = PlainPerson.model_validate(person(n, f"name {i}")).model_dump(by_alias=True)
+            rest = {k: v for k, v in data.items() if k not in ("name", "revision")}
+            change = {"$set": {"name": data["name"]}, "$inc": {"revision": 1}}
+            where = {"email": data["email"]}
+            writes.append(UpdateOne(where, change | {"$setOnInsert": rest}, upsert=True))
+        matched, pending = 0, list(range(DOCUMENTS))
+        for _ in range(2):  # a duplicate may only mean that someone else was first
+            try:
+                await db.people.bulk_write([writes[n] for n in pending], ordered=False)
+            except BulkWriteError as error:
+                matched += error.details["nMatched"]
+                pending = [pending[e["index"]] for e in error.details["writeErrors"]]
+        return [matched, sorted(pending)]
+
+    async def save_many(i: int) -> Any:
+        people = [PlainPerson.model_validate(d) for d in await db.people.find().to_list()]
+        await db.people.update_many({"_id": {"$lt": REJECTED}}, {"$inc": {"revision": 1}})
+        writes = []
+        for found in people:
+            found.name = f"saved {i}"
+            PlainPerson.model_validate(found.model_dump(by_alias=True))
+            writes.append(
+                UpdateOne(
+                    {"_id": found.id, "revision": found.revision},
+                    {"$set": {"name": found.name}, "$inc": {"revision": 1}},
+                    namespace=db.people.full_name,
+                )
+            )
+        result = await client.bulk_write(writes, ordered=False, verbose_results=True)
+        missed = [n for n, r in result.update_results.items() if not r.matched_count]
+        # Tell a conflict from a document that is gone.
+        ids = [people[n].id for n in missed]
+        there = await db.people.find({"_id": {"$in": ids}}, {"_id": 1}).to_list()
+        return sorted(d["_id"] for d in there)
+
     async def null_page(i: int) -> Any:
         # One query for each kind of value: in the same one, MongoDB would sort all of them.
         order = [("due", -1), ("_id", -1)]
@@ -207,6 +304,9 @@ def by_hand(client: Any, names: list[str], stale: PlainNote) -> dict[str, Operat
         "validators": lambda i: read("notes", PlainCheckedNote),
         "unions": lambda i: read("drawings", PlainDrawing),
         "conflict": conflict,
+        "counter": counter,
+        "upsert_many": upsert_many,
+        "save_many": save_many,
         "null_page": null_page,
         "tenants": tenant,
     }
@@ -224,6 +324,39 @@ def with_odeem(client: Any, names: list[str], stale: Note, cursor: str | None) -
             return "conflict"
         raise RuntimeError("It should have been rejected")
 
+    async def counter(i: int) -> int:
+        query = Counter.update().where(Counter.id.eq("odeem")).inc(Counter.last, 1)
+        start = Counter(id="odeem", last=1000)
+        return (await query.or_insert(start).one_and_return("after")).last
+
+    async def upsert_many(i: int) -> Any:
+        rows = (person(n, f"name {i}") for n in range(DOCUMENTS))
+        people = [Person.model_validate({"id": row.pop("_id"), **row}) for row in rows]
+        try:
+            await Person.upsert_many(
+                Person.update()
+                .where(Person.email.eq(found.email))
+                .set(Person.name, found.name)
+                .or_insert(found)
+                for found in people
+            )
+        except PartialWriteError as error:
+            return [len(error.written), list(error.failed)]
+        raise RuntimeError("Some should have been rejected")
+
+    async def save_many(i: int) -> Any:
+        people = await Person.find().to_list()
+        await client[names[0]].people.update_many(
+            {"_id": {"$lt": REJECTED}}, {"$inc": {"revision": 1}}
+        )
+        for found in people:
+            found.name = f"saved {i}"
+        try:
+            await Person.save_many(people)
+        except PartialWriteError as error:
+            return sorted(people[n].id for n in error.failed)
+        raise RuntimeError("Some should have been rejected")
+
     async def null_page(i: int) -> Any:
         return (await Task.find().sort(Task.due.desc()).page(PAGE, cursor)).items
 
@@ -236,6 +369,9 @@ def with_odeem(client: Any, names: list[str], stale: Note, cursor: str | None) -
         "validators": lambda i: CheckedNote.find().to_list(),
         "unions": lambda i: Drawing.find().to_list(),
         "conflict": conflict,
+        "counter": counter,
+        "upsert_many": upsert_many,
+        "save_many": save_many,
         "null_page": null_page,
         "tenants": tenant,
     }
@@ -247,6 +383,10 @@ async def seed(client: Any, names: list[str]) -> None:
     db = client[names[0]]
     await db.drawings.insert_many([drawing(i) for i in range(DRAWINGS)])
     await db.tasks.insert_many([task(i) for i in range(TASKS)])
+    people = [person(i, "") for i in range(DOCUMENTS - REJECTED)]
+    await db.people.insert_many(people)
+    for name in ("email", "nick"):
+        await db.people.create_index(name, unique=True)
     await db.tasks.create_index([("due", -1), ("_id", -1)])
 
 
@@ -292,7 +432,10 @@ async def measure(uri: str, rounds: int, rng: random.Random) -> list[str]:
                 "hand": by_hand(client, names, plain),
                 "odeem": with_odeem(client, names, stale, first.next),
             }
+            version = (await client.server_info())["versionArray"][0]
             for scenario, (title, operations) in SCENARIOS.items():
+                if scenario == "save_many" and version < 8:
+                    continue  # By hand it uses a command that is new in MongoDB 8.
                 sent, results = [], []
                 for ops in variants.values():
                     commands.count = 0
