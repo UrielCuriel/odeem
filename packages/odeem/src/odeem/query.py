@@ -66,6 +66,7 @@ from .stored import only_known_validation
 
 if TYPE_CHECKING:
     from .aggregate import Group, Grouped, Pipeline
+    from .upsert import Upsert
 
 type Document = dict[str, Any]
 
@@ -748,7 +749,7 @@ def write_concern_error(details: Mapping[str, Any]) -> WriteConcernError | None:
 def partial_write(
     model: type[Model],
     total: int,
-    written: Sequence[Model],
+    written: Sequence[Any],
     failed: Mapping[int, Exception],
     unconfirmed: WriteConcernError | None,
 ) -> PartialWriteError:
@@ -848,8 +849,36 @@ class Update[M: Model]:
             result = result.set(FieldRef(self.model, (name,)), plain_value(self.model, name, value))
         return result
 
+    def or_insert(self, data: M | Contract[M], /, **internal: Any) -> Upsert[M]:
+        """Insert this document if `where()` finds none. An upsert, in MongoDB terms.
+
+        The changes apply in both cases, on top of `data` when inserting. `where()` compares with
+        `eq()` the identity, or every field of a declared unique index, which must exist in the
+        database. `internal` provides the values that the contract does not expose.
+        """
+        from .upsert import Upsert
+
+        return Upsert(self, data, internal)
+
     def compile(self, *, now: datetime) -> UpdateCommand:
         """Command that will be sent. `now` is explicit to make it reproducible."""
+        update, kinds, validity = self.changes(now)
+        return UpdateCommand(
+            collection=self.model.__odeem_collection__,
+            filter=_known_filter(
+                self.model,
+                _filter(self.model, self.predicates, [*kinds, *validity], writes=True),
+                self.unknown,
+            ),
+            update=update,
+        )
+
+    def changes(self, now: datetime) -> tuple[Document, list[Document], list[Document]]:
+        """Operators of the update, and the conditions they add to the filter.
+
+        The first ones choose the variants of unions. The last ones keep the document valid: it
+        may exist and not meet them.
+        """
         if not self.assignments:
             raise InvalidQueryError("The update has no changes")
         update: dict[str, Document] = {}
@@ -888,19 +917,10 @@ class Update[M: Model]:
             elif field.managed == "revision":
                 update.setdefault("$inc", {})[field.bson_name] = 1
         # A field of one variant must not end up inside another.
-        conditions = [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
+        chosen_kinds = [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
         if inside:
-            conditions += parent_conditions(inside)
-        conditions += limits
-        return UpdateCommand(
-            collection=self.model.__odeem_collection__,
-            filter=_known_filter(
-                self.model,
-                _filter(self.model, self.predicates, conditions, writes=True),
-                self.unknown,
-            ),
-            update=cast("Document", update),
-        )
+            limits += parent_conditions(inside)
+        return cast("Document", update), chosen_kinds, limits
 
     def _with_kinds(self, found: list[Step]) -> list[Step]:
         """An update of the base model also reaches the documents of its subclasses."""

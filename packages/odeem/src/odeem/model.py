@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from .contracts import Contract
     from .indexes import Index, IndexPlan
     from .query import Delete, Find, Update
+    from .upsert import Upsert, UpsertManyResult
 
 
 _PydanticType: Any = type(BaseModel)
@@ -148,7 +149,7 @@ class Model(Embedded):
         if "id" not in cls.model_fields:
             raise InvalidModelError(f"{cls.__name__} needs an `id` field")
         reserved = {"find", "update", "delete", "insert", "contract", "save", "replace"}
-        reserved |= {"indexes", "inspect_indexes", "insert_many", "save_many"}
+        reserved |= {"indexes", "inspect_indexes", "insert_many", "save_many", "upsert_many"}
         if clash := reserved & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: reserved names {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
@@ -232,6 +233,19 @@ class Model(Embedded):
         from .query import insert_many
 
         return await insert_many(cls, data, internal, using)
+
+    @classmethod
+    async def upsert_many(
+        cls, upserts: Iterable[Upsert[Self]], /, *, using: OdeemContext | None = None
+    ) -> UpsertManyResult:
+        """Send at once many upserts, each made with `update()...or_insert()`.
+
+        All are compiled before anything is sent. If MongoDB rejects some the others are written,
+        and `PartialWriteError` tells which is which.
+        """
+        from .upsert import upsert_many
+
+        return await upsert_many(cls, upserts, using)
 
     @classmethod
     def indexes(cls) -> Iterable[Index]:

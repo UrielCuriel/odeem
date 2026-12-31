@@ -57,6 +57,10 @@ _MANAGED: dict[type[Marker], Managed] = {
 }
 
 
+RESERVED_NAME = "__odeem_new"
+"""BSON name that no model can declare: an upsert recognises with it the document it inserts."""
+
+
 def unwrap(tp: Any) -> tuple[Any, tuple[Any, ...]]:
     """Strip `Attr`, `Annotated` and `type` aliases; return the base type and metadata."""
     metadata: tuple[Any, ...] = ()
@@ -494,6 +498,8 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     names = [m.name for m in markers if isinstance(m, BsonName)]
     if names and (not names[0] or names[0].startswith("$") or "." in names[0]):
         raise InvalidModelError(f"{where}: invalid BSON name")
+    if RESERVED_NAME in (name, *names):
+        raise InvalidModelError(f"{where}: Odeem reserves the BSON name {RESERVED_NAME!r}")
     identity = issubclass(model, Model) and name == "id"
     if identity and names:
         raise InvalidModelError(f"{where}: the identity is always stored as _id")

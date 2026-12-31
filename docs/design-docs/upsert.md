@@ -4,7 +4,7 @@ description: Change a document, or create it if it does not exist, with a single
 author: Claude, for Uriel
 created: 2026-12-29
 updated: 2026-12-31
-status: Ready for Implementation
+status: Implemented
 tags:
   - writes
 ---
@@ -12,6 +12,7 @@ tags:
 # Upsert
 
 - Approved by Uriel (2026-12-31), `upsert_many()` included
+- Evidence: `packages/odeem/tests/test_upsert.py`, against MongoDB 6, 7 and 8
 
 ## 🎯 Objective
 
@@ -153,22 +154,23 @@ as `"$name"`, or a dictionary with keys that look like operators, is stored as i
 Odeem, with paths that come from the model.
 
 **Where a pipeline behaves differently** from the normal operators, Odeem makes it fail like them: adding to `null`, which
-would leave `null`, and changing a field inside an embedded model that is `null`, which would replace it.
+would leave `null`, and changing a field inside an embedded model that is `null`, which would replace it. The same goes for
+adding to a date, and for a sum over 64 bits, which would become a float. The error names the model and the fields. One
+difference remains: removing a field inside what is stored as a list is an error, and the normal operators ignore it.
 
 ### With the conditions of partial updates
 
-The design of [partial updates](https://github.com/UrielCuriel/odeem/pull/58), not approved yet, adds conditions to the
-filter: that `inc()` stays within the limits of the field, and that an embedded model exists. An upsert cannot carry them.
+[Partial updates](partial-updates.md) add conditions to the filter: that `inc()` stays within the limits of the field, and
+that an embedded model exists. An upsert cannot carry them.
 A document that exists and fails one would not be found, so MongoDB would try to insert it, and the limit is written with
 `$expr`, which MongoDB does not accept in the filter of an upsert (checked on 6 and 8).
 
-If that design is approved, an upsert follows it with one difference: whatever needs a condition is an error when it
-compiles. So a document that exists is never taken as missing, and no refusal can look like a duplicate key.
+An upsert follows the same rules with one difference: whatever needs a condition is an error when it compiles. So a document that exists is never taken as missing, and no refusal can look like a duplicate key.
 
 | In an upsert | Result |
 | --- | --- |
 | `inc()` that cannot leave the limits | Allowed |
-| `inc()` towards a limit, without `limits=` or with `"check"` | Error when it compiles |
+| `inc()` towards a limit without `limits=`, and any `limits="check"` | Error when it compiles |
 | `inc()` towards a limit, with `limits="ignore"` | Allowed: only the operand is checked if the document exists |
 | A change inside an embedded model that may be absent and would be left incomplete | Error when it compiles: set it whole |
 | Get or create, without changes | Allowed: there is nothing to check |
@@ -198,18 +200,18 @@ ones were rejected.
 - `inc()` never loses the creation value: a counter created at 1000 and incremented by 1 is stored as 1001. If the document
   exists and lacks the field, it counts from 0, as in a normal `update()`. If it holds `null`, there is an error.
 - The document that would be created is validated with the changes applied: a creation value plus `inc()` that breaks a
-  constraint is an error. When the document exists, `inc()` has the guarantees of `update()`: today it checks its operand and
-  not the result, and with the design of partial updates, what the table above says.
+  constraint is an error. When the document exists, what the table above says applies.
 - All the errors above happen before sending, and name the model and the field, never the value.
 - If another process creates the document just before, the call changes it instead of failing. Inside a transaction that
   is not possible, because MongoDB aborts it, and the duplicate key error is raised.
-- Only that case is tried again, once. A duplicate key in another unique index is an error, and nothing was written.
+- A duplicate key is tried again once, and never more. If another process created the document, it is there now. If the
+  duplicate is in another unique index, the same error comes back, and nothing was written. The error itself does not tell
+  them apart: MongoDB names one index, and a document created just before may repeat several.
 - If the connection drops, the driver's error is raised and it is not known whether the change was applied. Odeem does not
   repeat it, because `inc()` could count twice.
 - `one_and_return()` reads the document after writing it. If a stored document does not fit the model, the validation error
   says that the change was written, so that nobody repeats it. `one()` does not read it.
-- In a document that exists, a change inside an embedded model behaves as in `update()` today. With the design of partial
-  updates, one that could leave it incomplete is an error when it compiles.
+- A change inside an embedded model that could leave it incomplete, in a document that exists, is an error when it compiles.
 - If the key belongs to a document of another type in the same collection, there is an error: it is neither changed nor
   converted.
 - All the upserts of one request use the same key, such as the email, and two with the same value are rejected: the result
@@ -237,22 +239,21 @@ ones were rejected.
 
 ## 📈 Performance
 
-There is a prototype, written before this document, in [PR 34](https://github.com/UrielCuriel/odeem/pull/34). It is on
-hold, and will be adjusted or discarded according to what is approved here. Its measurements, against MongoDB 8 on the
-same machine:
+Medians against MongoDB 8 on the same machine, with a document of eight fields and a contract to create it:
 
 | | PyMongo + Pydantic | Odeem | Beanie 2.4.0 |
 | --- | --- | --- | --- |
-| One that exists, CPU / total in ms | 0.54 / 1.93 | 0.67 / 2.01 | 0.61 / 1.93 |
-| One that is created, CPU / total in ms | 0.55 / 1.91 | 0.69 / 2.03 | 1.35 / 3.08 |
-| 1000 together that are created, CPU / total in ms | 13 / 61 | 53 / 101 | not offered |
+| One that exists, CPU / total in ms | 0.39 / 1.20 | 0.50 / 1.38 | 0.42 / 1.24 |
+| One that is created, CPU / total in ms | 0.37 / 1.16 | 0.51 / 1.43 | 0.94 / 2.00 |
+| 1000 together that exist, CPU / total in ms | 11 / 47 | 50 / 84 | not offered |
+| 1000 together that are created, CPU / total in ms | 12 / 53 | 50 / 91 | not offered |
 
-A counter that does not start at 0 was tried with a throwaway script, on MongoDB 6 and 8. With 400 simultaneous calls on
-one key there was a single document and 400 consecutive numbers. The reserved field was tried the same way: a stored
-document with only its identity was not taken as new, unknown fields were kept, and texts and dictionaries with `$` were
-stored as they are. It costs about 0.1 ms more per call than the normal
-operators (total median, MongoDB 8: 0.67 to 0.70 ms against 0.56 to 0.61 when creating). Trying the update and then
-inserting took 0.77 to 0.97 ms when creating, with two commands. Only those counters pay it.
+- **The goal for one operation, 25 % of CPU over PyMongo, is not met by a little.** Repeated runs gave from 24 to 30 %, in
+  the worst moments 36 %. It is about 0.1 ms per call: building the entity from the contract, compiling, and entering the
+  context. `insert()` spends about 15 %.
+- A counter that does not start at 0 takes 0.41 ms of CPU, against 0.29 with a pipeline written by hand that checks nothing.
+  Only those counters pay it.
+- Reads and the other writes are not touched.
 
 ---
 
