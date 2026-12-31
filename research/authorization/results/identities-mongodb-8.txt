@@ -1,0 +1,49 @@
+# 1. The table of models, tried with PyMongo directly, without Odeem
+runtime    products   find+insert+update   as expected
+runtime    audit_log  find+insert          as expected
+runtime    reports    find                 as expected
+runtime    payments   find+insert+update   as expected
+reporting  products   find                 as expected
+reporting  audit_log  nothing              as expected
+reporting  reports    find                 as expected
+reporting  payments   find                 as expected
+
+# 2. An append-only log, in the same transaction as the change it records
+documents in the log: 2
+update through Odeem: rejected by MongoDB
+delete through Odeem: rejected by MongoDB
+update                     declared access: rejected by MongoDB    readWrite: ALLOWED
+replace                    declared access: rejected by MongoDB    readWrite: ALLOWED
+$merge over it             declared access: rejected by MongoDB    readWrite: ALLOWED
+delete                     declared access: rejected by MongoDB    readWrite: ALLOWED
+expire with a TTL index    declared access: rejected by MongoDB    readWrite: ALLOWED
+rename                     declared access: rejected by MongoDB    readWrite: ALLOWED
+drop                       declared access: rejected by MongoDB    readWrite: ALLOWED
+
+# 3. Is `remove` the only way to delete? A user with find, insert and createIndex
+delete: rejected by MongoDB
+documents left after a TTL index: 0
+
+# 4. Identities stay apart, and never change inside a transaction
+40 tasks at once, mixed up: False
+using= another identity: ContextMismatchError (code None)
+another identity in a transaction: TransactionError
+write from reporting, nested in runtime: rejected by MongoDB
+
+# 5. A client without credentials on a server that asks for them
+users: [] | find: rejected by MongoDB
+
+# 6. What the deployment identities use
+create_indexes() | with exactly this: ALLOWED
+    (whole database) listCollections
+    products createIndex+listIndexes
+migrate() | with exactly this: ALLOWED
+    odeem_migrations find+insert+update
+    odeem_migrations_lock find+insert+update
+    products dropIndex+find+listIndexes+update
+inspect_migrations() | with exactly this: ALLOWED
+    odeem_migrations find
+
+# 7. Cost of comparing with the declaration before each operation
+nothing declared 9 ns
+declared 42 ns

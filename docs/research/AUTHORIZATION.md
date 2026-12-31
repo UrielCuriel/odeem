@@ -1,31 +1,34 @@
 ---
 title: "Odeem: Research on authorization awareness and least privilege"
-date: 2026-12-30
+date: 2026-12-31
 status: Proposed
 ---
 
 # Authorization awareness and least-privilege execution
 
-Uriel proposed the feature by its name: *Native Authorization Awareness & Least-Privilege Execution*. This document asks
-whether it is viable, who has it already and what it would cost. What to build, if anything, is in the
-[design doc](../design-docs/least-privilege.md).
+This document asks whether *Native Authorization Awareness & Least-Privilege Execution* is viable, who has it already and
+what it costs. The proposal is in the [design doc](../design-docs/least-privilege.md).
+
+Uriel fixed its limits on 2026-12-31: Odeem uses MongoDB's own access control through a context per identity, and does not
+define or replace roles.
 
 ## Answer
 
-The name covers four different things. They do not deserve the same answer.
+| Part | Viable | Who has it |
+| --- | --- | --- |
+| A context per identity, each with its client | Yes. It works today, and MongoDB holds the line | Rails and Shackles recommend it for SQL. Mongoid can change client by block |
+| Declaring what each identity does with each model | Yes, about 40 ns per operation | Not found in the ODMs examined |
+| Comparing it with the real privileges | Yes, one command of about 1 ms | Data connectors do, looking for what is missing. No ODM examined |
+| Separating requests from indexes and migrations | Yes. Odeem needs nothing when it starts | Shackles separates migrations. Beanie and Mongoose ask for more at startup |
+| Permissions by user, document or field | No, in MongoDB | Out of the proposal |
 
-| Part | What it means | Viable | Someone has it | Recommendation |
-| --- | --- | --- | --- | --- |
-| A. Awareness | Compare what the program needs from MongoDB with what its user may do | Yes, one command | Connectors do; no ODM examined does | Worth it, outside the core |
-| B. Derived role | Write the smallest MongoDB role from the models and the declared use | Yes, exactly, per collection | Not found for MongoDB. Encore and IAM Policy Autopilot do it for other systems | Worth it, together with A |
-| C. Least-privilege execution | Run each operation with an identity that can do only that | Yes, by context. Not automatically | Nobody examined does it automatically | Document it; do not automate it |
-| D. Application authorization | Which user or tenant may see which document or field | Only in the application: MongoDB has no row-level security | ZenStack, CASL, Parse, filters of MikroORM and EF Core | Not in Odeem |
-
-- **No ODM examined has A or B, and they are cheap.** They add nothing to a read or a write. Odeem is in a good position:
-  its operations are few, typed and explicit, so what each one needs is a short table that can be tested.
-- **They do not make anything faster**, and MongoDB already rejects what a role does not allow. What they give is that
-  writing the right role stops being guesswork, and that an excess of privileges becomes visible.
-- **A useful part costs almost nothing:** the table of the next section, in the user guide.
+- **The strong part is that the barrier is real.** With the right user, the server rejected all the attempts to alter an audit
+  log, also with PyMongo and without Odeem. With `readWrite` it accepted all of them.
+- **The architecture of Odeem fits.** Models do not hold a connection, so the same model works with several identities at once.
+  In Beanie 2 the class is bound to the last database that was initialized
+  ([R0](R0-COMPARISON.md), 4.3).
+- **It is not a performance improvement,** and it does not replace the rules of the application.
+- **It can be said that no ODM examined compares privileges.** It cannot be said that nobody separates identities.
 
 ## What each Odeem operation needs
 
@@ -87,15 +90,6 @@ with Odeem today, by declaring a model on the view:
 It separates programs, such as an API and a reporting job. It does not separate end users, because each would need its own
 MongoDB user and its own client.
 
-### Where a role is created
-
-Atlas [rolls back](https://www.mongodb.com/docs/atlas/security-add-mongodb-roles.md) roles that are not created with its
-own tools, and takes them as
-[`FIND@database.collection`](https://www.mongodb.com/docs/atlas/cli/v1.57/command/atlas-customdbroles-create/). All the
-actions in the table above [exist there](https://www.mongodb.com/docs/atlas/reference/custom-role-actions.md). So a library
-must write the role for a person to apply, in both formats, and not create it. Creating it would also need an
-administrator's credentials inside the program, which is the opposite of the goal.
-
 ## Who does something similar
 
 ### ODMs for MongoDB
@@ -106,7 +100,7 @@ The published packages were searched for the commands that any awareness needs: 
 Typegoose 13.6.0, Papr 17.1.1, Monguito 6.1.3, the MongoDB driver of MikroORM 7.2.17 or TypeORM 1.1.4. That proves
 absence in those versions, not in every ODM or plugin.
 
-### Awareness (A)
+### Comparing privileges
 
 | Tool | What it does | Lesson |
 | --- | --- | --- |
@@ -116,28 +110,28 @@ absence in those versions, not in every ODM or plugin.
 Both look for what is missing. Neither is described as reporting what is **left over**, which is what least privilege is
 about.
 
-### Derived permissions (B)
+### An identity per responsibility
 
-| Tool | Source | Precision |
+| Tool | What it does | What it teaches |
 | --- | --- | --- |
-| [Encore](https://encore.dev/docs/platform/infrastructure/iam.md) | Its parser reads the code at each deploy | Object storage per operation. In PostgreSQL, a service that uses a database can read and write **every table** |
-| [IAM Policy Autopilot](https://aws.amazon.com/blogs/aws/simplify-iam-policy-creation-with-iam-policy-autopilot-a-new-open-source-mcp-server-for-builders) | Static analysis of AWS SDK calls | Prefers that the program works to the minimum; asks for a review |
-| [Oracle Privilege Analysis](https://www.oracle.com/a/tech/docs/dbsec/pa/faq-pa-19c.pdf) | Records what is used | Warns that unused does not mean safe to revoke |
-| [Agent Least-Privilege Kit](https://dev.to/leandrocaladoapiglitch/agent-least-privilege-kit-grants-from-the-sql-your-ai-agent-actually-ran-4epf) | The SQL that ran, from logs | A monthly job is missing from last week's log |
-| [Prisma](https://www.prisma.io/docs/orm/contract-authoring/advanced-postgresql.md) | Declares row policies | It does not create roles or grants |
-| [Drizzle](https://orm.drizzle.team/docs/rls) | Declares roles and row policies | Its page on this does not mention grants |
-| [SQLAlchemy Declarative Extensions](https://sqlalchemy-declarative-extensions.readthedocs.io/en/stable/) | Roles and grants written by hand next to the models | The closest to what is proposed, for PostgreSQL |
+| [Rails](https://guides.rubyonrails.org/v7.2/active_record_multiple_databases.html) | `connected_to(role: :reading)`, and says that the replica's user should be another one that only reads | The idea is accepted. `prevent_writes` also refuses writes before the database |
+| [Shackles](https://www.rubydoc.info/gems/shackles/1.4.2/file/README.md) (Rails) | A `deploy` user for migrations and one with fewer permissions for the application | The same separation, presented as least privilege |
+| [Mongoid](https://www.mongodb.com/docs/mongoid/current/databases-collections/persistence-config/) | `with(client: :name)` changes the client in a block | The closest among ODMs. Its page does not mention users or permissions |
+| Beanie 2 | One database per class in the process | Two identities for one model do not fit |
 
-There are three possible sources for what a program needs:
+Rails can also choose the connection by the HTTP method. Its own guide calls that "relatively primitive", and it needs a
+delay so that users can read what they just wrote.
 
-1. **Reading the code.** Python is too dynamic: a model can arrive in a variable. It would be wrong without saying so.
-2. **Watching it run.** A PyMongo listener, without touching Odeem, gave the same answer as the trial in the 21 operations
-   ([`recorded_access.py`](../../research/authorization/recorded_access.py)). But it only knows what ran.
-3. **Declaring it.** Short, reviewable in a pull request and complete. It can go out of date.
+### Deriving the permissions from the program
 
-The best is to declare, and use what was seen in the tests to find what the declaration lacks.
+Discarded, because defining roles is MongoDB's responsibility. For reference,
+[Encore](https://encore.dev/docs/platform/infrastructure/iam.md) and
+[IAM Policy Autopilot](https://aws.amazon.com/blogs/aws/simplify-iam-policy-creation-with-iam-policy-autopilot-a-new-open-source-mcp-server-for-builders)
+do it by reading the code, and
+[Oracle Privilege Analysis](https://www.oracle.com/a/tech/docs/dbsec/pa/faq-pa-19c.pdf) by recording what is used. The last
+two warn that their result must be reviewed.
 
-### Application authorization (D)
+### Application authorization
 
 | Tool | How | Where it leaks or stops |
 | --- | --- | --- |
@@ -159,43 +153,50 @@ What Odeem has is enough to build it explicitly: a policy that returns an expres
 [`odeem-filters`](../design-docs/external-filters.md) with an allowlist for what clients may filter, contracts for what
 goes out, and a context per tenant database.
 
-## Running with the least privilege (C)
+## One identity per responsibility, tried
 
-It works today, because the context already carries the client:
+With [`identities.py`](../../research/authorization/identities.py). The behaviour is the same on MongoDB 8.3.18 and 6.0.28.
 
-```python
-reading = OdeemContext(AsyncMongoClient(READER_URI)["shop"])
-writing = OdeemContext(AsyncMongoClient(WRITER_URI)["shop"])
+**The table of models.** `runtime` could do exactly this, and `reporting` only read. It was tried with PyMongo directly.
 
-async with reading:
-    orders = await Order.find().to_list()
-```
+| Model | Read | Insert | Update | Delete |
+| --- | --- | --- | --- | --- |
+| Product | Yes | Yes | Yes | Rejected |
+| AuditLog | Yes | Yes | Rejected | Rejected |
+| Report | Yes | Rejected | Rejected | Rejected |
+| Payment | Yes | Yes | Yes | Rejected |
 
-Choosing the identity automatically for each operation was considered and discarded:
+**An audit log.** A change and its record were written in one transaction. Then the first record was attacked:
 
-- A block with reads and writes could not be a transaction, because two clients cannot share a session.
-- Two clients do not share sessions, so reading what was just written would no longer be guaranteed on a secondary.
-- It multiplies connections.
-- The program would hold every credential anyway. If someone takes control of it, nothing has been protected.
-- It hides which target is used, against [ADR-0005](../adr/0005-execution-context.md).
+| Attempt | Only `find` and `insert` | `readWrite` |
+| --- | --- | --- |
+| Update, or replace | Rejected | Allowed |
+| Overwrite it with `$merge` | Rejected | Allowed |
+| Delete | Rejected | Allowed |
+| Create a TTL index | Rejected | Allowed |
+| Rename, or drop the collection | Rejected | Allowed |
 
-What does protect is that **each process** has only its credential: the API, the reporting job and the migrations. That is
-also what the [OWASP guide](https://cheatsheetseries.owasp.org/cheatsheets/Database_Security_Cheat_Sheet.html) asks for:
-only the needed privileges, and a separate account that only reads for reports and AI agents.
+**`remove` is not the only way to delete.** A user with `find`, `insert` and `createIndex` could not delete, but created a TTL
+index and MongoDB emptied the log. So comparing only the four basic actions would give false confidence.
 
-A check inside the process before each operation would cost about 25 ns, but MongoDB already does it, and does it right when
-the role changes. It would only repeat the answer, possibly an old one.
+**Identities do not mix.** Forty tasks at once, with two identities, each kept its own. Inside `runtime`, `using=reporting`
+raises `ContextMismatchError`. Opening another context in a transaction raises `TransactionError`. Odeem already does both.
 
-## Costs and risks of A and B
+**Deployment.** What it used was recorded, and then it was repeated with a user that had exactly that:
 
-- **Performance:** nothing per operation. One command when someone asks.
-- **Maintenance:** each new operation needs its row and its test. Upsert and aggregations are being designed and will add
-  some: an upsert also needs `insert`, and a stage that reads another collection needs `find` there.
-- **Tests:** they need a MongoDB with access control. CI does not have one today.
-- **False confidence:** a minimal role limits the damage of an error or a leaked credential. It does not decide what each
-  end user may see. The documentation must say so.
-- **Models that share a collection** (`Kind()`) share privileges: allowing one allows all of them.
-- **What bypasses Odeem,** such as PyMongo used directly, is not in the declaration.
+| Function | Needs |
+| --- | --- |
+| `create_indexes()`, after `inspect_indexes()` | `createIndex` and `listIndexes` on the collection, `listCollections` on the database |
+| `migrate()` | `find`, `insert` and `update` on `odeem_migrations` and `odeem_migrations_lock`, and what its steps do. Adding a field: `find` and `update`. Removing an index: `listIndexes` and `dropIndex` |
+| `inspect_migrations()` | `find` on `odeem_migrations` |
+
+**Without a user.** `connectionStatus` answers the same, empty, on a server without access control and for a client without
+credentials on a server that has it. In the first everything is allowed, and in the second nothing is. The answer alone does
+not tell them apart.
+
+**Checking before each operation** costs 42 ns with a declaration and 9 ns without one, measured apart from an operation. It
+does not repeat MongoDB's check: it compares with what was declared, so it also warns where the server has no access
+control.
 
 ## Not checked
 
@@ -203,7 +204,7 @@ the role changes. It would only repeat the answer, possibly an old one.
   [supported](https://learn.microsoft.com/en-us/azure/documentdb/compatibility-query-language), and AWS
   [offers roles by collection](https://aws.amazon.com/blogs/database/introducing-amazon-documentdb-with-mongodb-compatibility-user-defined-roles-for-access-control);
   neither was tried.
-- What each migration command needs. It must be measured before a role for deployments is offered.
+- The other steps of migrations, `revert()` and seeds.
 - Real demand. No user has asked for this, and no search was made for requests in other ODMs.
 - Encryption in the client (CSFLE and Queryable Encryption), which protects fields even from the database administrator. It
   is another feature.
@@ -213,7 +214,7 @@ the role changes. It would only repeat the answer, possibly an old one.
 ```bash
 openssl rand -base64 300 > /tmp/key && chmod 400 /tmp/key && sudo chown 999:999 /tmp/key
 docker run -d --name odeem-auth -p 127.0.0.1:27217:27017 -v /tmp/key:/key:ro \
-  mongo:8 --replSet rs0 --bind_ip_all --auth --keyFile /key
+  mongo:8 --replSet rs0 --bind_ip_all --auth --keyFile /key --setParameter ttlMonitorSleepSecs=1
 docker exec odeem-auth mongosh --quiet --eval \
   'rs.initiate({_id:"rs0",members:[{_id:0,host:"localhost:27017"}]})'
 docker exec odeem-auth mongosh --quiet admin --eval \
@@ -223,7 +224,8 @@ export ODEEM_AUTH_ADMIN='mongodb://root:root@127.0.0.1:27217/?directConnection=t
 uv run python research/authorization/minimal_privileges.py
 uv run python research/authorization/recorded_access.py
 uv run python research/authorization/server_behaviour.py
+uv run python research/authorization/identities.py
 ```
 
-The scripts create and delete users and roles whose names start with `t_` and `p_`, and two databases: use a disposable
+The scripts create and delete users and roles whose names start with `t_`, `p_` and `i_`, and three databases: use a disposable
 server. The output of these runs is in `research/authorization/results/`, with the long server messages cut.
