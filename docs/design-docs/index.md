@@ -42,6 +42,7 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [External filters](external-filters.md) | Implemented |
 | [Framework adapters](adapters.md) | Implemented |
 | [Bulk writes](bulk-writes.md) | Implemented |
+| [Background tasks](tasks.md) | In Review |
 | [Discriminated unions of embedded models](discriminated-unions.md) | Implemented |
 | [Inheritance in one collection](inheritance.md) | Implemented |
 | [Unknown kinds in the base model](unknown-kinds.md) | Implemented |
