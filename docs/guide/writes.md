@@ -20,6 +20,7 @@ from odeem import (
     UniqueIndex,
     UpdatedAt,
     default,
+    default_factory,
     omitted,
 )
 from odeem.errors import ConflictingUpdateError, PartialWriteError, RevisionConflictError
@@ -71,6 +72,7 @@ db = OdeemContext(client["guide"])
 | New data | `User.insert()` |
 | Many new documents | `User.insert_many()` |
 | A change that does not depend on reading first | `User.update()` |
+| One more item in a list, or one less | [`User.update()...push()`](#add-to-and-remove-from-a-list) |
 | A change, or a new document if there is none | `User.update()...or_insert()` |
 | An entity you read and modified | `user.save()` |
 | Many entities you read and modified | `User.save_many()` |
@@ -142,8 +144,9 @@ async with db:
 - `UpdatedAt()` and `Revision()` fields are updated too.
 - Writing inside an embedded model that is not stored does not match, unless the update gives all of its required fields.
   Otherwise half an embedded model would be stored, and the document could not be read.
-- To change something inside a list or a dict, or inside an embedded model whose field has a validator, assign the whole
-  field. An update that writes inside them is rejected.
+- To change something inside a dict or inside the items of a list, or inside an embedded model whose field has a
+  validator, assign the whole field. An update that writes inside them is rejected. To add or remove items, see
+  [below](#add-to-and-remove-from-a-list).
 
 An increment is added in MongoDB, so Odeem does not know the result. If it can go past a limit of the field, `inc()` asks
 what to do:
@@ -188,6 +191,52 @@ async with db:
     assert after is not None
     print(after.name, after.logins)  # Ada Lovelace 2
 ```
+
+## Add to and remove from a list
+
+`push()`, `add_to_set()` and `pull()` change a list in MongoDB, without reading it or sending it whole. Two processes that
+add to the same list at once both succeed, while with `save()` or `set()` the last one would erase the item of the other:
+
+```python
+class Order(Model, collection="orders"):
+    id: Attr[str]
+    tags: Attr[list[str]] = default_factory(list[str])
+    seats: Attr[Annotated[list[str], Field(max_length=2)]] = default_factory(list[str])
+
+
+async with db:
+    await Order.insert(Order(id="a"))
+    order = Order.update().where(Order.id.eq("a"))
+    await order.push(Order.tags, "new").one()
+    await order.add_to_set(Order.tags, "new").one()
+    print((await Order.find().where(Order.id.eq("a")).one()).tags)  # ['new']
+    await order.pull(Order.tags, "new").one()
+    print((await Order.find().where(Order.id.eq("a")).one()).tags)  # []
+```
+
+- `push()` adds the item at the end, `add_to_set()` only if no item is equal, and `pull()` removes every item that is
+  equal. The item is validated like any other value.
+- They work on `list[X]` and `tuple[X, ...]`. A `set` is assigned whole, because it is stored in a fixed order.
+- **An embedded model is equal only if it is stored with the same fields, in the same order.** An item written before its
+  model got a new field is not equal to the same item built today: `pull()` does not remove it, and `add_to_set()` adds
+  it again. Texts follow the collation of the collection, if it has one.
+- A missing list starts empty, and not from the default of the model.
+- If the field stores `null`, MongoDB raises an error. Start it first with `where(..., field.eq(None)).set(field, [])`. With
+  `many()`, the documents before that one stay changed: leave it out with `where(..., field.ne(None))`.
+- `modified` is 1 even if the item was already there when the model has `UpdatedAt()` or `Revision()`. To know, or to leave
+  the document as it is, add `~Order.tags.contains("new")` to `where()`, and look at `matched`.
+- An upsert only accepts `push()` and `add_to_set()`, and only if the list is empty in the document to insert.
+
+If the change can break `max_length` or `min_length`, `limits` says what to do, as in `inc()`:
+
+```python
+async with db:
+    await order.set(Order.seats, ["Ada"]).one()
+    print((await order.push(Order.seats, "Alan", limits="check").one()).matched)  # 1
+    print((await order.push(Order.seats, "Grace", limits="check").one()).matched)  # 0
+```
+
+If the list has a validator of its own, only `limits="ignore"` is accepted. The rules of each item are always checked.
 
 ## Update or insert
 

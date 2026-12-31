@@ -14,7 +14,9 @@ tags:
 - Approved by Uriel (2026-12-31), with the recommended answers
 - Requested in [issue 83](https://github.com/UrielCuriel/odeem/issues/83)
 - Builds on [partial updates](partial-updates.md), whose guarantee and `limits=` it keeps
-- Evidence: prototypes of the commands and of the signatures, on MongoDB 6.0, 7.0 and 8.3. The feature is not written
+- Evidence: prototypes of the commands and of the signatures, on MongoDB 6.0, 7.0 and 8.3. The tests of the code
+  are in `packages/odeem/tests/test_lists.py`
+- State: `push()`, `add_to_set()` and `pull()` are written. `pull_where()` is not, and comes in the next pull request
 
 ## Problem
 

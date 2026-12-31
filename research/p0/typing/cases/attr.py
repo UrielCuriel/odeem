@@ -31,6 +31,10 @@ class Author(Embedded):
     name: Attr[str]
 
 
+class Editor(Embedded):
+    alias: Attr[str]
+
+
 class Note(Model, collection="notes"):
     id: Attr[Annotated[Id, Generated()]]
     title: Attr[str]
@@ -38,10 +42,15 @@ class Note(Model, collection="notes"):
     subtitle: Attr[str | None] = default(None)
     tags: Attr[list[str]] = default_factory(list[str])
     author: Attr[Author | None] = default(None)
+    authors: Attr[list[Author | Editor]] = default_factory(list[Author | Editor])
+    aliases: Attr[list[str] | None] = default(None)
+    route: Attr[tuple[str, ...]] = default(())
+    readers: Attr[set[str]] = default_factory(set[str])
 
 
 class Other(Model):
     id: Attr[str]
+    tags: Attr[list[str]] = default_factory(list[str])
     title: Attr[str]
 
 
@@ -171,6 +180,16 @@ def selector() -> None:
     Note.title.in_([1])  # error: S04
     Note.update().set(Note.title, 1)  # error: S04
     Note.update().inc(Note.title, 1)  # error: S04
+    Note.update().push(Note.tags, "a").add_to_set(Note.route, "a")  # ok: S02 item
+    Note.update().pull(Note.aliases, "a", limits="check")  # ok: S02 item
+    Note.update().push(Note.authors, Author(name="a"))  # ok: S02 item
+    Note.update().push(Note.tags, 1)  # error: S04 item
+    Note.update().push(Note.tags, ["a"])  # error: S04 item
+    Note.update().add_to_set(Note.aliases, None)  # error: S04 item
+    Note.update().pull(Note.authors, "a")  # error: S04 item
+    Note.update().add_to_set(Note.readers, "a")  # error: S04 item
+    Note.update().push(Note.title, "a")  # error: S04 item
+    Note.update().push(Other.tags, "a")  # error: S04 item
     Note.find().where(Other.title.eq("x"))  # error: S05
     Note.find().sort(Other.title.asc())  # error: S05
     Note.update().set(Other.title, "x")  # error: S05

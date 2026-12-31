@@ -21,7 +21,7 @@ from .meta import Step, is_union, metadata, unwrap
 from .model import Embedded
 
 type Limits = Literal["check", "ignore"]
-"""What to do with an increment that can take a number out of the limits of its field."""
+"""What to do with a change that can take a number, or the length of a list, out of its limits."""
 
 type _Bound = tuple[Literal["$gte", "$gt", "$lte", "$lt"], Any]
 
@@ -50,14 +50,22 @@ def _bound(mark: Any) -> _Bound | None:
             return None
 
 
-def _marks(marks: Iterable[Any]) -> Iterable[Any]:
+def flat_marks(marks: Iterable[Any]) -> Iterable[Any]:
+    """Every mark of an `Annotated`, those inside `Field()` and in groups included."""
     for mark in marks:
         if isinstance(mark, FieldInfo):
-            yield from _marks(mark.metadata)
+            yield from flat_marks(mark.metadata)
         elif isinstance(mark, GroupedMetadata):
-            yield from _marks(mark)
+            yield from flat_marks(mark)
         else:
             yield mark
+
+
+def restricts(mark: Any) -> bool:
+    """Whether a mark can reject a value. Descriptions and the like do not limit it."""
+    return not isinstance(mark, (Strict, PlainSerializer, WrapSerializer)) and (
+        isinstance(mark, BaseMetadata) or hasattr(mark, "__get_pydantic_core_schema__")
+    )
 
 
 @cache
@@ -68,16 +76,13 @@ def _rules(model: type[Embedded], name: str) -> _Rules:
     tp: Any = metadata(model)[name].validation_type
     while True:
         base, marks = unwrap(tp)
-        for mark in _marks(marks):
+        for mark in flat_marks(marks):
             if bound := _bound(mark):
                 bounds.append(bound)
             elif isinstance(mark, AllowInfNan):
                 infinite = mark.allow_inf_nan
-            elif not isinstance(mark, (Strict, PlainSerializer, WrapSerializer)):
-                # Descriptions and the like do not limit the value.
-                other |= isinstance(mark, BaseMetadata) or hasattr(
-                    mark, "__get_pydantic_core_schema__"
-                )
+            else:
+                other |= restricts(mark)
         if not is_union(base):
             break
         inner = [option for option in get_args(base) if option is not type(None)]
@@ -110,10 +115,15 @@ def _stays_within(bounds: tuple[_Bound, ...], value: Any, found: list[Step]) -> 
         if op in towards:
             return False
     for step in found:
-        if _may_be_absent(step):
+        if may_be_absent(step):
             # A field that is not stored starts from zero.
             return all(_meets(value, bound) for bound in bounds)
     return True
+
+
+def limits_value(ref: FieldRef[Any, Any], limits: Any) -> None:
+    if limits not in (None, "check", "ignore"):
+        raise InvalidQueryError(f'{ref}: limits must be "check" or "ignore"')
 
 
 def increment_condition(
@@ -124,10 +134,9 @@ def increment_condition(
     limits: Limits | None,
 ) -> dict[str, Any] | None:
     """Condition so that the sum is still valid, or `None` if it needs none."""
+    limits_value(ref, limits)
     if limits == "ignore":
         return None
-    if limits not in (None, "check"):
-        raise InvalidQueryError(f'{ref}: limits must be "check" or "ignore"')
     leaf = found[-1]
     rules = _rules(leaf.owners[0], leaf.field.name)
     if rules.other:
@@ -156,7 +165,8 @@ def increment_condition(
     return {"$expr": {"$let": {"vars": {"sum": total}, "in": {"$and": conditions}}}}
 
 
-def _may_be_absent(step: Step) -> bool:
+def may_be_absent(step: Step) -> bool:
+    """Whether a valid document may not have the field."""
     if len(step.owners) == 1:
         return step.field.has_default
     return any(metadata(model)[step.field.name].has_default for model in step.owners)
@@ -165,7 +175,7 @@ def _may_be_absent(step: Step) -> bool:
 def parent_conditions(written: list[list[Step]]) -> list[dict[str, Any]]:
     """Conditions so that writing inside an embedded model does not create an incomplete one."""
     for found in written:
-        if any([_may_be_absent(step) for step in found[:-1]]):
+        if any([may_be_absent(step) for step in found[:-1]]):
             break
     else:
         return []
@@ -178,7 +188,7 @@ def parent_conditions(written: list[list[Step]]) -> list[dict[str, Any]]:
             inside.setdefault(path, set()).add(following.field.bson_name)
             # With a union, the condition on its discriminator is enough.
             if step.field.embedded is not None and step.field.variants is None:
-                if _may_be_absent(step):
+                if may_be_absent(step):
                     doubtful[path] = step.field.embedded
             path += "."
     return [

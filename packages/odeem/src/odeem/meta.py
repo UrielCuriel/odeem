@@ -712,11 +712,11 @@ def nest(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> FieldRef[Any, 
     return FieldRef(outer.model, (*outer.path, *inner.path), (*outer.variants, *chosen, *later))
 
 
-def _relax(tp: Any) -> Any:
+def relax(tp: Any) -> Any:
     """Drop value constraints and keep what defines the type."""
     base, meta = unwrap(tp)
     if is_union(base):
-        base = Union[tuple(_relax(a) for a in get_args(base))]  # noqa: UP007 - dynamic union
+        base = Union[tuple(relax(a) for a in get_args(base))]  # noqa: UP007 - dynamic union
     keep = tuple(
         m
         for m in meta
@@ -750,7 +750,7 @@ def operand_type(model: type[Embedded], name: str, item: bool = False) -> Any:
         if get_origin(base) is not list:
             raise InvalidQueryError(f"{model.__name__}.{name} is not a list")
         tp = get_args(base)[0]
-    return _relax(tp)
+    return relax(tp)
 
 
 @cache
