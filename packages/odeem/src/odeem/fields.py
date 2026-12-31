@@ -246,8 +246,16 @@ class FieldRef[M, T]:
         """Equal to any of `values`."""
         return self._compare("$in", tuple(values))
 
-    def contains[E](self: FieldRef[M, list[E]], value: E) -> Expr[M]:
-        """The list contains `value`."""
+    @overload
+    def contains[E](self: FieldRef[M, list[E]], value: E) -> Expr[M]: ...
+    @overload
+    def contains[E](self: FieldRef[M, set[E]], value: E) -> Expr[M]: ...
+    @overload
+    def contains[E](self: FieldRef[M, frozenset[E]], value: E) -> Expr[M]: ...
+    @overload
+    def contains[E](self: FieldRef[M, tuple[E, ...]], value: E) -> Expr[M]: ...
+    def contains(self, value: Any) -> Expr[M]:
+        """The list, set or tuple contains `value`."""
         return Compare(self.model, "contains", self, value)
 
     def asc(self) -> Order[M]:

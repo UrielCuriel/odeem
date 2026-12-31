@@ -37,6 +37,9 @@ class Note(Model, collection="notes"):
     views: Attr[int] = default(0)
     subtitle: Attr[str | None] = default(None)
     tags: Attr[list[str]] = default_factory(list[str])
+    readers: Attr[set[str]] = default_factory(set[str])
+    editors: Attr[frozenset[str]] = default_factory(frozenset[str])
+    path: Attr[tuple[str, ...]] = default_factory(tuple[str, ...])
     author: Attr[Author | None] = default(None)
 
 
@@ -182,6 +185,12 @@ def nested() -> None:
     Note.author.at(Author.name).eq(1)  # error: S07 nested
     Note.tags.contains("a")  # ok: S07 list
     Note.tags.contains(1)  # error: S07 list
+    Note.readers.contains("a")  # ok: S07 set
+    Note.readers.contains(1)  # error: S07 set
+    Note.editors.contains("a")  # ok: S07 set
+    Note.path.contains("a")  # ok: S07 tuple
+    Note.path.contains(1)  # error: S07 tuple
+    Note.title.contains("a")  # error: S07 list
     Note.subtitle.eq(None)  # ok: S07 nullable
     Note.title.eq(None)  # error: S07 nullable
 
