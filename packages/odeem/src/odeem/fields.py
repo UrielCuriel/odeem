@@ -156,6 +156,14 @@ class Logical[M](Expr[M]):
 
 
 @dataclass(frozen=True, slots=True)
+class Matches[M](Expr[M]):
+    """One embedded value of `field` meets all of `items`. See `FieldRef.matches()`."""
+
+    field: FieldRef[M, Any]
+    items: tuple[Expr[Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Order[M]:
     """Sort order by a field, from `FieldRef.asc()` or `FieldRef.desc()`."""
 
@@ -198,6 +206,14 @@ class _Inside[E, U](Protocol):
     @property
     def model(self) -> type[E]: ...
     def eq(self, value: U) -> object: ...
+
+
+class _About[E](Protocol):
+    """An `Expr[X]` for any `X` that is part of `E`. Only type checkers use it."""
+
+    @property
+    def model(self) -> type[E]: ...
+    def __invert__(self) -> object: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,8 +262,16 @@ class FieldRef[M, T]:
         """Equal to any of `values`."""
         return self._compare("$in", tuple(values))
 
-    def contains[E](self: FieldRef[M, list[E]], value: E) -> Expr[M]:
-        """The list contains `value`."""
+    @overload
+    def contains[E](self: FieldRef[M, list[E]], value: E) -> Expr[M]: ...
+    @overload
+    def contains[E](self: FieldRef[M, set[E]], value: E) -> Expr[M]: ...
+    @overload
+    def contains[E](self: FieldRef[M, frozenset[E]], value: E) -> Expr[M]: ...
+    @overload
+    def contains[E](self: FieldRef[M, tuple[E, ...]], value: E) -> Expr[M]: ...
+    def contains(self, value: Any) -> Expr[M]:
+        """The list, set or tuple contains `value`."""
         return Compare(self.model, "contains", self, value)
 
     def asc(self) -> Order[M]:
@@ -273,6 +297,31 @@ class FieldRef[M, T]:
         from .meta import nest
 
         return nest(self, cast("FieldRef[Any, Any]", field))
+
+    @overload
+    def matches[E](
+        self: FieldRef[M, list[E]], condition: _About[E], /, *others: _About[E]
+    ) -> Expr[M]: ...
+    @overload
+    def matches[E](
+        self: FieldRef[M, E | None], condition: _About[E], /, *others: _About[E]
+    ) -> Expr[M]: ...
+    @overload
+    def matches[E](
+        self: FieldRef[M, E], condition: _About[E], /, *others: _About[E]
+    ) -> Expr[M]: ...
+    def matches(self, *conditions: Any) -> Expr[M]:
+        """One embedded value exists and meets every condition: in a list, the same item.
+
+        `Order.attempts.matches(Card.last4.eq("4242"), Card.amount.gt(990))`. In a union, it is
+        also of the variant that the conditions are about.
+        """
+        from .meta import place, subjects
+
+        if not conditions:
+            raise InvalidQueryError(f"{self}: matches() needs at least one condition")
+        place(self, subjects(conditions))
+        return Matches(self.model, self, conditions)
 
     # What follows declares the fields of a `Group`. mypy warns that a `FieldRef[M, None]` would
     # match two overloads with different results; no field has that type.

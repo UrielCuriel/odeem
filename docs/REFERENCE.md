@@ -95,6 +95,8 @@ Developer experience is judged by how much knowledge the developer has to keep i
 
 - External filters and a thin adapter for FastAPI.
 - Tools for schema evolution and migrations.
+- A task queue stored with the data ([design doc](design-docs/tasks.md)), also
+  [periodically](design-docs/periodic-tasks.md).
 - Generation of stubs or code to complement static analysis.
 - Additional support for aggregations, relations and other proven use cases.
 
@@ -103,7 +105,7 @@ Developer experience is judged by how much knowledge the developer has to keep i
 - A web framework, or a universal generator of APIs or admin panels.
 - Identity, authentication, general authorization and RBAC.
 - An MCP server, BI, notebooks and workflows.
-- A task queue of its own in the core. A future extension would need its own justification and design.
+- A task queue of its own in the core. It is an extension, `odeem-tasks`.
 - Abstracting several engines as an initial goal.
 - Identical compatibility with other ODMs.
 - A mandatory compiler or a mandatory native core.

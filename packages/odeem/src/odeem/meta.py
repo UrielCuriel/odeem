@@ -46,10 +46,12 @@ from .fields import (
     Attr,
     BsonName,
     CreatedAt,
+    Expr,
     FieldRef,
     Generated,
     Internal,
     Kind,
+    Logical,
     Marker,
     Revision,
     UniqueIndex,
@@ -797,6 +799,64 @@ def nest(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> FieldRef[Any, 
     return FieldRef(outer.model, (*outer.path, *inner.path), (*outer.variants, *chosen, *later))
 
 
+@dataclass(frozen=True, slots=True)
+class Place:
+    """Where the values that `FieldRef.matches()` looks at are stored."""
+
+    path: tuple[tuple[str, bool], ...]
+    """Every name, and whether it holds a list."""
+    models: tuple[type[Embedded], ...]
+    """The ones that the conditions are about: several only inside a union."""
+    kind: Mapping[str, Any] | None
+    """In a union, the condition on the discriminator that only those models meet."""
+
+
+def subjects(exprs: Iterable[Any]) -> frozenset[type[Any]]:
+    """Models that the expressions are about."""
+    found: set[type[Any]] = set()
+    for expr in exprs:
+        if not isinstance(expr, Expr):
+            raise InvalidQueryError("matches() only accepts Odeem field expressions")
+        found |= subjects(expr.items) if isinstance(expr, Logical) else {expr.model}
+    return frozenset(found)
+
+
+@cache
+def place(ref: FieldRef[Any, Any], about: frozenset[type[Any]]) -> Place:
+    """Where to look for the values of `ref` that conditions on the models `about` can match."""
+    found = steps(ref)
+    leaf = found[-1].field
+    for one in about:
+        if not any(issubclass(m, one) for m in leaf.embedded_models):
+            raise InvalidQueryError(f"{ref} does not contain {one.__name__}")
+    models = tuple(m for m in leaf.embedded_models if all(issubclass(m, one) for one in about))
+    if not models:
+        names = " and ".join(sorted(one.__name__ for one in about))
+        raise InvalidQueryError(f"{ref}: no value is {names} at once; join two matches() with |")
+    _require_path(ref, found[-1])
+    path: list[tuple[str, bool]] = []
+    for step in found:
+        in_list = _in_list(step.field.annotation)
+        if len(in_list) > 1:
+            raise InvalidQueryError(
+                f"{ref}: matches() cannot be used with {step.field.name!r}, which holds one "
+                "embedded model or a list of them"
+            )
+        path.append((step.field.bson_name, in_list.pop()))
+    kind = None
+    if (variants := leaf.variants) is not None:
+        kind = {variants.bson_name: variants.condition(models)}
+    return Place(tuple(path), models, kind)
+
+
+def _in_list(tp: Any) -> set[bool]:
+    """Whether the embedded models of the type are inside a list. Both, if it accepts either."""
+    base, _ = unwrap(tp)
+    if is_union(base):
+        return {found for option in options(base) for found in _in_list(option)}
+    return {not isinstance(base, type)} if embedded_models(base) else set()
+
+
 def _relax(tp: Any) -> Any:
     """Drop value constraints and keep what defines the type."""
     base, meta = unwrap(tp)
@@ -825,15 +885,19 @@ def write_adapter(model: type[Embedded], name: str) -> TypeAdapter[Any]:
 
 
 def operand_type(model: type[Embedded], name: str, item: bool = False) -> Any:
-    """Type of the values compared with the field, or with the items of a list, unconstrained."""
+    """Type of the values compared with the field, or with its items, unconstrained."""
     tp = metadata(model)[name].validation_type
     if item:
         base, _ = unwrap(tp)
         args = [a for a in get_args(base) if a is not type(None)]
         if is_union(base) and len(args) == 1:
             base, _ = unwrap(args[0])
-        if get_origin(base) is not list:
-            raise InvalidQueryError(f"{model.__name__}.{name} is not a list")
+        kind = get_origin(base)
+        same = kind is tuple and get_args(base)[1:] == (Ellipsis,)
+        if kind not in (list, set, frozenset) and not same:
+            raise InvalidQueryError(
+                f"{model.__name__}.{name} is not a list, a set or a tuple of one type"
+            )
         tp = get_args(base)[0]
     return _relax(tp)
 

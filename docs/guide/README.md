@@ -16,6 +16,7 @@ How to use Odeem, one topic per page. For installation and a complete first prog
 | [FastAPI](fastapi.md) | Use Odeem in an HTTP API (`odeem-adapters[fastapi]`) |
 | [Migrations](migrations.md) | Change stored documents and create indexes (`odeem-migrations`) |
 | [Seeds](seeds.md) | Add the data that must exist, everywhere or only to develop (`odeem-migrations`) |
+| [Background tasks](tasks.md) | Run work outside the request, stored with your data (`odeem-tasks`) |
 
 ## Running the examples
 
