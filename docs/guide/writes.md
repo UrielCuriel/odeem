@@ -98,6 +98,8 @@ async with db:
 
 - To write all or nothing, call it inside [`transaction()`](context.md).
 - If the connection is lost, the driver's error is raised as it is, and part of the documents may be written.
+- If those that were written did not reach the write concern you asked for, the error has a `WriteConcernError` as its
+  `__cause__`.
 - All the entities are in memory at once. Split a very large import into batches of a few thousand.
 
 ## Update

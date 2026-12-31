@@ -65,12 +65,15 @@ class UnknownFieldsError(OdeemError):
 
 
 class PartialWriteError(OdeemError):
-    """Some documents of a bulk write were rejected. The others were written."""
+    """Some documents of a bulk write were rejected. The others were written.
+
+    `__cause__` is a `WriteConcernError` if, in addition, those were not confirmed as asked.
+    """
 
     def __init__(self, message: str, *, written: Sequence[Any], failed: Mapping[int, Exception]):
         super().__init__(message)
         self.written = written
-        """Entities that were written. Empty in a transaction, which MongoDB aborts."""
+        """Entities that were written. In a transaction, they are only stored if it commits."""
         self.failed = failed
         """Error of each rejected document, by its position in what was passed."""
 

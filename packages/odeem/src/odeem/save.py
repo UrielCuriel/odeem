@@ -11,7 +11,7 @@ import bson
 from bson.raw_bson import RawBSONDocument
 from pydantic import ValidationError
 from pymongo import UpdateOne
-from pymongo.errors import ClientBulkWriteException, WriteError
+from pymongo.errors import ClientBulkWriteException, WriteConcernError, WriteError
 from pymongo.results import ClientBulkWriteResult
 
 from .codec import decode, embeds_one, encode, same_bson, unknown_paths, utc_ms
@@ -27,7 +27,7 @@ from .errors import (
 )
 from .meta import FieldMeta, kind_condition, metadata, require_kind
 from .model import Embedded, Model
-from .query import UpdateCommand, partial_write, write_errors
+from .query import UpdateCommand, partial_write, write_concern_error, write_errors
 from .state import Snapshot, kept_by, restore, snapshot_of
 
 type Document = dict[str, Any]
@@ -291,15 +291,16 @@ async def save_many[E: Model](
             return 0
         commands = {i: (type(entity), plan.command) for i, (entity, plan) in plans.items()}
         if await _reports_each_write(scope):
-            written, failed = await _send_together(scope, commands)
+            written, failed, unconfirmed = await _send_together(scope, commands)
         else:
             written, failed = await _send_in_turn(scope, commands)
+            unconfirmed = None
         for index in written:
             entity, plan = plans[index]
             _commit(entity, scope, plan.snapshot, plan.managed)
     if failed:
         saved = [plans[index][0] for index in written]
-        raise partial_write(model, len(plans), saved, failed)
+        raise partial_write(model, len(plans), saved, failed, unconfirmed) from unconfirmed
     return len(written)
 
 
@@ -337,7 +338,7 @@ async def _send_in_turn(
 
 async def _send_together(
     scope: Scope, commands: Mapping[int, tuple[type[Model], UpdateCommand]]
-) -> tuple[list[int], dict[int, Exception]]:
+) -> tuple[list[int], dict[int, Exception], WriteConcernError | None]:
     database = scope.context.database
     client = database.client
     # This command takes its options from the client, not from the database of the context.
@@ -352,6 +353,8 @@ async def _send_together(
     ]
     positions = list(commands)
     failed: dict[int, Exception] = {}
+    unconfirmed: WriteConcernError | None = None
+    driver_error: ClientBulkWriteException | None = None
     try:
         result: ClientBulkWriteResult | None = await client.bulk_write(
             operations,
@@ -364,11 +367,12 @@ async def _send_together(
         if error.error is not None:
             raise error.error from None
         failed = write_errors({positions[e["idx"]]: e for e in error.details["writeErrors"]})
-        if not failed:
+        unconfirmed = write_concern_error(error.details)
+        if not failed and unconfirmed is None:
             raise
-        if scope.session is not None:
-            return [], failed
-        result = error.partial_result
+        if scope.session is not None and failed:
+            return [], failed, None
+        result, driver_error = error.partial_result, error
     updates = result.update_results if result else {}
     written = [positions[i] for i, update in updates.items() if update.matched_count]
     if missed := [positions[i] for i, update in updates.items() if not update.matched_count]:
@@ -384,7 +388,9 @@ async def _send_together(
             if document and any(document.get(k) != v["$eq"] for k, v in own.items()):
                 document = None  # Another model of the collection has taken its identity.
             failed[index] = _mismatch(model, command.filter, document)
-    return sorted(written), dict(sorted(failed.items()))
+    if driver_error is not None and not failed:
+        raise driver_error  # Everything was stored, but not with the write concern asked for.
+    return sorted(written), dict(sorted(failed.items())), unconfirmed
 
 
 def _mismatch(
