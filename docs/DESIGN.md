@@ -547,6 +547,8 @@ Implementado en P3: [ADR-0010](adr/0010-guardado-por-instancia-y-revision.md).
 
 Campos como `created_at` y `updated_at` se materializan o actualizan en caminos compilados que correspondan a su semántica. Documentar inserción, upsert, update, replace y escritura bulk; los caminos no compatibles deben rechazarse o anunciar limitaciones antes de ejecutar. Usar una política consistente de UTC y precisión BSON.
 
+Escritura en bloque: [ADR-0015](adr/0015-escrituras-en-bloque.md), aceptado.
+
 Los hooks arbitrarios no se equiparan a reglas declarativas. Un hook registra qué operaciones cubre y si se ejecuta por documento o comando. No asumir que un hook aplicado a una instancia puede ejecutarse para cada documento de un bulk. El modo raw explicita que no conserva automáticamente hooks, fechas, revisiones o validación del documento completo.
 
 ### 10.4 Sesión
@@ -730,6 +732,7 @@ ADRs prioritarios:
 - ADR-0007 — Licencia, distribución y política de compatibilidad.
 - ADR-0013 — Filtros externos (aceptado).
 - ADR-0014 — Adaptadores para frameworks (aceptado).
+- ADR-0015 — Escrituras en bloque (aceptado).
 - ADR-0008 — Workspace uv, límites de distribución y estrategia de release independiente.
 
 ## 19. Referencias técnicas públicas

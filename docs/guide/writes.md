@@ -20,7 +20,7 @@ from odeem import (
     default,
     omitted,
 )
-from odeem.errors import ConflictingUpdateError, RevisionConflictError
+from odeem.errors import ConflictingUpdateError, PartialWriteError, RevisionConflictError
 
 
 class User(Model, collection="users"):
@@ -50,6 +50,7 @@ db = OdeemContext(client["guide"])
 | You have | Use |
 | --- | --- |
 | New data | `User.insert()` |
+| Many new documents | `User.insert_many()` |
 | A change that does not depend on reading first | `User.update()` |
 | An entity you read and modified | `user.save()` |
 | A whole document to overwrite | `user.replace()` |
@@ -66,6 +67,37 @@ async with db:
 ```
 
 `User.insert(user)` also takes a complete entity, and stores it as it is.
+
+## Insert many
+
+`insert_many()` sends all the documents together, which is much faster than one `insert()` for each. It takes contracts
+or entities, and returns the entities in the same order. Values passed by name go to every document:
+
+```python
+async with db:
+    team = await User.insert_many(
+        [UserCreate(name="Alan"), UserCreate(name="Edsger")], password_hash="<hash>"
+    )
+    print([user.name for user in team])  # ['Alan', 'Edsger']
+```
+
+Every document is validated before anything is sent. MongoDB can still reject some of them, for example because of a
+unique index. The others are written, and the error tells which is which by position:
+
+```python
+async with db:
+    repeated = team[0]
+    new = repeated.model_copy(update={"id": Id(), "name": "Barbara"})
+    try:
+        await User.insert_many([repeated, new])
+    except PartialWriteError as error:
+        print(sorted(error.failed), type(error.failed[0]).__name__)  # [0] DuplicateKeyError
+        print([user.name for user in error.written])  # ['Barbara']
+```
+
+- To write all or nothing, call it inside [`transaction()`](context.md).
+- If the connection is lost, the driver's error is raised as it is, and part of the documents may be written.
+- All the entities are in memory at once. Split a very large import into batches of a few thousand.
 
 ## Update
 

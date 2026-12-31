@@ -77,11 +77,17 @@ class Contract[M: Embedded](BaseModel):
 
     def provided(self) -> dict[str, Any]:
         """Values present in the input, without omitted or non-persisted fields."""
-        return {
-            name: getattr(self, name)
-            for name, info in type(self).model_fields.items()
-            if name in self.__dict__ and not any(isinstance(m, NotPersisted) for m in info.metadata)
-        }
+        values = self.__dict__
+        return {name: values[name] for name in _persisted(type(self)) if name in values}
+
+
+@cache
+def _persisted(contract: type[Contract[Any]]) -> tuple[str, ...]:
+    return tuple(
+        name
+        for name, info in contract.model_fields.items()
+        if not any(isinstance(m, NotPersisted) for m in info.metadata)
+    )
 
 
 def _bind(cls: type[Contract[Any]], source: type[Embedded]) -> None:
@@ -292,8 +298,13 @@ def _derive(
 # ------------------------------------------------------------------- entity creation
 
 
+_PLAIN = frozenset({type(None), bool, int, float, str, datetime, ObjectId})
+
+
 def plain(value: Any) -> Any:
     """Turn nested contracts into data the model can validate."""
+    if type(value) in _PLAIN:
+        return value
     if isinstance(value, Contract):
         return {k: plain(v) for k, v in value.provided().items()}
     if isinstance(value, list):
@@ -322,10 +333,14 @@ def materialize[E: Model](
     if both := values.keys() & internal.keys():
         raise InvalidContractError(f"Duplicate values: {sorted(both)}")
     values |= internal
-    for field in meta.fields.values():
-        if field.managed:
-            values[field.name] = _managed_value(model, field, now)
+    for field in _managed(model):
+        values[field.name] = _managed_value(model, field, now)
     return model.model_validate(values)
+
+
+@cache
+def _managed(model: type[Model]) -> tuple[FieldMeta, ...]:
+    return tuple(f for f in metadata(model).fields.values() if f.managed)
 
 
 def _managed_value(model: type[Model], field: FieldMeta, now: datetime) -> Any:

@@ -53,7 +53,7 @@ class Model(Embedded):
         if "id" not in cls.model_fields:
             raise InvalidModelError(f"{cls.__name__} needs an `id` field")
         reserved = {"find", "update", "delete", "insert", "contract", "save", "replace"}
-        reserved |= {"indexes", "inspect_indexes"}
+        reserved |= {"indexes", "inspect_indexes", "insert_many"}
         if clash := reserved & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: reserved names {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
@@ -95,6 +95,25 @@ class Model(Embedded):
         from .query import insert
 
         return await insert(cls, data, internal, using)
+
+    @classmethod
+    async def insert_many(
+        cls,
+        data: Iterable[Self | Contract[Self]],
+        /,
+        *,
+        using: OdeemContext | None = None,
+        **internal: Any,
+    ) -> list[Self]:
+        """Insert many documents at once and return the full entities, in the same order.
+
+        Everything is validated before anything is sent. `internal` applies to every contract.
+        If MongoDB rejects some documents the others are written, and `PartialWriteError` tells
+        which is which. Use a transaction to write all or nothing.
+        """
+        from .query import insert_many
+
+        return await insert_many(cls, data, internal, using)
 
     @classmethod
     def indexes(cls) -> Iterable[Index]:

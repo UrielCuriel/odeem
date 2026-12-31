@@ -121,6 +121,9 @@ async def results() -> None:
     assert_type(Note.find().select(NoteCreate), Find[Note, NoteCreate])  # ok: S07 proyección
     assert_type(await Note.insert(NoteCreate(title="x")), Note)  # ok: C03 creación
     await Note.insert(OtherCreate(title="x"))  # error: C03 creación
+    assert_type(await Note.insert_many([NoteCreate(title="x")]), list[Note])  # ok: C03 en bloque
+    await Note.insert_many([OtherCreate(title="x")])  # error: C03 en bloque
+    await Note.insert_many(NoteCreate(title="x"))  # error: C03 en bloque
 
 
 async def instance_writes(note: Note) -> None:
