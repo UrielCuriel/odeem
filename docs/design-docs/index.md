@@ -37,6 +37,7 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Contracts and creation](contracts-and-creation.md) | Implemented |
 | [Declared indexes and inspection](indexes.md) | Implemented |
 | [Saving an instance, and revision](saving-and-revision.md) | Implemented |
+| [Sharing a transaction with PyMongo](shared-sessions.md) | In Review |
 | [Explicit references](references.md) | Implemented |
 | [Cursor pagination](pagination.md) | Implemented |
 | [External filters](external-filters.md) | Implemented |
