@@ -3,13 +3,15 @@ title: Aggregations
 description: Summarize documents inside MongoDB, with a typed and validated result
 author: Claude, at Uriel's request
 created: 2026-12-29
-updated: 2026-12-30
-status: In Review
+updated: 2026-12-31
+status: Ready for Implementation
 tags:
   - core
   - queries
   - P6
 ---
+
+- Approved by Uriel (2026-12-31)
 
 ## 🎯 Objective
 
@@ -142,7 +144,7 @@ await Order.find().where(Order.status.eq("paid")).aggregate(stages, Report).to_l
 - `trunc()` accepts only its listed units and a `ZoneInfo` with a name. Anything else fails when the class is defined.
 - Compiling needs no connection. The database and the transaction are resolved when it runs.
 - A model with `kind=` groups only its own documents. The base model of a collection follows
-  [Unknown kinds in the base model](https://github.com/UrielCuriel/odeem/pull/63): if the documents chosen by `find()`
+  [Unknown kinds in the base model](unknown-kinds.md): if the documents chosen by `find()`
   include one of an unknown kind, `group()` and `aggregate()` fail with `UnknownKindError`, with the same two steps as
   `count()`. `any_kind()` groups the whole collection.
 - Text is compared as the collection does. See "Text and collation".
