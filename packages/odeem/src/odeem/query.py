@@ -15,7 +15,7 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteConcernError, WriteError
 
-from .codec import decode, decode_fields, decoders_for, encode, utc_ms
+from .codec import decode, decode_fields, decoders_for, embeds_one, encode, utc_ms
 from .context import CODEC, OdeemContext, Scope, _active, operation
 from .contracts import Contract, materialize, plain
 from .errors import (
@@ -34,6 +34,7 @@ from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import (
     Step,
     Variants,
+    has_validators,
     is_nullable,
     kind_condition,
     metadata,
@@ -650,6 +651,17 @@ type _Chosen = dict[str, tuple[Variants, tuple[type[Embedded], ...]]]
 """Path of each discriminator, its union, and the variants that an update writes to."""
 
 
+@cache
+def _not_inside(model: type[Embedded], name: str) -> str | None:
+    """Why an update cannot write inside an embedded field, or `None` if it can."""
+    field = metadata(model)[name]
+    if not embeds_one(field):
+        return f"an update cannot write inside the items of {name!r}; assign the whole field"
+    if has_validators(field.validation_type):
+        return f"a partial update does not run the validators of {name!r}; assign the whole field"
+    return None
+
+
 @dataclass(frozen=True, slots=True)
 class Assignment:
     op: Literal["$set", "$unset", "$inc"]
@@ -753,6 +765,7 @@ class Update[M: Model]:
         self, item: Assignment, found: list[Step], path: str, paths: list[str], chosen: _Chosen
     ) -> None:
         variants: Variants | None = None
+        last = len(found) - 1
         for position, step in enumerate(found):
             field = step.field
             if variants is not None:
@@ -760,6 +773,10 @@ class Update[M: Model]:
                 self._choose(item, ".".join([*names, variants.bson_name]), variants, step, chosen)
             if field.managed or (step.owners[0] is self.model and field.bson_name == "_id"):
                 raise InvalidQueryError(f"{item.field} is managed by Odeem")
+            if position < last:
+                for owner in step.owners:
+                    if reason := _not_inside(owner, field.name):
+                        raise InvalidQueryError(f"{item.field}: {reason}")
             if field.method_validators:
                 raise InvalidQueryError(
                     f"{item.field}: a partial update does not run @field_validator; "
