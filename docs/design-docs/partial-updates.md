@@ -103,8 +103,9 @@ validator and the model has no `Revision()`, `save()` writes the embedded model 
 
 In an [upsert](https://github.com/UrielCuriel/odeem/pull/40) these conditions cannot go in the filter. If the document
 exists but would leave the limits, MongoDB would not find it and would try to insert it, which ends in
-`DuplicateKeyError`. So an upsert rejects `limits="check"`, and a write that needs the condition on an embedded model,
-until its own design says how to tell the two cases apart.
+`DuplicateKeyError`. MongoDB does not accept `$expr` in the filter of an upsert either. So an upsert
+rejects `limits="check"`, and a write that needs the condition on an embedded model, until its own design says how to
+tell the two cases apart.
 
 ## Alternatives
 
