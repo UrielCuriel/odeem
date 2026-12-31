@@ -11,6 +11,7 @@ from odeem import (
     Attr,
     Contract,
     CreatedAt,
+    Embedded,
     Generated,
     Id,
     Internal,
@@ -219,13 +220,33 @@ async with db:
 - They work on `list[X]` and `tuple[X, ...]`. A `set` is assigned whole, because it is stored in a fixed order.
 - **An embedded model is equal only if it is stored with the same fields, in the same order.** An item written before its
   model got a new field is not equal to the same item built today: `pull()` does not remove it, and `add_to_set()` adds
-  it again. Texts follow the collation of the collection, if it has one.
+  it again. Use `pull_where()` for them. Texts follow the collation of the collection, if it has one.
 - A missing list starts empty, and not from the default of the model.
 - If the field stores `null`, MongoDB raises an error. Start it first with `where(..., field.eq(None)).set(field, [])`. With
   `many()`, the documents before that one stay changed: leave it out with `where(..., field.ne(None))`.
 - `modified` is 1 even if the item was already there when the model has `UpdatedAt()` or `Revision()`. To know, or to leave
   the document as it is, add `~Order.tags.contains("new")` to `where()`, and look at `matched`.
 - An upsert only accepts `push()` and `add_to_set()`, and only if the list is empty in the document to insert.
+
+To remove embedded models by some of their fields, use `pull_where()`. It takes the same conditions as
+[`matches()`](queries.md), and removes every item that meets all of them:
+
+```python
+class Member(Embedded):
+    name: Attr[str]
+    role: Attr[str]
+
+
+class Team(Model, collection="teams"):
+    id: Attr[str]
+    members: Attr[list[Member]]
+
+
+async with db:
+    await Team.insert(Team(id="a", members=[Member(name="Ada", role="admin")]))
+    await Team.update().where(Team.id.eq("a")).pull_where(Team.members, Member.name.eq("Ada")).one()
+    print((await Team.find().where(Team.id.eq("a")).one()).members)  # []
+```
 
 If the change can break `max_length` or `min_length`, `limits` says what to do, as in `inc()`:
 
@@ -236,7 +257,8 @@ async with db:
     print((await order.push(Order.seats, "Grace", limits="check").one()).matched)  # 0
 ```
 
-If the list has a validator of its own, only `limits="ignore"` is accepted. The rules of each item are always checked.
+If the list has a validator of its own, only `limits="ignore"` is accepted, and so it is in `pull_where()` if the list
+has a `min_length`. The rules of each item are always checked.
 
 ## Update or insert
 

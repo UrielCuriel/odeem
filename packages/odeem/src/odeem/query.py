@@ -30,10 +30,11 @@ from .errors import (
     OdeemError,
     PartialWriteError,
 )
-from .fields import Compare, Expr, FieldRef, Logical, Matches, Order
+from .fields import About, Compare, Expr, FieldRef, Logical, Matches, Order
 from .limits import Limits, increment_condition, parent_conditions
-from .lists import LIST_OPS, ListField, ListOp, length_condition, rules_of
+from .lists import LIST_OPS, REMOVALS, ListField, ListOp, length_condition, rules_of
 from .meta import (
+    Place,
     Step,
     Variants,
     exactly,
@@ -135,10 +136,7 @@ def compile_expr(expr: Expr[Any]) -> Document:
 
 def _compile_matches(expr: Matches[Any]) -> Document:
     """Filter for documents with an embedded value that exists and meets all the conditions."""
-    where = place(expr.field, subjects(expr.items))
-    found = [_about(item, where.models, expr.field) for item in expr.items]
-    if where.kind is not None:
-        found.insert(0, dict(where.kind))
+    where, found = _conditions_on_one(expr)
     last = len(where.path) - 1
     for position in range(last, -1, -1):
         name, in_list = where.path[position]
@@ -155,6 +153,15 @@ def _compile_matches(expr: Matches[Any]) -> Document:
             guard: Document = {"$type": "object"} if alone else {}
             found = [{name: exactly(guard)}, *[_inside(name, item) for item in found]]
     return found[0] if len(found) == 1 else {"$and": found}
+
+
+def _conditions_on_one(expr: Matches[Any]) -> tuple[Place, list[Document]]:
+    """Where the values are, and what one of them meets, with paths that start in it."""
+    where = place(expr.field, subjects(expr.items))
+    found = [_about(item, where.models, expr.field) for item in expr.items]
+    if where.kind is not None:
+        found.insert(0, dict(where.kind))
+    return where, found
 
 
 def _about(
@@ -929,6 +936,24 @@ class Update[M: Model]:
         """
         return self._assign(Assignment("$pullAll", field, value, limits))
 
+    def pull_where[E](
+        self,
+        field: ListField[M, E],
+        condition: About[E],
+        /,
+        *others: About[E],
+        limits: Literal["ignore"] | None = None,
+    ) -> Update[M]:
+        """Remove from a list every embedded model that meets all the conditions.
+
+        `pull_where(Order.items, Item.sku.eq("x"))`. In a union, only the values of the variant that
+        the conditions are about. If the list has a `min_length`, it needs `limits="ignore"`,
+        because MongoDB does not check how many items would be left.
+        """
+        # The conditions are checked here, as in `matches()`.
+        chosen = cast("FieldRef[M, Any]", field).matches(condition, *others)
+        return self._assign(Assignment("$pull", cast("FieldRef[M, Any]", field), chosen, limits))
+
     def unset(self, field: FieldRef[M, Any]) -> Update[M]:
         """Remove the key. Not the same as assigning `None`."""
         return self._assign(Assignment("$unset", field))
@@ -987,7 +1012,7 @@ class Update[M: Model]:
             if len(found) > 1:
                 path = ".".join([step.field.bson_name for step in found])
                 # Removing creates nothing.
-                if item.op not in ("$unset", "$pullAll"):
+                if item.op != "$unset" and item.op not in REMOVALS:
                     inside.append(self._with_kinds(found))
             self._guard(item, found, path, paths, chosen)
             paths.append(path)
@@ -995,16 +1020,17 @@ class Update[M: Model]:
             if item.op in LIST_OPS:
                 op = cast("ListOp", item.op)
                 rules = rules_of(item.field, leaf)
-                removes = op == "$pullAll"
-                value = encode(
-                    _check(rules.operand if removes else rules.item, item.value, item.field)
-                )
+                if op == "$pull":
+                    value = {"$and": _conditions_on_one(item.value)[1]}
+                else:
+                    accepts = rules.operand if op == "$pullAll" else rules.item
+                    value = encode(_check(accepts, item.value, item.field))
                 found = self._with_kinds(found)
                 if limit := length_condition(
                     item.field, path, found, rules, op, value, item.limits
                 ):
                     limits.append(limit)
-                if removes:
+                if op == "$pullAll":
                     # `$pull` would read a document as a condition.
                     value = [value]
             elif item.op != "$unset":

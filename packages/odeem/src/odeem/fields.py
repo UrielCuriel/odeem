@@ -208,7 +208,7 @@ class _Inside[E, U](Protocol):
     def eq(self, value: U) -> object: ...
 
 
-class _About[E](Protocol):
+class About[E](Protocol):
     """An `Expr[X]` for any `X` that is part of `E`. Only type checkers use it."""
 
     @property
@@ -300,16 +300,14 @@ class FieldRef[M, T]:
 
     @overload
     def matches[E](
-        self: FieldRef[M, list[E]], condition: _About[E], /, *others: _About[E]
+        self: FieldRef[M, list[E]], condition: About[E], /, *others: About[E]
     ) -> Expr[M]: ...
     @overload
     def matches[E](
-        self: FieldRef[M, E | None], condition: _About[E], /, *others: _About[E]
+        self: FieldRef[M, E | None], condition: About[E], /, *others: About[E]
     ) -> Expr[M]: ...
     @overload
-    def matches[E](
-        self: FieldRef[M, E], condition: _About[E], /, *others: _About[E]
-    ) -> Expr[M]: ...
+    def matches[E](self: FieldRef[M, E], condition: About[E], /, *others: About[E]) -> Expr[M]: ...
     def matches(self, *conditions: Any) -> Expr[M]:
         """One embedded value exists and meets every condition: in a list, the same item.
 

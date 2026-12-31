@@ -185,6 +185,14 @@ def selector() -> None:
     Note.update().push(Note.tags, "a").add_to_set(Note.path, "a")  # ok: S02 item
     Note.update().pull(Note.aliases, "a", limits="check")  # ok: S02 item
     Note.update().push(Note.authors, Author(name="a"))  # ok: S02 item
+    Note.update().pull_where(Note.authors, Author.name.eq("a"))  # ok: S02 item
+    Note.update().pull_where(
+        Note.authors, Author.name.eq("a"), ~Author.name.eq("b")
+    )  # ok: S02 item
+    Note.update().pull_where(Note.authors, Note.title.eq("a"))  # error: S04 item
+    Note.update().pull_where(Note.authors, "a")  # error: S04 item
+    Note.update().pull_where(Note.authors)  # error: S04 item
+    Note.update().pull_where(Note.author, Author.name.eq("a"))  # error: S04 item
     Note.update().push(Note.tags, 1)  # error: S04 item
     Note.update().push(Note.tags, ["a"])  # error: S04 item
     Note.update().add_to_set(Note.aliases, None)  # error: S04 item
