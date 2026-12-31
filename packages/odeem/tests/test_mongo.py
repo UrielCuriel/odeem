@@ -4,14 +4,20 @@ import asyncio
 from datetime import UTC, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import Annotated
+from typing import Annotated, Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 from bson import Decimal128, ObjectId
 from models import Author, Note, NoteCreate, NotePatch, NoteSummary, Tag
-from odeem import Attr, BsonName, Contract, Embedded, Model, OdeemContext
-from odeem.errors import MultipleResultsError, NotFoundError
+from odeem import Attr, BsonName, Contract, Embedded, Model, OdeemContext, default
+from odeem.errors import (
+    InvalidQueryError,
+    InvalidValueError,
+    MultipleResultsError,
+    NotFoundError,
+)
+from odeem.fields import Expr
 from pydantic import ValidationError
 
 
@@ -188,3 +194,40 @@ async def test_mutated_entity_is_validated_before_writing(db: OdeemContext) -> N
         with pytest.raises(ValidationError):
             await Tag.insert(tag)
         assert await Tag.find().count() == 0
+
+
+async def test_contains_in_every_type_stored_as_an_array(db: OdeemContext) -> None:
+    class Team(Model, collection="teams"):
+        id: Attr[str]
+        members: Attr[set[str]]
+        owners: Attr[frozenset[int] | None] = default(None)
+        path: Attr[tuple[str, ...]] = default(())
+
+    async with db:
+        await Team.insert(
+            Team(id="a", members={"ada", "bob"}, owners=frozenset({1}), path=("x", "y"))
+        )
+        await Team.insert(Team(id="b", members={"bob"}))
+
+        async def found(condition: Expr[Team]) -> list[str]:
+            return [t.id for t in await Team.find().where(condition).sort(Team.id.asc()).to_list()]
+
+        assert await found(Team.members.contains("ada")) == ["a"]
+        assert await found(Team.members.contains("bob")) == ["a", "b"]
+        assert await found(~Team.members.contains("ada")) == ["b"]
+        assert await found(Team.path.contains("y")) == ["a"]
+        owners: Any = Team.owners
+        assert await found(owners.contains(1)) == ["a"]
+        with pytest.raises(InvalidValueError, match="members"):
+            Team.find().where(Team.members.contains(cast("Any", 1))).compile()
+
+
+def test_contains_needs_items_of_one_type() -> None:
+    class Point(Model, collection="points"):
+        id: Attr[str]
+        at: Attr[tuple[str, int]]
+        by_name: Attr[dict[str, int]]
+
+    for ref in (Point.id, Point.at, Point.by_name):
+        with pytest.raises(InvalidQueryError, match="is not a list, a set or a tuple"):
+            Point.find().where(cast("Any", ref).contains("a")).compile()
