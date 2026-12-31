@@ -303,7 +303,7 @@ its task is lost. The package is experimental until it has been used in a real a
 - Changing the fields of a task affects those already waiting, as with any document: a new field needs a default value. An
   incompatible change is a new `kind`, or a [migration](migrations.md).
 - If two transactions add the same key at once, MongoDB aborts one, and it must be repeated.
-- **Periodic tasks are left for a second design.** Meanwhile, an external cron can enqueue with a `key`.
+- **Periodic tasks are left for [a second design](periodic-tasks.md).** Meanwhile, an external cron can enqueue with a `key`.
 
 ## Decided with the approval
 
