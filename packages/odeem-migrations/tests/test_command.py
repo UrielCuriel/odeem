@@ -22,6 +22,7 @@ from odeem_migrations import (
     revert,
 )
 from odeem_migrations.cli import main
+from pydantic import Field
 
 
 def test_new_file_loads_once_it_has_steps(tmp_path: Path) -> None:
@@ -313,3 +314,13 @@ def test_snapshot_is_json(tmp_path: Path) -> None:
         "in": [None],
         "required": [None],
     }
+
+
+async def test_check_reads_models_with_an_alias(db: OdeemContext) -> None:
+    class Parcel(Model, collection="parcels"):
+        id: Attr[int]
+        city: Attr[str] = Field(alias="ciudad")
+
+    await db.database["parcels"].insert_many([{"_id": 1, "city": "x"}, {"_id": 2, "city": 3}])
+    [found] = await check_documents([Parcel], using=db)
+    assert (found.documents, dict(found.problems)) == (2, {("city", "string_type"): 1})

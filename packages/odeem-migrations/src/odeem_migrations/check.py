@@ -73,7 +73,9 @@ async def check_documents(
                         errors[kind_name, "unknown_kind"] = None
                     for model in fitting:
                         try:
-                            model.model_validate(decode(model, document))
+                            model.model_validate(
+                                decode(model, document), by_alias=False, by_name=True
+                            )
                         except ValidationError as error:
                             errors = errors or {
                                 (safe_path(e["loc"], field_names(model)), e["type"]): None

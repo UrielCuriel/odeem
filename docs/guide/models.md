@@ -85,6 +85,18 @@ would change the document on every `save()`. For the same reason it must not hav
 
 `Internal()` controls exposure. It does not encrypt the value or check permissions.
 
+Pydantic's `Field(alias=...)`, or an `alias_generator`, names a field in the data that comes from outside, such as JSON. It
+does not change the name in MongoDB, which is that of the field or its `BsonName()`. When a document is read or saved,
+a `mode="before"` validator receives the names of the fields, not the aliases:
+
+```python
+class Address(Embedded):
+    postal_code: Attr[str] = Field(alias="postalCode")
+
+
+address = Address.model_validate({"postalCode": "00100"})  # Stored as {"postal_code": "00100"}
+```
+
 ## One of several subdocuments
 
 A field can hold one of several embedded models, as long as a field of theirs tells them apart:

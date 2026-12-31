@@ -477,7 +477,9 @@ def _prepare(found: Seed[Any]) -> list[_Prepared]:
             entity = data
         else:
             raise InvalidSeedError(f"{model.__name__}: a seed has its instances or contracts")
-        document = encode(model.model_validate(decode(model, encode(entity))))
+        document = encode(
+            model.model_validate(decode(model, encode(entity)), by_alias=False, by_name=True)
+        )
         key = tuple(document[fields[name].bson_name] for name in names)
         # A generated key would be another one in the next run, and add the document again.
         if None in key or not given.issuperset(names):
