@@ -14,7 +14,7 @@ tags:
 
 - Uriel asked for it (2026-12-31), as an extension outside the core. The design is waiting for approval
 - Evidence: throwaway scripts against MongoDB 6.0 and 8.3. They are not the implementation, and nothing of it is written
-- Revised the same day after a review in its pull request: ownership, final attempt, durability and limits
+- Revised the same day after two reviews in its pull request: ownership, final attempt, durability, keys and limits
 
 ## Problem
 
@@ -100,10 +100,18 @@ the task and whether this call created it.
   - A running task counts as not finished, so a key must not be used for "something changed, look again": the change that
     arrives during the run would be missed.
   - It is not a memory of what was done. Once the task finishes or fails, the key is free again.
-  - The index is unique over kind and key, only for records with a key and a `due`. It compares exact text. A
-    duplicate in any other index is never taken for a repeated key.
-- **`id=`** is for whoever must repeat a call whose answer was lost: with the same identity it does not add a second one
-  while the record exists. If the task has already finished and was deleted, it would be added again; `keep=` avoids it.
+  - The index is unique over kind and key, and covers only the records whose key is a text and whose `due` is a date. One
+    without a key, failed or finished is outside, whether the field is missing or null.
+  - **Without that index a key guarantees nothing**, and a task may be enqueued before any worker starts. So the first
+    `enqueue()` with a key in each process and context checks the index and fails if it is missing or different. It does not
+    create it, and does not notice if someone deletes it later. The check is a separate read, also inside a transaction.
+- **`id=`** is for whoever must repeat a call whose answer was lost. If the record exists with the same kind, key and data,
+  its identity is returned; if any of them differs, it is an error. It holds while the record exists: until it finishes,
+  or for the time of `keep=` after that. Later, the task would be added again.
+
+If two calls clash, `enqueue()` repeats the same write instead of looking for the other task, which could have finished in
+between. The identity it returns is that of a record that was there when MongoDB answered. Inside a transaction it cannot
+be repeated, and the error comes out.
 
 Outside a transaction it waits for `majority`, so that a change of primary does not lose a task that was accepted. Inside
 one, the task is as durable as the data next to it: both stay or both are lost.
@@ -156,17 +164,26 @@ It covers what is written inside that block and nothing else: not what the handl
 - The block **starts by finishing the task**. If it now belongs to another worker, it fails before running the body. From
   there on nobody else can take it: whoever tries waits for the transaction. Finishing at the end is worse, because a
   renewal in between makes MongoDB abort the transaction.
-- Renewals stop just before the block, after a last one, and never use its session. They resume if it is aborted.
+- Renewals stop just before the block, after a last one, and never use its session. They do
+  not come back: after the block, either the task is finished or the attempt has failed.
 - It is used once, and not inside another transaction. An error inside it aborts it and counts as a failed attempt. An
   error after it is only logged: the task is already finished.
-- If the commit is not confirmed (`UnknownCommitResultError`), the worker does not guess. It marks the attempt as failed
-  with its token: if the commit was applied it finds nothing, and otherwise the task is retried.
+- If the commit is not confirmed (`UnknownCommitResultError`), the worker does not guess, nor run the handler or renew
+  again. Once the transaction has been left, it marks the attempt as failed with its token. If that finds the record, the
+  commit was not applied and the task is retried. If it finds nothing, or gets no answer, the outcome is logged as unknown
+  and not as success: the commit may have been applied, or another worker may have the task.
+- A rival that waits for the block may get a conflict or run out of time. For its worker that is the same as MongoDB not
+  answering: it waits and goes on.
 - As with `transaction()`, a replica set is needed and otherwise it is an error.
 
-**Durability.** Every write of the queue outside a transaction waits for `majority`. A commit uses what the client has
-configured, because `transaction()` does not set it. The worker refuses to start if its client asks for less than
-`majority`; it cannot see a default changed in the server. In that case a change of primary undoes the result and its
-completion together, and the task runs again.
+**Durability.** Every write of the queue outside a transaction waits for `majority`, and every read that decides something
+goes to the primary, whatever the client has configured.
+
+A commit uses the configuration of the client, because `transaction()` does not set it. So **the client of a worker must
+ask for `w=majority` explicitly**, and read from the primary; otherwise the worker does not start and says what is missing.
+Not saying anything is not enough, because
+[the default of the server can be `w: 1`](https://www.mongodb.com/docs/manual/reference/mongodb-defaults/). Whoever only enqueues
+is not forced: in a transaction, the task is as durable as the data of the application.
 
 ### Failures
 
@@ -174,8 +191,12 @@ completion together, and the task runs again.
   random part.
 - Without attempts left, the record stays with its `failed` date and is never deleted by itself. `retry(id)` puts it back
   with its attempts at zero, only if it is failed. If its key is in use by a newer task, it is an error and nothing changes.
+- **The attempts are those of the worker that takes the task**, like `timeout=` and `keep=`; the record only counts them. If
+  two versions of the application have different limits, the lower one can end a task that the other would retry. It stays
+  as failed, and `retry()` recovers it. `attempts=1` is only a guarantee when every worker says so.
 - The record and the log have the class of the error, the kind and the identity, but neither the message nor the data, which
-  may contain values. Whoever wants the full error receives it in `on_error=`.
+  may contain values. Whoever wants the full error receives it in `on_error=`. It is called once the attempt is
+  recorded and for a limited time; if it fails or takes longer, that is logged and the worker goes on.
 - `timeout=` limits a handler. A handler that blocks the event loop prevents renewing, and would lose its task: blocking
   code goes in `asyncio.to_thread()`. A thread cannot be cancelled, and may go on after its task is lost.
 
@@ -183,7 +204,9 @@ completion together, and the task runs again.
 
 - `task_counts()` gives, per kind, how many are waiting, running, abandoned and failed, and the oldest `due`. It includes
   the kinds that no worker handles, which would otherwise wait forever unnoticed.
-- `cancel(id)` removes a task that has not finished. If it was running, its worker finds out when it renews.
+- `cancel(id)` removes a task that has not finished, and says whether it did. It stops later deliveries and undoes nothing:
+  a handler that was running finds out when it renews, and may have done part of its work. Between cancelling and
+  finishing, the first one wins.
 - Failed tasks are cleaned with a normal `TaskRecord.delete()`.
 
 ### Limits
@@ -209,7 +232,8 @@ same (1.9 and 2.1 ms).
 - On `SIGTERM` it stops taking tasks, and keeps renewing while it waits for a limited time. Then it cancels what is left. A
   handler that stopped gives its task back at once; one that did not keeps it until its time passes. The attempt counts, so
   a task with `attempts=1` ends as failed.
-- Whoever enqueues needs to find, insert and update in `odeem_tasks`. A worker also needs to remove and to list indexes. No
+- Whoever enqueues needs to find, insert and update in `odeem_tasks`. Both need to list its
+  indexes, and a worker also needs to remove. No
   one needs to administer the database.
 - It is one process. To use more CPU, start more.
 
@@ -268,12 +292,19 @@ These already passed in the scripts, on both versions:
   turn into the identity of the existing one. Inside a transaction, an upsert of a key that exists does not abort it and a
   plain insert does.
 - Putting back a failed task whose key is in use gives a duplicate key error.
+- The index of keys accepts any number of finished, failed or keyless records, with the fields missing or null, and a
+  single active one.
+- A transaction fails if the client reads from secondaries, and indexes cannot be listed inside it.
 
 To be written with the code, with injected faults and a real MongoDB 6, 7 and 8:
 
 - A process killed after its effect and before finishing, and after taking a task and before starting it.
-- Lost answers when enqueueing, taking, renewing and finishing, and an unconfirmed commit.
-- A change of primary in a replica set of three.
+- Lost answers when enqueueing, taking, renewing and finishing, and a commit that is unconfirmed or arrives late, also with
+  another worker already in possession.
+- A change of primary in a replica set of three, a secondary that lags behind, and clients with a weak write concern, or
+  none, or that read from secondaries.
+- Keys without their index, with a different one, and a clash with a task that finishes at that moment.
+- Two workers with different attempts, `cancel()` against finishing and retrying, and an `on_error=` that fails or hangs.
 - A blocked event loop, a handler that ignores cancellation, a thread that goes on, and `SIGTERM` without a database.
 - Workers with different kinds, documents that cannot be read, `keep=` together with `key=`, and users with only the
   privileges above.
