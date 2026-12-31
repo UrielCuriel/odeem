@@ -12,7 +12,7 @@ from typing import Any, Literal, cast, get_args
 import bson
 from bson.raw_bson import RawBSONDocument
 from pydantic import BaseModel, ValidationError
-from pymongo import ReturnDocument
+from pymongo import ReadPreference, ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteConcernError, WriteError
 
 from .codec import decode, decode_fields, decoders_for, embeds_one, encode, utc_ms
@@ -34,15 +34,18 @@ from .fields import Compare, Expr, FieldRef, Logical, Order
 from .meta import (
     Step,
     Variants,
+    exactly,
     has_validators,
     is_nullable,
     kind_condition,
+    known_kinds,
     metadata,
     model_of,
     owner_of,
     query_adapter,
     resolve,
     steps,
+    unknown_kind,
     unwrap,
     write_adapter,
 )
@@ -121,16 +124,48 @@ def compile_expr(expr: Expr[Any]) -> Document:
 
 
 def _filter(
-    model: type[Model], predicates: tuple[Expr[Any], ...], conditions: Sequence[Document] = ()
+    model: type[Model],
+    predicates: tuple[Expr[Any], ...],
+    conditions: Sequence[Document] = (),
+    writes: bool = False,
 ) -> Document:
     """All of `predicates`, and the `conditions` that Odeem adds."""
     if model.__odeem_root__ is not None and (own := kind_condition(model)):
+        if writes:  # Reading such a document fails; a write would not notice.
+            own = {name: exactly(condition) for name, condition in own.items()}
         conditions = [own, *conditions]
     if len(predicates) + len(conditions) > 1:
         return {"$and": [*[compile_expr(p) for p in predicates], *conditions]}
     if predicates:
         return compile_expr(predicates[0])
     return conditions[0] if conditions else {}
+
+
+def _known_filter(model: type[Model], compiled: Document, any_kind: bool) -> Document:
+    """`compiled`, without the documents of a kind that the base model does not know."""
+    if any_kind or (known := known_kinds(model)) is None:
+        return compiled
+    name, kinds = known
+    return {"$and": [compiled, {name: exactly({"$in": kinds})}]}
+
+
+async def _reject_unknown(
+    scope: Scope, query: Update[Any] | Delete[Any], collection: str, sent: Document
+) -> None:
+    """Fail if a filter of `_known_filter()` leaves out a document because of its kind."""
+    if query.unknown or query.model.__odeem_root__ is not query.model:
+        return
+    wanted, known = sent["$and"]
+    unknown = {"$nor": [known]}
+    # In the primary: a secondary may not have the document yet.
+    documents = scope.collection(collection).with_options(read_preference=ReadPreference.PRIMARY)
+    if await documents.find_one({"$and": [wanted, unknown]}, {"_id": 1}, session=scope.session):
+        raise unknown_kind(query.model)
+
+
+def _require_base(model: type[Model]) -> None:
+    if model.__odeem_root__ is not model:
+        raise InvalidQueryError(f"any_kind() is for a base model with Kind(): {model.__name__}")
 
 
 def _add_predicates(
@@ -190,6 +225,7 @@ class Find[M: Model, R: BaseModel]:
     order: tuple[Order[M], ...] = ()
     skipped: int = 0
     limited: int = 0
+    unknown: bool = False
 
     def where(self, *exprs: Expr[M]) -> Find[M, R]:
         """Add conditions. All of them must match."""
@@ -220,32 +256,56 @@ class Find[M: Model, R: BaseModel]:
             raise InvalidContractError(
                 f"{contract.__name__} is not a contract of {self.model.__name__}"
             )
-        return Find(self.model, contract, self.predicates, self.order, self.skipped, self.limited)
+        return Find(
+            self.model,
+            contract,
+            self.predicates,
+            self.order,
+            self.skipped,
+            self.limited,
+            self.unknown,
+        )
+
+    def any_kind(self) -> Find[M, R]:
+        """Let a base model count, or `select()`, documents of a kind that it does not know."""
+        _require_base(self.model)
+        return replace(self, unknown=True)
 
     def compile(self) -> FindCommand:
         """Command that will be sent. Pure: needs no context or connection."""
+        projection = None
+        if issubclass(self.result, Contract):
+            projection = _projection(self.model, self.result)
+            if not self.unknown and (known := known_kinds(self.model)):
+                projection[known[0]] = 1  # Read to reject the unknown ones.
         return FindCommand(
             collection=self.model.__odeem_collection__,
             filter=_filter(self.model, self.predicates),
-            projection=(
-                _projection(self.model, self.result) if issubclass(self.result, Contract) else None
-            ),
+            projection=projection,
             sort=tuple((resolve(o.field)[1], o.direction) for o in self.order),
             skip=self.skipped,
             limit=self.limited,
         )
 
+    def _readable(self) -> FindCommand:
+        if self.unknown and issubclass(self.result, Model):
+            raise InvalidQueryError(
+                f"{self.model.__name__}: a document of an unknown kind has no class to be loaded "
+                "as; use any_kind() with select() or count()"
+            )
+        return self.compile()
+
     async def _fetch(self, limit: int, using: OdeemContext | None) -> list[R]:
-        command = replace(self.compile(), limit=limit)
+        command = replace(self._readable(), limit=limit)
         async with operation(using) as scope:
             documents = await _cursor(scope, command).to_list()
-        return [_load(self.model, self.result, d) for d in documents]
+        return [_load(self.model, self.result, d, self.unknown) for d in documents]
 
     async def to_list(self, *, using: OdeemContext | None = None) -> list[R]:
         """Run the query and load every result."""
         if not issubclass(self.result, Model):
             return await self._fetch(self.limited, using)
-        command = self.compile()
+        command = self._readable()
         async with operation(using) as scope:
             # Many entities may be alive at once: each keeps its BSON, not the decoded document.
             documents = await _cursor(scope, command, raw=True).to_list()
@@ -280,7 +340,7 @@ class Find[M: Model, R: BaseModel]:
             raise InvalidQueryError("The page size must be at least 1")
         if self.skipped or self.limited:
             raise InvalidQueryError("page() cannot be combined with skip() or limit()")
-        base = self.compile()
+        base = self._readable()
         keys = sort_keys(self.model, self.order)
         filters = [base.filter]
         if after is not None:
@@ -320,15 +380,27 @@ class Find[M: Model, R: BaseModel]:
             following = encode_cursor(self.model.__odeem_collection__, keys, documents[-1])
         if projection is not None:
             documents = [narrow(d, projection, keys) for d in documents]
-        return Page([_load(self.model, self.result, d) for d in documents], following)
+        return Page([_load(self.model, self.result, d, self.unknown) for d in documents], following)
 
     async def count(self, *, using: OdeemContext | None = None) -> int:
         """Total matching the filter. Ignores `skip` and `limit`: it is the pagination total."""
         command = self.compile()
+        known = None if self.unknown else known_kinds(self.model)
         async with operation(using) as scope:
-            return await scope.collection(command.collection).count_documents(
-                command.filter, session=scope.session
+            collection = scope.collection(command.collection)
+            if known is None:
+                return await collection.count_documents(command.filter, session=scope.session)
+            # One pass that counts the known and the unknown kinds apart.
+            name, kinds = known
+            is_known = {"$in": [f"${name}", {"$literal": kinds}]}
+            group = {"$group": {"_id": is_known, "total": {"$sum": 1}}}
+            cursor = await collection.aggregate(
+                [{"$match": command.filter}, group], session=scope.session
             )
+            totals = {row["_id"]: row["total"] for row in await cursor.to_list()}
+        if False in totals:
+            raise unknown_kind(self.model)
+        return cast("int", totals.get(True, 0))
 
     async def explain(self, *, using: OdeemContext | None = None) -> Document:
         """Plan the server actually chooses. Use `compile()` to see only the command."""
@@ -351,7 +423,7 @@ class Find[M: Model, R: BaseModel]:
     @asynccontextmanager
     async def stream(self, *, using: OdeemContext | None = None) -> AsyncGenerator[Rows[R]]:
         """Cursor bound to the scope that opens it; closes with the block or the scope."""
-        command = self.compile()
+        command = self._readable()
         managed = using is not None and _active.get() is None
         if managed:
             assert using is not None
@@ -361,7 +433,7 @@ class Find[M: Model, R: BaseModel]:
                 pass
         cursor = _cursor(scope, command)
         forget = scope.on_close(cursor.close)
-        rows = Rows(self.model, self.result, scope, cursor, managed)
+        rows = Rows(self.model, self.result, scope, cursor, managed, self.unknown)
         try:
             yield rows
         finally:
@@ -374,13 +446,20 @@ class Find[M: Model, R: BaseModel]:
 
 class Rows[R: BaseModel]:
     def __init__(
-        self, model: type[Model], result: type[R], scope: Scope, cursor: Any, managed: bool
+        self,
+        model: type[Model],
+        result: type[R],
+        scope: Scope,
+        cursor: Any,
+        managed: bool,
+        unknown: bool,
     ) -> None:
         self._model = model
         self._result = result
         self._scope = scope
         self._cursor = cursor
         self._managed = managed
+        self._unknown = unknown
         self.closed = False
 
     def __aiter__(self) -> Rows[R]:
@@ -395,7 +474,7 @@ class Rows[R: BaseModel]:
             raise ContextMismatchError("The cursor belongs to another scope")
         async with self._scope.track():
             document = await anext(self._cursor)
-        return _load(self._model, self._result, document)
+        return _load(self._model, self._result, document, self._unknown)
 
 
 def _cursor(scope: Scope, command: FindCommand, *, raw: bool = False) -> Any:
@@ -448,10 +527,14 @@ def _entity[M: Model](model: type[M], document: Mapping[str, Any], missing: list
     return model.model_validate(decode(model, document, missing))
 
 
-def _load[R: BaseModel](model: type[Model], result: type[R], document: Mapping[str, Any]) -> R:
-    if model.__odeem_root__ is not None and result is model and model.__odeem_kind__ is None:
-        model = model_of(model.__odeem_root__, document)
-        result = cast("type[R]", model)
+def _load[R: BaseModel](
+    model: type[Model], result: type[R], document: Mapping[str, Any], unknown: bool = False
+) -> R:
+    if (root := model.__odeem_root__) is not None and model.__odeem_kind__ is None and not unknown:
+        found = model_of(root, document)
+        if result is model:
+            model = found
+            result = cast("type[R]", model)
     if issubclass(result, Model):
         missing: list[str] = []
         entity = _entity(result, document, missing)
@@ -678,6 +761,7 @@ class Update[M: Model]:
     assignments: tuple[Assignment, ...] = ()
     order: tuple[Order[M], ...] = ()
     unchecked: bool = False
+    unknown: bool = False
 
     def where(self, *exprs: Expr[M]) -> Update[M]:
         """Add conditions. All of them must match, and at least one is required."""
@@ -692,6 +776,11 @@ class Update[M: Model]:
     def without_model_validators(self) -> Update[M]:
         """Accept that this write does not run the model's `@model_validator`s."""
         return replace(self, unchecked=True)
+
+    def any_kind(self) -> Update[M]:
+        """Let a base model update documents of a kind that it does not know."""
+        _require_base(self.model)
+        return replace(self, unknown=True)
 
     def _assign(self, item: Assignment) -> Update[M]:
         _own(self.model, item.field.model, item.field)
@@ -757,7 +846,11 @@ class Update[M: Model]:
         )
         return UpdateCommand(
             collection=self.model.__odeem_collection__,
-            filter=_filter(self.model, self.predicates, conditions),
+            filter=_known_filter(
+                self.model,
+                _filter(self.model, self.predicates, conditions, writes=True),
+                self.unknown,
+            ),
             update=cast("Document", update),
         )
 
@@ -822,6 +915,7 @@ class Update[M: Model]:
         if self.order:
             raise InvalidQueryError("sort() only applies to one_and_return()")
         async with operation(using) as scope:
+            await _reject_unknown(scope, self, command.collection, command.filter)
             result = await scope.collection(command.collection).update_one(
                 command.filter, command.update, session=scope.session
             )
@@ -833,6 +927,7 @@ class Update[M: Model]:
         if self.order:
             raise InvalidQueryError("sort() only applies to one_and_return()")
         async with operation(using) as scope:
+            await _reject_unknown(scope, self, command.collection, command.filter)
             result = await scope.collection(command.collection).update_many(
                 command.filter, command.update, session=scope.session
             )
@@ -842,8 +937,14 @@ class Update[M: Model]:
         self, returning: Literal["before", "after"], *, using: OdeemContext | None = None
     ) -> M | None:
         """Find and modify in a single atomic command (`find_one_and_update`)."""
+        if self.unknown:
+            raise InvalidQueryError(
+                f"{self.model.__name__}: a document of an unknown kind has no class to be loaded "
+                "as; use any_kind() with one() or many()"
+            )
         command = self._command()
         async with operation(using) as scope:
+            await _reject_unknown(scope, self, command.collection, command.filter)
             document = await scope.collection(command.collection).find_one_and_update(
                 command.filter,
                 command.update,
@@ -868,6 +969,12 @@ class Delete[M: Model]:
 
     model: type[M]
     predicates: tuple[Expr[M], ...] = ()
+    unknown: bool = False
+
+    def any_kind(self) -> Delete[M]:
+        """Let a base model delete documents of a kind that it does not know."""
+        _require_base(self.model)
+        return replace(self, unknown=True)
 
     def where(self, *exprs: Expr[M]) -> Delete[M]:
         """Add conditions. All of them must match, and at least one is required."""
@@ -877,12 +984,16 @@ class Delete[M: Model]:
         """Command that will be sent. Pure: needs no context or connection."""
         if not self.predicates:
             raise InvalidQueryError("A delete needs where()")
-        return DeleteCommand(self.model.__odeem_collection__, _filter(self.model, self.predicates))
+        wanted = _filter(self.model, self.predicates, writes=True)
+        return DeleteCommand(
+            self.model.__odeem_collection__, _known_filter(self.model, wanted, self.unknown)
+        )
 
     async def one(self, *, using: OdeemContext | None = None) -> int:
         """Delete at most one document and return how many were deleted."""
         command = self.compile()
         async with operation(using) as scope:
+            await _reject_unknown(scope, self, command.collection, command.filter)
             result = await scope.collection(command.collection).delete_one(
                 command.filter, session=scope.session
             )
@@ -892,6 +1003,7 @@ class Delete[M: Model]:
         """Delete every document that matches, and return how many were deleted."""
         command = self.compile()
         async with operation(using) as scope:
+            await _reject_unknown(scope, self, command.collection, command.filter)
             result = await scope.collection(command.collection).delete_many(
                 command.filter, session=scope.session
             )

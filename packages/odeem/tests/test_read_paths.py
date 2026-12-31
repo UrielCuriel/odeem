@@ -540,6 +540,8 @@ def test_same_projection(
         if contract is EventPart and isinstance(document.get("at"), dict):
             document["at"].pop("y", None)
         expected = outcome(lambda d=document: simple(d))
-        assert outcome(lambda d=document: _load(model, contract, d)) == expected, document
+        # `unknown`: here only the decoding matters, and not the check of the kind.
+        found = outcome(lambda d=document: _load(model, contract, d, unknown=True))
+        assert found == expected, document
         valid += issubclass(expected[0], Contract)
     assert valid > 100

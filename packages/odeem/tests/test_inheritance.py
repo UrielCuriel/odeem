@@ -1,6 +1,7 @@
 """Several models in one collection (docs/design-docs/inheritance.md)."""
 
 import json
+import os
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal, cast
 
@@ -26,7 +27,9 @@ from odeem import (
     default,
     load_refs,
     metadata,
+    query,
     save_command,
+    transaction,
 )
 from odeem.errors import (
     InvalidContractError,
@@ -46,7 +49,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+from pymongo import AsyncMongoClient
 from pymongo.errors import DuplicateKeyError
+from pymongo.monitoring import CommandListener
 
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -224,10 +229,12 @@ def test_queries_only_see_their_kind() -> None:
     find = Click.find().where(Event.user.eq("a"), Click.x.gt(1))
     assert find.compile().filter == {"$and": [{"user": {"$eq": "a"}}, {"x": {"$gt": 1}}, mine]}
     assert Click.find().compile_page(5)[0].filter == mine
+    # A write would not notice that the kind is inside an array; reading it fails.
+    written = {"k": {"$eq": "click", "$not": {"$type": "array"}}}
     by_user = Click.delete().where(Click.user.eq("a"))
-    assert by_user.compile().filter == {"$and": [{"user": {"$eq": "a"}}, mine]}
+    assert by_user.compile().filter == {"$and": [{"user": {"$eq": "a"}}, written]}
     update = Click.update().where(Click.user.eq("a")).set(Click.x, 1).compile(now=NOW)
-    assert update.filter == {"$and": [{"user": {"$eq": "a"}}, mine]}
+    assert update.filter == {"$and": [{"user": {"$eq": "a"}}, written]}
     assert "k" not in update.update["$set"]
     assert Event.find().where(Event.kind.in_(["click"])).compile().filter == {
         "k": {"$in": ["click"]}
@@ -539,19 +546,22 @@ async def test_a_version_that_does_not_know_a_kind(db: OdeemContext) -> None:
                 _ = [row async for row in rows]
         with pytest.raises(UnknownKindError):
             await load_refs([Ref(old, 2)])
-        assert await old.find().count() == 2
         row: Any = Contract.__class_getitem__(old)
         row = type("Row", (row,), {"__annotations__": {"kind": str}, "__module__": __name__})
-        rows_ = await old.find().select(row).sort(old.id.asc()).to_list()
+        with pytest.raises(UnknownKindError):
+            await old.find().select(row).to_list()
+        rows_ = await old.find().any_kind().select(row).sort(old.id.asc()).to_list()
         assert [r.kind for r in rows_] == ["circle", "square"]
         # Asking for the kinds that it knows is explicit.
         known = old.kind.in_(list(metadata(old).kinds))
         assert [s.id for s in await old.find().where(known).to_list()] == [1]
 
-        # A write of the base reaches it too, and a newer process notices.
+        # A write of the base reaches it only if it says so, and a newer process notices.
         stale = await square.find().one()
         everything = old.update().where(old.size.eq(1))
-        assert (await everything.set(old.size, 2).many()).matched == 2
+        with pytest.raises(UnknownKindError):
+            await everything.set(old.size, 2).many()
+        assert (await everything.any_kind().set(old.size, 2).many()).matched == 2
         assert [s.revision for s in await new.find().to_list()] == [1, 1]
         stale.side = 5
         with pytest.raises(RevisionConflictError):
@@ -600,7 +610,8 @@ def test_references_to_inherited_fields() -> None:
         # The field is the same: it can be named through the base or the subclass.
         assert Click.find().where(user.eq("ada")).compile().filter["$and"][0] == by_user
         change = Click.update().where(user.eq("ada")).set(user, "grace").compile(now=NOW)
-        assert change.filter == {"$and": [by_user, {"k": {"$eq": "click"}}]}
+        kind = {"k": {"$eq": "click", "$not": {"$type": "array"}}}
+        assert change.filter == {"$and": [by_user, kind]}
     for stray in (Click.user, Click.x):
         with pytest.raises(InvalidQueryError, match="does not belong to Event"):
             Event.find().where(stray.eq(cast("Any", "ada")))
@@ -678,3 +689,192 @@ async def test_a_numeric_kind_is_what_mongodb_says(db: OdeemContext) -> None:
             else:
                 with pytest.raises(UnknownKindError):
                     await base.find().to_list()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    [{"k": "square"}, {}, {"k": None}, {"k": 1}, {"k": ["circle"]}, {"k": ["circle", "square"]}],
+)
+async def test_the_base_only_reaches_the_kinds_it_knows(
+    db: OdeemContext, stored: dict[str, Any]
+) -> None:
+    base: Any
+    circle: Any
+    base, circle = shapes(1)
+    row: Any = Contract.__class_getitem__(base)
+    row = type("Row", (row,), {"__annotations__": {"size": int}, "__module__": __name__})
+    async with db:
+        await circle.insert(circle(id=1, size=1))
+        raw = db.database["shapes"]
+        await raw.insert_one({"_id": 2, "size": 2, "revision": 0, **stored})
+        before = await raw.find().sort("_id").to_list()
+        everything = base.id.gte(1)
+        change = base.update().where(everything).set(base.size, 9)
+
+        async def stream(find: Any) -> list[Any]:
+            async with find.stream() as rows:
+                return [r async for r in rows]
+
+        for run in (
+            base.find().count,
+            base.find().where(everything).count,
+            base.find().select(row).to_list,
+            base.find().where(base.id.eq(2)).select(row).one,
+            lambda: base.find().select(row).page(5),
+            lambda: stream(base.find().select(row)),
+            change.one,
+            change.many,
+            lambda: change.one_and_return("after"),
+            base.delete().where(everything).one,
+            base.delete().where(everything).many,
+        ):
+            with pytest.raises(UnknownKindError, match="Shape: the 'kind'"):
+                await run()
+            with pytest.raises(UnknownKindError):
+                async with transaction():
+                    await run()
+            assert await raw.find().sort("_id").to_list() == before
+
+        # The array has a known kind inside, and a write of the class leaves it out too.
+        assert (await circle.update().where(circle.id.eq(2)).set(circle.size, 9).one()).matched == 0
+        assert await circle.delete().where(circle.id.eq(2)).many() == 0
+
+        # A filter that does not reach it works, and so does a class of its own.
+        assert await base.find().where(base.size.eq(1)).count() == 1
+        assert (await base.find().where(base.size.eq(1)).select(row).one()).size == 1
+        readable = not isinstance(stored.get("k"), list)
+        assert await circle.find().count() == (1 if readable else 2)  # See the design doc.
+        assert (await base.update().where(base.size.eq(1)).set(base.size, 1).one()).matched == 1
+
+        # The whole collection, when it is what is meant.
+        find = base.find().any_kind()
+        assert await find.count() == 2
+        assert [r.size for r in await find.select(row).to_list()] == [1, 2]
+        assert len((await base.find().select(row).any_kind().page(5)).items) == 2
+        assert len(await stream(find.select(row))) == 2
+        assert (await change.any_kind().many()).matched == 2
+        assert await base.delete().any_kind().where(base.id.eq(2)).one() == 1
+        assert await base.find().count() == 1
+
+
+async def test_a_kind_that_changes_after_the_check_is_left_out(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base: Any
+    circle: Any
+    base, circle = shapes(1)
+    check = query._reject_unknown
+
+    async def then_change(*args: Any) -> None:
+        await check(*args)
+        await db.database["shapes"].update_one({"_id": 2}, {"$set": {"k": "square"}})
+
+    async with db:
+        await circle.insert_many([circle(id=1, size=1), circle(id=2, size=1)])
+        monkeypatch.setattr(query, "_reject_unknown", then_change)
+        change = base.update().where(base.size.eq(1)).set(base.size, 5)
+        assert (await change.many()).matched == 1
+        stored = await db.database["shapes"].find().sort("_id").to_list()
+        assert [(d["k"], d["size"]) for d in stored] == [("circle", 5), ("square", 1)]
+
+
+def test_any_kind_removes_no_other_check() -> None:
+    base: Any
+    base, _ = shapes(1)
+    define(
+        "Checked", base, {}, {"check": model_validator(mode="after")(lambda self: self)}, kind="x"
+    )
+    with pytest.raises(InvalidQueryError, match="without_model_validators"):
+        change = base.update().any_kind().where(base.id.eq(1)).set(base.size, 1)
+        change.compile(now=NOW)
+
+
+async def test_a_document_that_arrives_after_the_check_is_not_changed(
+    db: OdeemContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base: Any
+    circle: Any
+    base, circle = shapes(1)
+    late = {"_id": 2, "k": "square", "size": 1, "revision": 0}
+    check = query._reject_unknown
+
+    async def then_insert(*args: Any) -> None:
+        await check(*args)
+        await db.database["shapes"].insert_one(dict(late))
+
+    monkeypatch.setattr(query, "_reject_unknown", then_insert)
+    async with db:
+        await circle.insert(circle(id=1, size=1))
+        wanted = base.size.eq(1)
+        for run in (
+            base.update().where(wanted).set(base.size, 1).many,
+            base.delete().where(wanted).many,
+        ):
+            result = await run()
+            assert getattr(result, "matched", result) == 1
+            assert await db.database["shapes"].find_one_and_delete({"_id": 2}) == late
+
+
+async def test_a_kind_is_never_an_operator(db: OdeemContext) -> None:
+    base = define("Base", Model, events(), collection="dollars")
+    odd = define("Odd", base, {}, kind="$kind")
+    async with db:
+        await odd.insert(odd(id="1"))
+        assert await base.find().count() == 1
+        assert await base.find().where(base.id.eq("2")).count() == 0
+        await db.database["dollars"].insert_one({"_id": "2", "kind": "other"})
+        with pytest.raises(UnknownKindError):
+            await base.find().count()
+
+
+def test_any_kind_is_only_for_what_it_can_do() -> None:
+    base: Any
+    circle: Any
+    base, circle = shapes(1)
+    plain = define("Plain", Model, {"id": Attr[int]})
+    for start in (circle.find, circle.update, circle.delete, plain.find):
+        with pytest.raises(InvalidQueryError, match=r"any_kind\(\) is for a base model"):
+            start().any_kind()
+    wanted = base.size.eq(1)
+    known = {"k": {"$in": ["circle"], "$not": {"$type": "array"}}}
+    compiled = {"$and": [{"size": {"$eq": 1}}, known]}
+    assert base.delete().where(wanted).compile().filter == compiled
+    assert base.delete().where(wanted).any_kind().compile().filter == {"size": {"$eq": 1}}
+
+
+async def test_any_kind_does_not_load_the_class(db: OdeemContext) -> None:
+    base: Any
+    base, _ = shapes(1)
+    find = base.find().any_kind()
+    update = base.update().where(base.id.eq(1)).set(base.size, 1).any_kind()
+    async with db:
+        for run in (find.to_list, find.one, lambda: find.page(1), find.stream().__aenter__):
+            with pytest.raises(InvalidQueryError, match="no class to be loaded"):
+                await run()
+        with pytest.raises(InvalidQueryError, match="no class to be loaded"):
+            await update.one_and_return("after")
+
+
+async def test_only_the_base_pays_for_the_check(db: OdeemContext) -> None:
+    commands: list[str] = []
+
+    class Listener(CommandListener):
+        def started(self, event: Any) -> None:
+            commands.append(event.command_name)
+
+        def succeeded(self, event: Any) -> None: ...
+        def failed(self, event: Any) -> None: ...
+
+    base: Any
+    circle: Any
+    base, circle = shapes(1)
+    url = os.environ["ODEEM_MONGO_RS"]
+    async with AsyncMongoClient[Any](url, event_listeners=[Listener()]) as client:
+        async with OdeemContext(client[db.database.name]).scope():
+            for model, extra in ((circle, []), (base, ["find"])):
+                await model.update().where(model.id.eq(1)).set(model.size, 1).one()
+                await model.delete().where(model.id.eq(1)).one()
+                await model.find().count()
+                expected = [*extra, "update", *extra, "delete", "aggregate"]
+                assert commands == expected
+                commands.clear()

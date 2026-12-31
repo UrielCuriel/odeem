@@ -521,6 +521,32 @@ def kind_condition(model: type[Model]) -> dict[str, Any] | None:
     return {kind.bson_name: {"$eq": model.__odeem_kind__}}
 
 
+def known_kinds(model: type[Model]) -> tuple[str, list[str | int]] | None:
+    """BSON name of the kind and the values a base model knows. `None` for any other model."""
+    if model.__odeem_root__ is not model:
+        return None
+    kind = metadata(model).kind_field
+    assert kind is not None
+    return kind.bson_name, list(model.__odeem_kinds__)
+
+
+def exactly(condition: Mapping[str, Any]) -> dict[str, Any]:
+    """The condition, without the arrays that contain a value that meets it.
+
+    MongoDB looks inside arrays, and a kind stored in one cannot be read.
+    """
+    return {**condition, "$not": {"$type": "array"}}
+
+
+def unknown_kind(root: type[Model]) -> UnknownKindError:
+    kind = metadata(root).kind_field
+    assert kind is not None
+    return UnknownKindError(
+        f"{root.__name__}: the {kind.name!r} of a stored document is of no known model; is "
+        "the module that declares it imported?"
+    )
+
+
 def require_kind(model: type[Model]) -> None:
     """Fail for a base model, of which there are no documents."""
     root = model.__odeem_root__
@@ -540,10 +566,7 @@ def model_of(root: type[Model], document: Mapping[str, Any]) -> type[Model]:
         value = stored_kind(value)
     model = root.__odeem_kinds__.get(value)
     if model is None:
-        raise UnknownKindError(
-            f"{root.__name__}: the {kind.name!r} of a stored document is of no known model; is "
-            "the module that declares it imported?"
-        )
+        raise unknown_kind(root)
     return model
 
 
