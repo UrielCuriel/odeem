@@ -1,11 +1,11 @@
 """The privileges that the guide gives are enough, and without any of them something fails.
 
-It needs a server with access control: uv run python research/tasks/privileges.py mongodb://root:root@127.0.0.1:27210
+It needs a replica set with access control: uv run python research/tasks/privileges.py 'mongodb://root:root@127.0.0.1:27210/'
 """
 
 import asyncio
 import sys
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from odeem import Attr, OdeemContext
@@ -15,6 +15,8 @@ from pymongo.errors import OperationFailure
 
 ENQUEUE = ["find", "insert", "update", "listIndexes", "listCollections"]
 WORK = ["find", "update", "remove", "listIndexes", "listCollections"]
+# What a worker with schedules needs besides that.
+SCHEDULE = [*WORK, "insert", "schedules: find", "schedules: insert", "schedules: update"]
 
 
 class Note(Task, kind="note"):
@@ -39,11 +41,34 @@ async def work(context: OdeemContext) -> None:
         await worker.run(until_idle=True)
 
 
+async def schedule(context: OdeemContext) -> None:
+    """A worker that stores its schedule, enqueues twice and runs what it enqueued."""
+    worker = Worker(context, lease=timedelta(seconds=1))
+    done = 0
+
+    @worker.handles(Note)
+    async def note(task: Note, run: Run) -> None:
+        nonlocal done
+        done += 1
+        if done == 2:
+            worker.stop()
+
+    half = timedelta(milliseconds=500)
+    start = datetime(1970, 1, 1, tzinfo=UTC)
+    worker.schedule("s", Note(text="a"), lambda after: start + half * ((after - start) // half + 1))
+    async with asyncio.timeout(5):
+        await worker.run()
+
+
 async def main(url: str) -> None:
     root: AsyncMongoClient[Any] = AsyncMongoClient(url)
     database = root.tasks_auth
     print("MongoDB", (await root.server_info())["version"])
-    for name, function, actions in (("enqueue", enqueue, ENQUEUE), ("work", work, WORK)):
+    for name, function, actions in (
+        ("enqueue", enqueue, ENQUEUE),
+        ("work", work, WORK),
+        ("schedule", schedule, SCHEDULE),
+    ):
         for without in (None, *actions):
             await root.drop_database(database.name)
             indexes._verified.clear()  # Another process would check again.
@@ -58,7 +83,9 @@ async def main(url: str) -> None:
                 await database.command(command)
             allowed = {a for a in actions if a != without}
             # `listCollections` is a privilege on the database, and the others on the collection.
-            by_collection = {"odeem_tasks": allowed - {"listCollections"}}
+            schedules = {a for a in allowed if a.startswith("schedules: ")}
+            by_collection = {"odeem_tasks": allowed - {"listCollections"} - schedules}
+            by_collection["odeem_schedules"] = {a.removeprefix("schedules: ") for a in schedules}
             by_collection[""] = allowed & {"listCollections"}
             privileges = [
                 {"resource": {"db": database.name, "collection": c}, "actions": list(a)}
@@ -67,7 +94,7 @@ async def main(url: str) -> None:
             ]
             await database.command("createRole", "limited", privileges=privileges, roles=[])
             await database.command("createUser", "app", pwd="app", roles=["limited"])
-            address = url.split("@")[1]
+            address = url.split("@")[1].rstrip("/")
             client: AsyncMongoClient[Any] = AsyncMongoClient(
                 f"mongodb://app:app@{address}/?authSource={database.name}", w="majority"
             )

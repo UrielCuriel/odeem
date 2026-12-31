@@ -25,3 +25,7 @@ class WorkerConfigurationError(TaskError):
 
 class TaskLostError(TaskError):
     """The task no longer belongs to this run: another worker has it, or it was cancelled."""
+
+
+class CalendarError(TaskError):
+    """The calendar of a schedule failed or returned a date that is not valid."""

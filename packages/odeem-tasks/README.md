@@ -33,6 +33,8 @@ asyncio.run(worker.run())
   stored exactly once, together with the end of the task.
 - The client of a worker must ask for `w=majority`, and `run.finish()` needs a replica set.
 - Its indexes are declared in `TaskRecord` and are not created by themselves.
+- `worker.schedule()` enqueues a task every night, every 15 minutes or with a calendar of your own, once among all the
+  workers and without another process.
 - For thousands of small tasks per second, use a queue on Redis or RabbitMQ instead.
 
 The [guide](https://github.com/UrielCuriel/odeem/blob/main/docs/guide/tasks.md) explains the rest.

@@ -13,7 +13,7 @@ from statistics import median
 from typing import Any
 
 from odeem import Attr, OdeemContext
-from odeem_tasks import Run, Task, TaskRecord, Worker
+from odeem_tasks import Run, Task, TaskRecord, Worker, every
 from pymongo import AsyncMongoClient
 
 COUNT = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
@@ -23,6 +23,31 @@ ROUNDS = 5
 class Work(Task, kind="work"):
     user: Attr[str]
     number: Attr[int]
+
+
+async def occurrences(db: OdeemContext, tasks: Any) -> None:
+    """What a schedule costs each time it is looked at, and each time it enqueues."""
+    worker = Worker(db)
+    worker.schedule("s", Work(user="ada", number=1), every(timedelta(hours=1)))
+    scheduler = worker._scheduler
+    await scheduler.prepare()
+    looks: list[float] = []
+    decisions: list[float] = []
+    for _ in range(200):
+        start = time.perf_counter()
+        await scheduler.look_once()
+        looks.append(time.perf_counter() - start)
+        await tasks.delete_many({})
+        await db.database["odeem_schedules"].update_one(
+            {}, [{"$set": {"next": {"$subtract": ["$$NOW", 5]}}}]
+        )
+        start = time.perf_counter()
+        await scheduler.look_once()
+        decisions.append(time.perf_counter() - start)
+        assert await tasks.count_documents({}) == 1
+    await tasks.delete_many({})
+    print(f"Look at a schedule: {median(looks) * 1e3:.2f} ms")
+    print(f"Look, move it and enqueue: {median(decisions) * 1e3:.2f} ms")
 
 
 async def main() -> None:
@@ -116,15 +141,20 @@ async def main() -> None:
             print(f"{name:30} {total:6.2f} ms {cpu:6.2f} ms of CPU {1000 / total:7.0f} per second")
 
         await nothing()
-        worker = Worker(db)
-        worker.handles(Work)(None)  # type: ignore[arg-type]
-        running = asyncio.create_task(worker.run())
-        await asyncio.sleep(0.5)
-        cpu = time.process_time()
-        await asyncio.sleep(10)
-        print(f"Idle worker: {(time.process_time() - cpu) * 10:.2f} % of a CPU")
-        worker.stop()
-        await running
+        await occurrences(db, tasks)
+        for schedules in (0, 10):
+            worker = Worker(db)
+            worker.handles(Work)(None)  # type: ignore[arg-type]
+            for n in range(schedules):
+                worker.schedule(f"idle {n}", Work(user="ada", number=n), every(timedelta(days=9)))
+            running = asyncio.create_task(worker.run())
+            await asyncio.sleep(0.5)
+            cpu = time.process_time()
+            await asyncio.sleep(10)
+            used = (time.process_time() - cpu) * 10
+            print(f"Idle worker with {schedules} schedules: {used:.2f} % of a CPU")
+            worker.stop()
+            await running
         await client.drop_database("odeem_bench_tasks")
 
 

@@ -65,6 +65,8 @@ class TaskRecord(Model, collection=COLLECTION):
     """When it ran out of attempts."""
     expires: Attr[datetime | None] = default(None)
     """When MongoDB may delete it. Only a finished task has it."""
+    scheduled: Attr[datetime | None] = default(None)
+    """The occurrence it is for, if a schedule enqueued it."""
 
     @classmethod
     def indexes(cls) -> Iterable[Index]:
@@ -116,14 +118,7 @@ class Task(Embedded):
         """
         kind = kind_of(type(self))
         now = utc_ms(datetime.now(UTC))
-        document: Document = {
-            "_id": ObjectId() if id is None else id,
-            "kind": kind,
-            "data": _checked_data(self),
-            "created_at": now,
-            "due": _due(now, at, after),
-            "attempt": 0,
-        }
+        document = new_document(kind, checked_data(self), now, _due(now, at, after), id)
         if key is not None:
             if not isinstance(key, str) or not 0 < len(key.encode()) <= MAX_KEY:
                 raise InvalidTaskError(f"{kind}: key= must be a text of 1 to {MAX_KEY} bytes")
@@ -135,6 +130,19 @@ class Task(Embedded):
                 await durable(scope).insert_one(document, session=scope.session)
                 return Enqueued(document["_id"], True)
             return await _enqueue_once(scope, document)
+
+
+def new_document(
+    kind: str, data: Document, now: datetime, due: datetime, id: ObjectId | None = None
+) -> Document:
+    return {
+        "_id": ObjectId() if id is None else id,
+        "kind": kind,
+        "data": data,
+        "created_at": now,
+        "due": due,
+        "attempt": 0,
+    }
 
 
 async def _enqueue_once(scope: Scope, document: Document) -> Enqueued:
@@ -174,7 +182,7 @@ async def _enqueue_once(scope: Scope, document: Document) -> Enqueued:
     raise AssertionError("unreachable")
 
 
-def _checked_data(task: Task) -> Document:
+def checked_data(task: Task) -> Document:
     data: Document = encode(task)
     load_task(type(task), data)  # It may have changed since it was validated.
     if len(bson.encode(data, codec_options=CODEC)) > MAX_DATA:
@@ -212,12 +220,12 @@ def load_task[T: Task](task: type[T], data: Any) -> T:
     return task.model_validate(decode(task, data))
 
 
-def durable(scope: Scope) -> AsyncCollection[Document]:
-    """The queue, read from the primary and written with `majority`.
+def durable(scope: Scope, name: str = COLLECTION) -> AsyncCollection[Document]:
+    """A collection of the package, read from the primary and written with `majority`.
 
     A transaction takes both from its commit instead.
     """
-    collection = scope.collection(COLLECTION)
+    collection = scope.collection(name)
     if scope.session is not None:
         return collection
     return collection.with_options(

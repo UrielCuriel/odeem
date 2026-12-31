@@ -9,7 +9,7 @@ import signal
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from bson import ObjectId
@@ -19,9 +19,12 @@ from odeem.errors import ContextMismatchError
 from pymongo.errors import OperationFailure, PyMongoError
 from pymongo.read_preferences import Primary
 
+from .calendars import Calendar
+from .common import ANSWER, LAST_ANSWER, LONGEST_WAIT, UNAUTHORIZED, between, is_set
 from .errors import InvalidTaskError, TaskLostError, WorkerConfigurationError
 from .indexes import check_indexes
 from .runs import Queue, Taken, finish_in
+from .schedules import Scheduler, declared
 from .tasks import Task, kind_of, load_task
 
 logger = logging.getLogger("odeem_tasks")
@@ -30,14 +33,9 @@ type Handler[T: Task] = Callable[[T, Run], Awaitable[None]]
 type ErrorCallback = Callable[[Exception, Run], Awaitable[None]]
 type Backoff = Callable[[int], timedelta]
 
-_UNAUTHORIZED = 13
-_ANSWER = 10.0
-"""Seconds that MongoDB has to answer. A call without an answer is repeated or left to expire."""
-_LAST_ANSWER = 1.0
 _SETTLE_TRIES = 3
 _CALLBACK = 10.0
 _CANCELLING = 10.0
-_LONGEST_WAIT = 60.0
 
 
 def default_backoff(attempt: int) -> timedelta:
@@ -68,6 +66,8 @@ class Run:
         """From 1. A process that died also used one up."""
         self.attempts = attempts
         """How many this worker allows."""
+        self.scheduled: datetime | None = document.get("scheduled")
+        """The occurrence it is for, if a schedule enqueued it. It does not change in a retry."""
         self._token: str = document["token"]
         self._queue = queue
         self._keep = keep
@@ -95,7 +95,7 @@ class Run:
         try:
             # A renewal in the middle would make MongoDB abort the transaction.
             await self._stop_renewing()
-            if not await self._queue.renew(self.id, self._token, _ANSWER):
+            if not await self._queue.renew(self.id, self._token, ANSWER):
                 raise self._lose()
             async with transaction():
                 # First, so that nobody can take the task from here on.
@@ -119,7 +119,7 @@ class Run:
 
     async def _keep_renewing(self, body: asyncio.Task[None]) -> None:
         every = self._queue.lease.total_seconds() / 3
-        while not await _is_set(self._settling, every):
+        while not await is_set(self._settling, every):
             try:
                 if not await self._queue.renew(self.id, self._token, every):
                     self._lost = True
@@ -151,9 +151,9 @@ class Worker:
         """
         if not 1 <= concurrency <= 1000:
             raise InvalidTaskError("concurrency= goes from 1 to 1000")
-        _between("poll", poll, timedelta(milliseconds=50), timedelta(hours=1))
-        _between("lease", lease, timedelta(seconds=1), timedelta(hours=1))
-        _between("grace", grace, timedelta(0), timedelta(hours=1))
+        between("poll", poll, timedelta(milliseconds=50), timedelta(hours=1))
+        between("lease", lease, timedelta(seconds=1), timedelta(hours=1))
+        between("grace", grace, timedelta(0), timedelta(hours=1))
         self._context = context
         self._concurrency = concurrency
         self._poll = poll.total_seconds()
@@ -164,6 +164,7 @@ class Worker:
         self._running: dict[asyncio.Task[None], tuple[Run, asyncio.Task[None]]] = {}
         self._stopping = asyncio.Event()
         self._room = asyncio.Event()
+        self._scheduler = Scheduler(context, self._stopping)
         self._active = False
 
     def handles[T: Task](
@@ -184,9 +185,9 @@ class Worker:
         if not 1 <= attempts <= 1000:
             raise InvalidTaskError(f"{kind}: attempts= goes from 1 to 1000")
         if timeout is not None:
-            _between("timeout", timeout, timedelta(milliseconds=1), timedelta(days=1))
+            between("timeout", timeout, timedelta(milliseconds=1), timedelta(days=1))
         if keep is not None:
-            _between("keep", keep, timedelta(0), timedelta(days=3650))
+            between("keep", keep, timedelta(0), timedelta(days=3650))
 
         def register(function: Handler[T]) -> Handler[T]:
             if kind in self._handlers:
@@ -195,6 +196,24 @@ class Worker:
             return function
 
         return register
+
+    def schedule(
+        self,
+        name: str,
+        task: Task,
+        calendar: Calendar,
+        *,
+        version: int = 1,
+        late: timedelta | None = None,
+    ) -> None:
+        """Enqueue `task` at each occurrence of the calendar, once among all the workers.
+
+        `calendar` is `every()`, `daily()`, `monthly()` or a function that receives a date and
+        returns the next one. Raise `version` when you change the calendar, the task or its data.
+        After a stop only the latest missed occurrence is enqueued, and with `late` only if it is
+        no later than that. It needs a replica set.
+        """
+        self._scheduler.add(declared(name, task, calendar, version, late))
 
     def stop(self) -> None:
         """Take no more tasks, and end `run()` once the running ones do or `grace` passes."""
@@ -205,12 +224,13 @@ class Worker:
         """Run tasks until `stop()`, `SIGTERM` or `SIGINT`.
 
         `until_idle` also ends when no task can be taken, for example in a test. It does not wait
-        for the delayed ones.
+        for the delayed ones, and looks at the schedules once, when it starts.
         """
         if self._active:
             raise InvalidTaskError("This worker is already running")
         if not self._handlers:
             raise InvalidTaskError("This worker handles no task; register one with handles()")
+        self._scheduler.check_kinds(self._handlers)
         self._active = True
         self._stopping.clear()
         grace = 0.0
@@ -219,16 +239,28 @@ class Worker:
             _check_client(self._context)
             async with self._context.scope():
                 await check_indexes(self._context)
+            await self._scheduler.prepare()
             signals = self._listen()
+            if until_idle:
+                await self._scheduler.look_once()
+            else:
+                self._scheduler.start(self._schedule_ended)
             await self._take_tasks(until_idle)
             grace = self._grace
         finally:
             try:
                 await self._end_running(grace)
             finally:
-                for number in signals:
-                    asyncio.get_running_loop().remove_signal_handler(number)
-                self._active = False
+                try:
+                    await self._scheduler.end()
+                finally:
+                    for number in signals:
+                        asyncio.get_running_loop().remove_signal_handler(number)
+                    self._active = False
+
+    def _schedule_ended(self, following: asyncio.Task[None]) -> None:
+        if not following.cancelled() and following.exception() is not None:
+            self.stop()  # `run()` raises it at the end.
 
     def _listen(self) -> list[signal.Signals]:
         added = []
@@ -250,14 +282,14 @@ class Worker:
                 await self._room.wait()
                 continue
             try:
-                taken = await self._unless_stopped(self._queue.take(attempts, free, _ANSWER))
+                taken = await self._unless_stopped(self._queue.take(attempts, free, ANSWER))
             except PyMongoError as error:
-                if isinstance(error, OperationFailure) and error.code == _UNAUTHORIZED:
+                if isinstance(error, OperationFailure) and error.code == UNAUTHORIZED:
                     raise  # Waiting does not fix it.
                 errors += 1
                 logger.warning("No task could be taken: %s", type(error).__name__)
-                wait = min(self._poll * 2 ** min(errors, 10), _LONGEST_WAIT)
-                await _is_set(self._stopping, wait * random.uniform(0.5, 1))
+                wait = min(self._poll * 2 ** min(errors, 10), LONGEST_WAIT)
+                await is_set(self._stopping, wait * random.uniform(0.5, 1))
                 continue
             if taken is None:
                 return
@@ -267,7 +299,7 @@ class Worker:
             if taken.seen:
                 continue
             if not until_idle:
-                await _is_set(self._stopping, self._poll)
+                await is_set(self._stopping, self._poll)
             elif self._running:
                 await self._room.wait()
             else:
@@ -280,7 +312,7 @@ class Worker:
         try:
             await asyncio.wait([answer, stopped], return_when=asyncio.FIRST_COMPLETED)
             if not answer.done():
-                await asyncio.wait([answer], timeout=_LAST_ANSWER)
+                await asyncio.wait([answer], timeout=LAST_ANSWER)
             return await answer if answer.done() else None
         finally:
             answer.cancel()  # What it had taken, if anything, expires.
@@ -330,20 +362,20 @@ class Worker:
         name = type(error).__name__
         if run.attempt >= handler.attempts:
             logger.error("%r failed for good: %s", run, name)
-            await self._write(run, lambda: self._queue.fail(run.id, run._token, name, _ANSWER))
+            await self._write(run, lambda: self._queue.fail(run.id, run._token, name, ANSWER))
         else:
             wait = timedelta(0)
             if not (self._stopping.is_set() and isinstance(error, asyncio.CancelledError)):
                 wait = self._wait_after(handler, run)
             logger.warning("%r failed and will be retried: %s", run, name)
             await self._write(
-                run, lambda: self._queue.put_back(run.id, run._token, name, wait, _ANSWER)
+                run, lambda: self._queue.put_back(run.id, run._token, name, wait, ANSWER)
             )
         if isinstance(error, Exception):
             await self._report(error, run)
 
     def _finish(self, run: Run) -> Awaitable[bool]:
-        return self._queue.finish(run.id, run._token, run._keep, _ANSWER)
+        return self._queue.finish(run.id, run._token, run._keep, ANSWER)
 
     def _wait_after(self, handler: _Registered, run: Run) -> timedelta:
         try:
@@ -362,7 +394,7 @@ class Worker:
                 return
             except PyMongoError as error:
                 logger.warning("%r could not be settled: %s", run, type(error).__name__)
-                await _is_set(self._stopping, 0.2 * 2**attempt)
+                await is_set(self._stopping, 0.2 * 2**attempt)
         logger.error("%r has an unknown outcome: it could not be stored", run)
 
     async def _report(self, error: Exception, run: Run) -> None:
@@ -406,18 +438,3 @@ def _check_client(context: OdeemContext) -> None:
         )
     if not isinstance(client.read_preference, Primary):
         raise WorkerConfigurationError("The client of a worker must read from the primary")
-
-
-def _between(name: str, value: timedelta, least: timedelta, most: timedelta) -> None:
-    if not least <= value <= most:
-        raise InvalidTaskError(f"{name}= goes from {least} to {most}")
-
-
-async def _is_set(event: asyncio.Event, seconds: float) -> bool:
-    """Wait for the event at most that long, and return whether it is set."""
-    try:
-        async with asyncio.timeout(seconds):
-            await event.wait()
-    except TimeoutError:
-        return False
-    return True
