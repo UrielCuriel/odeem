@@ -68,6 +68,9 @@ In the last two the entities in memory keep their previous state. `save_many()` 
 was already stored gives a conflict instead of being applied twice. `insert_many()` can be repeated if the identities are
 set before the call: what was already stored gives a duplicate key.
 
+If two documents of one `insert_many()` clash with each other, one is stored and the other is in `failed`. MongoDB does not
+promise that it is the first, because the documents are not sent as an ordered list.
+
 Before MongoDB 8, `save_many()` sends one write per entity and stops at the first one that fails to meet the write
 concern, with the driver's error. The later ones are not sent.
 

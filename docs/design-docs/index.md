@@ -17,6 +17,18 @@ Every feature starts here. The order is always the same:
 2. The maintainer approves it and it becomes `Ready for Implementation`. No code is written until then.
 3. The pull request with the code changes it to `Implemented`.
 
+What each status means:
+
+- **`Implemented`** means that the code is in the same branch as the document. Pull requests are stacked and merged in
+  order, so `main` never describes something it does not have. It does not say that it is published: the changelog of each
+  package does.
+- If only a part is approved, the document stays `In Review` and says which part.
+- Each document says who approved it and when. A prototype written before that is evidence, and never counts as approval.
+- Changing a decision that was already approved needs a new approval, and the pull request says what changes. Clarifying it
+  does not.
+
+`scripts/test_docs.py` checks that this table agrees with each document, and that the links between documents work.
+
 The overall design is in [DESIGN.md](../DESIGN.md). Architecture decisions, which affect the whole project and are hard to
 reverse, go in [`docs/adr/`](../adr/index.md).
 
