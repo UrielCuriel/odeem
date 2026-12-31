@@ -3,7 +3,7 @@ title: Odeem design docs
 description: "The design of each feature, approved before its code is written"
 author: Claude, for Uriel
 created: 2026-12-29
-updated: 2026-12-29
+updated: 2026-12-31
 status: Implemented
 tags:
   - process
@@ -48,3 +48,4 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Partial updates that keep the document valid](partial-updates.md) | Implemented |
 | [Aggregations](aggregations.md) | Implemented |
 | [Data migrations and seeds](migrations.md) | In Review: seeds are not approved yet |
+| [Upsert](upsert.md) | Ready for Implementation |
