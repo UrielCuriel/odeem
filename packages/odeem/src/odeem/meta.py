@@ -6,6 +6,7 @@ import types
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from functools import cache
 from typing import (
     TYPE_CHECKING,
@@ -14,12 +15,13 @@ from typing import (
     Literal,
     TypeAliasType,
     Union,
+    cast,
     get_args,
     get_origin,
 )
 
 from annotated_types import BaseMetadata, GroupedMetadata, Predicate
-from bson import Int64
+from bson import Decimal128, Int64
 from pydantic import Discriminator, TypeAdapter, ValidationError
 from pydantic.fields import FieldInfo
 
@@ -119,12 +121,28 @@ class Variants:
 
     def model_for(self, value: Any) -> type[Embedded] | None:
         """Model of a stored value of the discriminator."""
-        return self.models.get(value) if type(value) in KINDS else None
+        kind = value if type(value) in KINDS else stored_kind(value)
+        return None if kind is None else self.models.get(kind)
 
     def condition(self, models: tuple[type[Embedded], ...]) -> dict[str, Any]:
         """Filter for the discriminator that only these variants meet."""
         values = [value for value, model in self.models.items() if model in models]
         return {"$eq": values[0]} if len(values) == 1 else {"$in": values}
+
+
+def stored_kind(value: Any) -> str | int | None:
+    """Value of a discriminator, from the type it was stored with, or `None` if it cannot be one.
+
+    As in the filters of MongoDB, `1.0` is `1` and `true` is not. In Python, `1 == True`.
+    """
+    if type(value) in KINDS:
+        return cast("str | int", value)
+    number = value.to_decimal() if isinstance(value, Decimal128) else value
+    if isinstance(number, float):
+        return int(number) if number.is_integer() else None
+    if isinstance(number, Decimal) and number.is_finite() and number == number.to_integral_value():
+        return int(number)
+    return None
 
 
 def options(base: Any) -> list[Any]:
@@ -301,7 +319,10 @@ class ModelMeta:
 
     def resolve(self, path: str) -> tuple[FieldMeta, str]:
         """Metadata and BSON path of a text path such as `"author.name"`."""
-        return resolve(FieldRef(self.model, tuple(path.split("."))))
+        ref: FieldRef[Any, Any] = FieldRef(self.model, tuple(path.split(".")))
+        for step in steps(ref)[:-1]:
+            _require_path(ref, step)
+        return resolve(ref)
 
     def describe(self) -> dict[str, Any]:
         """JSON-serializable view, without default values or code."""
@@ -515,7 +536,9 @@ def model_of(root: type[Model], document: Mapping[str, Any]) -> type[Model]:
     kind = metadata(root).kind_field
     assert kind is not None
     value: Any = document.get(kind.bson_name)
-    model = root.__odeem_kinds__.get(value) if type(value) in KINDS else None
+    if type(value) not in KINDS:
+        value = stored_kind(value)
+    model = root.__odeem_kinds__.get(value)
     if model is None:
         raise UnknownKindError(
             f"{root.__name__}: the {kind.name!r} of a stored document is of no known model; is "
@@ -586,11 +609,38 @@ def resolve(ref: FieldRef[Any, Any]) -> tuple[FieldMeta, str]:
     return found[-1].field, ".".join(s.field.bson_name for s in found)
 
 
+def _require_path(ref: FieldRef[Any, Any], step: Step) -> None:
+    if not all(reaches_inside(owner, step.field.name) for owner in step.owners):
+        raise InvalidQueryError(
+            f"{ref}: a path cannot reach the documents inside {step.field.name!r}, which is a dict "
+            "or a list of lists"
+        )
+
+
+@cache
+def reaches_inside(model: type[Embedded], name: str) -> bool:
+    """Whether a path goes into the field: MongoDB only looks inside one level of lists."""
+    return _holds_documents(metadata(model)[name].validation_type, lists=1)
+
+
+def _holds_documents(tp: Any, lists: int) -> bool:
+    from .model import Embedded
+
+    base, _ = unwrap(tp)
+    if is_union(base):
+        return any(_holds_documents(option, lists) for option in options(base))
+    if get_origin(base) in (list, set, frozenset, tuple) and lists:
+        return any(_holds_documents(arg, lists - 1) for arg in get_args(base))
+    return isinstance(base, type) and issubclass(base, Embedded)
+
+
 def nest(outer: FieldRef[Any, Any], inner: FieldRef[Any, Any]) -> FieldRef[Any, Any]:
     """Path of `outer` followed by that of `inner`."""
-    models = steps(outer)[-1].field.embedded_models
+    last = steps(outer)[-1]
+    models = last.field.embedded_models
     if not any(issubclass(m, inner.model) for m in models):
         raise InvalidQueryError(f"{outer} does not contain {inner.model.__name__}")
+    _require_path(outer, last)
     size = len(outer.path)
     chosen = ((size, inner.model),) if len(models) > 1 else ()
     later = tuple((size + position, model) for position, model in inner.variants)

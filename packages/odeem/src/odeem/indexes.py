@@ -11,11 +11,11 @@ from typing import Any, Literal, get_args, get_origin
 from pymongo import IndexModel
 from pymongo.collation import Collation
 
-from .codec import embeds_one, same_bson
+from .codec import same_bson
 from .context import OdeemContext, operation
 from .errors import InvalidIndexError, TransactionError
 from .fields import Compare, Expr, Logical, Order
-from .meta import FieldMeta, is_union, kind_condition, metadata, resolve, unwrap
+from .meta import is_union, kind_condition, metadata, reaches_inside, resolve, unwrap
 from .model import Embedded, Model
 from .query import compile_expr
 
@@ -228,20 +228,12 @@ def _unique_paths(
         if field.embedded is None:
             continue
         for nested in _unique_paths(root, field.embedded, f"{path}.", (*seen, model)):
-            if not embeds_one(field) and not _is_list(field):
+            if not reaches_inside(model, field.name):
                 raise InvalidIndexError(
-                    f"{root.__name__}: {path!r} has dynamic keys, so {nested!r} cannot be indexed"
+                    f"{root.__name__}: {path!r} is a dict or a list of lists, so {nested!r} cannot "
+                    "be indexed"
                 )
             yield nested
-
-
-def _is_list(field: FieldMeta) -> bool:
-    options = get_args(field.annotation) if is_union(field.annotation) else (field.annotation,)
-    return all(
-        get_origin(unwrap(o)[0]) in (list, set, frozenset, tuple)
-        for o in options
-        if o is not type(None)
-    )
 
 
 def _compile(model: type[Model], index: Index) -> IndexSpec:

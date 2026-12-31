@@ -126,8 +126,13 @@ def test_unique_inside_dynamic_keys_or_recursion_is_rejected() -> None:
         id: Attr[str]
         root: Attr[Tree]
 
-    with pytest.raises(InvalidIndexError, match="dynamic keys"):
-        declared_indexes(ByKey)
+    class Nested(Model):
+        id: Attr[str]
+        contacts: Attr[list[list[Contact]]]
+
+    for model in (ByKey, Nested):
+        with pytest.raises(InvalidIndexError, match="a dict or a list of lists"):
+            declared_indexes(model)
     with pytest.raises(InvalidIndexError, match="recursive"):
         declared_indexes(Forest)
 

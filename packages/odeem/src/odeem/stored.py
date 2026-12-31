@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from .fields import Id, Marker
-from .meta import is_union, metadata, unwrap
+from .meta import discriminators, is_union, metadata, options, unwrap
 from .model import Embedded
 from .refs import Ref
 
@@ -99,6 +99,8 @@ def as_stored(tp: Any, seen: tuple[type, ...] = ()) -> tuple[str, ...] | None:
         found = [as_stored(a, seen) for a in get_args(base) if a is not type(None)]
         if len(found) == 1:
             return found[0]
+        if seen and numbered(tp):
+            return None  # Pydantic would take a stored `true` for 1. Outside, the decoder looks.
         # Pydantic picks the variant. Which fields may be missing would depend on it.
         return () if all(f == () for f in found) else None
     if base in _AS_STORED:
@@ -111,10 +113,22 @@ def as_stored(tp: Any, seen: tuple[type, ...] = ()) -> tuple[str, ...] | None:
     fields = metadata(base).fields.values()
     if any(f.bson_name != f.name for f in fields):
         return None
-    if any(as_stored(f.annotation, (*seen, base)) != () for f in fields):
+    if any(as_stored(f.validation_type, (*seen, base)) != () for f in fields):
         return None
     constant = constant_defaults(base)
     return tuple(f.name for f in fields if not f.required and f.name not in constant)
+
+
+def numbered(tp: Any) -> str | None:
+    """Field that tells apart the variants of a union, or of a list of them, if it has numbers."""
+    base, _ = unwrap(tp)
+    if get_origin(base) is list:
+        return numbered(get_args(base)[0])
+    models = [unwrap(option)[0] for option in options(base)] if is_union(base) else []
+    for name in discriminators(tp):
+        if any(type(k) is int for m in models for k in get_args(metadata(m)[name].annotation)):
+            return str(name)
+    return None
 
 
 @cache

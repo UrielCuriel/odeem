@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Annotated, Any, Literal
 
 import pytest
-from bson import ObjectId
+from bson import Decimal128, Int64, ObjectId
 from odeem import (
     Attr,
     BsonName,
@@ -45,6 +45,7 @@ from pydantic import (
     ValidationError,
     model_validator,
 )
+from pymongo.errors import WriteError
 
 NOW = datetime(2026, 1, 2, tzinfo=UTC)
 
@@ -588,3 +589,96 @@ async def test_projection_of_an_unknown_variant_fails(db: OdeemContext) -> None:
             await db.database["orders"].update_one({}, change)
             with pytest.raises(ValidationError):
                 await Order.find().select(OrderOut).one()
+
+
+class Small(Embedded):
+    size: Attr[Literal[1]] = default(1)
+    note: Attr[str] = default("")
+
+
+class Large(Embedded):
+    size: Attr[Literal[2]] = default(2)
+
+
+type Sized = Annotated[Small | Large, Field(discriminator="size")]
+
+
+class Wrapped(Embedded):
+    content: Attr[Sized]
+
+
+class Parcel(Model, collection="parcels"):
+    id: Attr[int]
+    content: Attr[Sized]
+    more: Attr[list[Sized]] = default_factory(list[Sized])
+    inside: Attr[Wrapped | None] = default(None)
+
+
+async def test_a_numeric_discriminator_is_what_mongodb_says(db: OdeemContext) -> None:
+    """Reading, querying and writing agree on which variant a document is."""
+    async with db:
+        note = Parcel.content.at(Small.note)
+        small = Parcel.find().where(Parcel.content.at(Small.size).eq(1))
+        for stored, readable in (
+            (1, True),
+            (Int64(1), True),
+            (1.0, True),
+            (Decimal128("1"), True),
+            (True, False),
+            (1.5, False),
+            (float("nan"), False),
+            (Decimal128("Infinity"), False),
+            ("1", False),
+            (None, False),
+        ):
+            content = {"size": stored, "note": "a"}
+            document: dict[str, Any] = {"content": content}
+            await db.database["parcels"].replace_one({"_id": 1}, document, upsert=True)
+            assert await small.count() == readable
+            change = Parcel.update().where(Parcel.id.eq(1)).set(note, "b")
+            assert (await change.one()).matched == readable
+            if readable:
+                (parcel,) = await Parcel.find().to_list()
+                assert parcel == await Parcel.find().one()
+                assert parcel.content == Small(note="b")
+                parcel.content = Small(note="c")
+                assert await parcel.save()
+            else:
+                with pytest.raises(ValidationError):
+                    await Parcel.find().to_list()
+                with pytest.raises(ValidationError):
+                    await Parcel.find().one()
+                for other in ({"more": [{"size": 1}, content]}, {"inside": {"content": content}}):
+                    document = {"content": {"size": 1}, **other}
+                    await db.database["parcels"].replace_one({"_id": 1}, document)
+                    with pytest.raises(ValidationError):
+                        await Parcel.find().to_list()
+
+
+@pytest.mark.parametrize(
+    "tp", [list[list[Method]], dict[str, Method], list[dict[str, Card]], list[list[Card]] | None]
+)
+def test_paths_do_not_reach_everything(tp: Any) -> None:
+    """MongoDB would look for a key with the name of the field, and find nothing."""
+    model: Any = type(
+        "Holds",
+        (Model,),
+        {"__annotations__": {"id": Attr[str], "v": Attr[tp]}, "__module__": __name__},
+    )
+    with pytest.raises(InvalidQueryError, match="a path cannot reach the documents inside 'v'"):
+        model.v.at(Card.last4)
+    with pytest.raises(InvalidQueryError, match="a path cannot reach the documents inside 'v'"):
+        metadata(model).resolve("v.last4")
+
+
+async def test_mongodb_and_writes_inside_items(db: OdeemContext) -> None:
+    """Why `update()` rejects them, on every supported version."""
+    async with db:
+        await Order.insert(order(tries=[card(note="x"), Transfer(iban="ES1", note="y")]))
+        raw = db.database["orders"]
+        before = await raw.find_one({})
+        with pytest.raises(WriteError):
+            await raw.update_one({}, {"$set": {"tries.note": "z"}})
+        result = await raw.update_one({}, {"$unset": {"tries.note": ""}})
+        assert (result.matched_count, result.modified_count) == (1, 0)
+        assert await raw.find_one({}) == before
