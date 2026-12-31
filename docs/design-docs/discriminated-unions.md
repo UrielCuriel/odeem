@@ -63,7 +63,7 @@ ask for.
 | Which orders have this value in `payment.last4`? | `Order.payment.at(Card.last4).eq("4242")` |
 | Which ones were paid by card? | `Order.payment.at(Card.kind).eq("card")` |
 | Both | the two conditions in `where()` |
-| Which ones have one attempt that meets two conditions? | Not possible yet: see [the proposal](conditions-on-one-item.md) |
+| Which ones have one attempt that meets two conditions? | `matches()`: see [Conditions on one embedded value](conditions-on-one-item.md) |
 
 Two variants can use the same path. If they store different types, MongoDB compares only values of the type asked for, but
 `ne()` also matches the other variant. In a list, each condition of `where()` can be met by a different item.

@@ -42,10 +42,12 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [External filters](external-filters.md) | Implemented |
 | [Framework adapters](adapters.md) | Implemented |
 | [Bulk writes](bulk-writes.md) | Implemented |
+| [Background tasks](tasks.md) | Implemented |
+| [Periodic tasks](periodic-tasks.md) | Implemented |
 | [Discriminated unions of embedded models](discriminated-unions.md) | Implemented |
 | [Inheritance in one collection](inheritance.md) | Implemented |
 | [Unknown kinds in the base model](unknown-kinds.md) | Implemented |
-| [Conditions on one embedded value](conditions-on-one-item.md) | In Review |
+| [Conditions on one embedded value](conditions-on-one-item.md) | Implemented |
 | [Partial updates that keep the document valid](partial-updates.md) | Implemented |
 | [Adding to and removing from a list](list-updates.md) | Ready for Implementation |
 | [Aggregations](aggregations.md) | Implemented |

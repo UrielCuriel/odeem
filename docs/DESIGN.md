@@ -162,6 +162,7 @@ The versions of uv, its backend and the CI tools will be fixed when the reposito
 | `odeem-filters` | `odeem_filters` | External filters, without a framework ([design doc](design-docs/external-filters.md)) | P5 |
 | `odeem-adapters` | `odeem_adapters` | One module and one extra per framework, such as `[fastapi]` ([design doc](design-docs/adapters.md)) | P5 |
 | `odeem-migrations` | `odeem_migrations` | Data migrations, seeds and their command ([design doc](design-docs/migrations.md)) | P6 |
+| `odeem-tasks` | `odeem_tasks` | Task queue and its worker ([design doc](design-docs/tasks.md)) | After P6 |
 | `odeem-codegen` | `odeem_codegen` | Optional static generation | P6, conditional on P0 results |
 
 Extensions depend on the core, not the other way round; cycles are forbidden. An extension can evolve and publish versions independently of the core, declaring the corresponding compatibility ranges. Their distribution names and availability on PyPI will be checked before publishing.

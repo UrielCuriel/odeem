@@ -24,7 +24,7 @@ dev = [
 
 [tool.pytest.ini_options]
 testpaths = ["packages", "scripts"]
-pythonpath = ["scripts", "packages/odeem/tests"]
+pythonpath = ["scripts", "packages/odeem/tests", "packages/odeem-tasks/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = ["error"]

@@ -279,8 +279,7 @@ async def test_every_kind_of_item(db: OdeemContext, field: Any, one: Any, other:
         await update().add_to_set(field, one).one()
         assert await read() == before
         contains = Order.find().where(Order.id.eq("a"))
-        if field.path != ("route",):
-            assert await contains.where(field.contains(one)).count() == 1
+        assert await contains.where(field.contains(one)).count() == 1
         entity = await contains.one()
         assert await entity.save() is False
 
