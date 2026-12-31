@@ -3,8 +3,8 @@ title: Conditions on one embedded value
 description: "Asking for several things of the same item of a list, or of one variant of a union"
 author: Claude, for Uriel
 created: 2026-12-30
-updated: 2026-12-30
-status: In Review
+updated: 2026-12-31
+status: Implemented
 tags:
   - queries
 ---
@@ -66,7 +66,7 @@ conditions.** This is what each form compiles to, where `c` is `Card.amount.eq(5
 | --- | --- |
 | List of a union | `{"p": {"$elemMatch": {"$and": [{"kind": CARD}, c]}}}` |
 | List of one model | `{"p": {"$elemMatch": {"$and": [c]}, "$not": {"$elemMatch": {"$type": "array"}}}}` |
-| Single union | `{"$and": [{"p.kind": CARD}, {"p": {"$not": {"$type": "array"}}}, c]}` |
+| Single union | `{"$and": [{"p": {"$not": {"$type": "array"}}}, {"p.kind": CARD}, c]}` |
 | Single model | `{"$and": [{"p": {"$type": "object", "$not": {"$type": "array"}}}, c]}` |
 
 The guards are always outside the negation of a condition and inside the negation of `matches()`:
@@ -85,6 +85,13 @@ field that is missing inside an existing value, such as `Card.note.eq(None)`, ma
 **A nested `matches()` cannot leave its parent.** Inside `$elemMatch`, paths are relative to the item, and the inner one is
 compiled with the same rule. Inside a single value, every path gets the prefix of the parent, guards included. A single
 value inside an item has its guards inside the `$elemMatch` of that item.
+
+**After `at()`, it is still one value.** `Order.lines.at(Line.address).matches(...)` asks for one line whose address meets
+all of them, so every list in the path compiles to its own `$elemMatch`, and every single value to its guard. `at()` does
+not add the variant of the steps before, as in any other query.
+
+**Conditions about a base class** of several variants find any of them, if the fields are stored in the same way in all.
+Together with one about a single variant, only that one is left.
 
 **Data stored with another shape** never matches; reading it still fails, as today:
 
@@ -150,15 +157,18 @@ the implementation has to show it with `benchmarks/run.py`.
 
 - Updating the item that matched (`$[item]` and `arrayFilters`). It is the natural next step, with its own design.
 - `matches()` in `odeem-filters`, for external clients.
+- A field that holds either one embedded model or a list of them, `X | list[X]`: it is an error, because each needs a
+  different filter.
+- The filter of a partial index, where MongoDB does not support it, and `where()` of an upsert, which only takes `eq()`.
 - Dictionaries: MongoDB has no operator for "some key".
 
-## Questions for the reviewer
+## Decisions
 
-1. Is one name, `matches()`, right for lists and for single values? Recommended: yes.
-2. In a union, should the variant be added without asking? Recommended: yes. Conditions about `Card` that a `Transfer`
-   meets are the mistake this avoids, and `at()` is still there for a plain path.
+Uriel approved this design on 2026-12-31, with both recommendations:
 
-The audit of the pull request recommended yes to both, as a recommendation and not as an approval.
+1. One name, `matches()`, for lists and for single values.
+2. In a union, the variant is added without asking. Conditions about `Card` that a `Transfer` meets are the mistake this
+   avoids, and `at()` is still there for a plain path.
 
 ## Acceptance tests
 

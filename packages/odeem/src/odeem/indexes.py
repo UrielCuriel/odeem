@@ -14,7 +14,7 @@ from pymongo.collation import Collation
 from .codec import same_bson
 from .context import OdeemContext, operation
 from .errors import InvalidIndexError, TransactionError
-from .fields import Compare, Expr, Logical, Order
+from .fields import Compare, Expr, Logical, Matches, Order
 from .meta import is_union, kind_condition, metadata, reaches_inside, resolve, unwrap
 from .model import Embedded, Model
 from .query import compile_expr
@@ -274,6 +274,10 @@ def _compile(model: type[Model], index: Index) -> IndexSpec:
 def _check_partial(model: type[Model], expr: Expr[Any]) -> None:
     if not issubclass(model, expr.model):
         raise InvalidIndexError(f"The partial filter does not belong to {model.__name__}")
+    if isinstance(expr, Matches):
+        raise InvalidIndexError(
+            f"{model.__name__}: MongoDB does not support matches() in a partial index"
+        )
     if isinstance(expr, (Compare, Logical)) and expr.op not in _PARTIAL_OPERATORS:
         raise InvalidIndexError(
             f"{model.__name__}: MongoDB does not support {expr.op} in a partial index"

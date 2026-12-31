@@ -22,6 +22,7 @@ from odeem import (
     load_refs,
     omitted,
 )
+from odeem.fields import Expr
 from odeem.query import Find
 from odeem_filters import Filters, PagedFilters, filter_by, sort_by
 from pydantic import Field
@@ -193,6 +194,18 @@ def unions(order: Order) -> None:
     Order.update().set(Order.payment, Card(last4="1"))  # ok: S08 unions
     if isinstance(order.payment, Card):
         assert_type(order.payment.last4, str)  # ok: S08 unions
+    assert_type(Order.payment.matches(Card.last4.eq("1")), Expr[Order])  # ok: S08 unions
+    assert_type(Order.refund.matches(Transfer.iban.eq("1")), Expr[Order])  # ok: S08 unions
+    Order.find().where(
+        ~Order.tries.matches(~Card.last4.eq("1"), Card.kind.eq("card"))
+    )  # ok: S08 unions
+    assert_type(Note.author.matches(Author.name.eq("Ada")), Expr[Note])  # ok: S07 nested
+    Note.author.matches(Note.title.eq("Ada"))  # error: S07 nested
+    Order.payment.matches(Author.name.eq("x"))  # error: S08 unions
+    Order.refund.matches(Author.name.eq("x"))  # error: S08 unions
+    Order.tries.matches(Author.name.eq("x"))  # error: S08 unions
+    Order.payment.matches()  # error: S08 unions
+    Order.payment.matches(Card.last4)  # error: S08 unions
     Order.payment.at(Author.name)  # error: S08 unions
     Order.tries.at(Author.name)  # error: S08 unions
     Order.payment.at(Card.last4).eq(1)  # error: S08 unions
