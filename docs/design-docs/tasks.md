@@ -4,7 +4,7 @@ description: "A task queue on MongoDB, in the odeem-tasks package"
 author: Claude, for Uriel
 created: 2026-12-31
 updated: 2026-12-31
-status: Ready for Implementation
+status: Implemented
 tags:
   - tasks
   - integrations
@@ -13,7 +13,6 @@ tags:
 # Background tasks
 
 - Uriel asked for it, as an extension outside the core, and approved it (2026-12-31)
-- Evidence: throwaway scripts against MongoDB 6.0 and 8.3. They are not the implementation, and nothing of it is written
 - Revised the same day after two reviews in its pull request: ownership, final attempt, durability, keys and limits
 
 ## Problem
@@ -103,7 +102,7 @@ the task and whether this call created it.
   - The index is unique over kind and key, and covers only the records whose key is a text and whose `due` is a date. One
     without a key, failed or finished is outside, whether the field is missing or null.
   - **Without that index a key guarantees nothing**, and a task may be enqueued before any worker starts. So the first
-    `enqueue()` with a key in each process and context checks the index and fails if it is missing or different. It does not
+    `enqueue()` with a key in each process and database checks the index and fails if it is missing or different. It does not
     create it, and does not notice if someone deletes it later. The check is a separate read, also inside a transaction.
 - **`id=`** is for whoever must repeat a call whose answer was lost. If the record exists with the same kind, key and data,
   its identity is returned; if any of them differs, it is an error. It holds while the record exists: until it finishes,
@@ -232,9 +231,10 @@ same (1.9 and 2.1 ms).
 - On `SIGTERM` it stops taking tasks, and keeps renewing while it waits for a limited time. Then it cancels what is left. A
   handler that stopped gives its task back at once; one that did not keeps it until its time passes. The attempt counts, so
   a task with `attempts=1` ends as failed.
-- Whoever enqueues needs to find, insert and update in `odeem_tasks`. Both need to list its
-  indexes, and a worker also needs to remove. No
-  one needs to administer the database.
+- Whoever enqueues needs to find, insert and update in `odeem_tasks`, and a worker to find, update and remove. Both need to
+  list its indexes and the collections of the database. A worker without permission to take tasks ends with the error
+  instead of waiting.
+- `run(until_idle=True)` ends when nothing can be taken, for tests.
 - It is one process. To use more CPU, start more.
 
 ## Alternatives
@@ -257,59 +257,44 @@ same (1.9 and 2.1 ms).
 
 ## Performance
 
-One run of each case, with the server on the same machine; they give the scale and not a comparison between versions. Taking a
-task reads a single document, and as many index keys as kinds, with 50,000 records in the collection.
+`benchmarks/tasks.py`: median of 5 rounds of 400 tasks, with MongoDB 8.3 on the same machine.
 
-| | MongoDB 8.3 | MongoDB 6.0 |
+| Per task | Total | CPU |
 | --- | --- | --- |
-| Enqueue | 2.0 ms | 2.0 ms |
-| Ask when there is nothing | 1.3 ms, 0.56 of them CPU | 1.5 ms, 0.56 of them CPU |
-| Take and finish, one at a time | 202 tasks/s | 185 tasks/s |
-| The same with 8 at once | 874 tasks/s | 770 tasks/s |
-| The same with 100 at once | 729 tasks/s | 516 tasks/s |
+| `insert_one` with PyMongo | 1.78 ms | 0.54 ms |
+| `enqueue()` | 1.93 ms | 0.63 ms |
+| `enqueue(key=)` | 2.19 ms | 0.64 ms |
+| 10 loops with PyMongo, taking and deleting | 1.21 ms | 0.68 ms |
+| `Worker` with `concurrency=10`, and a handler that does nothing | 1.24 ms | 0.75 ms |
+| The same with `run.finish()` | 1.88 ms | 1.58 ms |
 
-- No task was taken twice in any case. With more at once it goes no faster, because they all compete for the oldest one: at
-  100, half of the attempts take more than 72 ms.
-- So **each process takes tasks one request at a time**, whatever its `concurrency`, and only as many as it has room for.
-  Taking 10 per request, a single process reached 1120 per second on MongoDB 8.3, against 379 one by one.
-- An idle worker uses about 0.06 % of a CPU.
+- The loops with PyMongo do not renew, retry or check who owns the task. The worker adds about 10 % of CPU to them, and
+  reaches about 800 tasks per second.
+- `run.finish()` is a transaction for each task, preceded by a renewal.
+- An idle worker uses 0.25 % of a CPU.
+- Each process takes tasks one request at a time, and only as many as it has room for. In the first scripts, with 100
+  requests at once competing for the oldest task, half of them took more than 72 ms.
 - Whoever does not install the package pays nothing.
 
-The implementation must repeat these measurements with its own code, and add the cost of Odeem on top of PyMongo.
+## Evidence
 
-## Checks for the implementation
+`packages/odeem-tasks/tests/`, against MongoDB 6, 7 and 8:
 
-These already passed in the scripts, on both versions:
+- Processes killed with `SIGKILL` before the handler, during it, and after its effect, with one and two attempts.
+- Lost answers when enqueueing, taking, renewing, finishing, putting back and failing, and lost commits. A proxy lets the
+  server do each one and closes the connection.
+- A blocked event loop, a handler that ignores cancellation, an `on_error=` that fails or hangs, `SIGTERM`, and stopping
+  without a database.
+- Simultaneous keys, also while they are released, and `cancel()` against finishing.
 
-- A task of an open transaction cannot be taken, and does not exist if the transaction is aborted.
-- When its time expires another worker takes it, and the first can no longer finish it.
-- With a process killed by `SIGKILL` before or during the handler, and one or two attempts: it is taken exactly that many
-  times and ends as failed.
-- 20 requests at once, of 10 tasks each, over 500: none is repeated, and each one received is in the database with its token.
-- A renewal in the middle of a transaction that finishes at the end aborts it. If it finishes first, a rival waits and
-  gets nothing, even with the time expired.
-- 100 simultaneous insertions with the same key store one task. Some receive a duplicate key error, which `enqueue()` must
-  turn into the identity of the existing one. Inside a transaction, an upsert of a key that exists does not abort it and a
-  plain insert does.
-- Putting back a failed task whose key is in use gives a duplicate key error.
-- The index of keys accepts any number of finished, failed or keyless records, with the fields missing or null, and a
-  single active one.
-- A transaction fails if the client reads from secondaries, and indexes cannot be listed inside it.
+Two scripts need another kind of server, so they are not in the tests:
 
-To be written with the code, with injected faults and a real MongoDB 6, 7 and 8:
+- `research/tasks/failover.py`: 600 tasks on a replica set of three, with a change of primary and another one stopped. Seven
+  runs were interrupted and repeated, and there were exactly 600 effects.
+- `research/tasks/privileges.py`: the privileges in the guide, one by one, on a server with access control.
 
-- A process killed after its effect and before finishing, and after taking a task and before starting it.
-- Lost answers when enqueueing, taking, renewing and finishing, and a commit that is unconfirmed or arrives late, also with
-  another worker already in possession.
-- A change of primary in a replica set of three, a secondary that lags behind, and clients with a weak write concern, or
-  none, or that read from secondaries.
-- Keys without their index, with a different one, and a clash with a task that finishes at that moment.
-- Two workers with different attempts, `cancel()` against finishing and retrying, and an `on_error=` that fails or hangs.
-- A blocked event loop, a handler that ignores cancellation, a thread that goes on, and `SIGTERM` without a database.
-- Workers with different kinds, documents that cannot be read, `keep=` together with `key=`, and users with only the
-  privileges above.
-
-Until they pass, the package is published as experimental.
+**Not checked:** sharded clusters, a secondary that lags behind (nothing is read from one), and a thread that goes on after
+its task is lost. The package is experimental until it has been used in a real application.
 
 ## Consequences
 
@@ -319,7 +304,6 @@ Until they pass, the package is published as experimental.
   incompatible change is a new `kind`, or a [migration](migrations.md).
 - If two transactions add the same key at once, MongoDB aborts one, and it must be repeated.
 - **Periodic tasks are left for a second design.** Meanwhile, an external cron can enqueue with a `key`.
-- REFERENCE.md still leaves a queue out of the core. With the implementation, it goes in its list of extensions.
 
 ## Decided with the approval
 
