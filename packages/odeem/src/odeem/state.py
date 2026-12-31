@@ -7,7 +7,10 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import bson
+
 from .codec import encode
+from .context import CODEC, Document
 from .errors import OdeemError
 
 if TYPE_CHECKING:
@@ -38,14 +41,28 @@ def remember(entity: Model, stored: Mapping[str, Any], *, filled: bool = False) 
     restore(entity, Snapshot(stored, values))
 
 
-def restore(entity: Model, snapshot: Snapshot | None) -> None:
+def restore(entity: Model, kept: Snapshot | bytes | None) -> None:
+    """Attach a snapshot, or the BSON of a document that had every field of the model.
+
+    BSON takes several times less memory than the decoded document, so lists keep that.
+    """
     # Bypasses Pydantic: this is not a field, and it must not affect equality or dumps.
-    object.__setattr__(entity, "__odeem_snapshot__", snapshot)
+    object.__setattr__(entity, "__odeem_snapshot__", kept)
 
 
-def snapshot_of(entity: Model) -> Snapshot | None:
+def kept_by(entity: Model) -> Snapshot | bytes | None:
+    """What `restore()` attached, as it is, to give it to another instance."""
     try:
-        found: Snapshot | None = object.__getattribute__(entity, "__odeem_snapshot__")
+        found: Snapshot | bytes | None = object.__getattribute__(entity, "__odeem_snapshot__")
     except AttributeError:
         return None
     return found
+
+
+def snapshot_of(entity: Model) -> Snapshot | None:
+    """What was last read or written. BSON is decoded on every call: only writes need it."""
+    kept = kept_by(entity)
+    if isinstance(kept, bytes):
+        document: Document = bson.decode(kept, CODEC)
+        return Snapshot(document, None)
+    return kept

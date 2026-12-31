@@ -35,6 +35,7 @@ from odeem.errors import (
     StaleDocumentError,
     UnknownFieldsError,
 )
+from odeem.state import kept_by, snapshot_of
 from pydantic import AfterValidator, ValidationError, model_validator
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -454,3 +455,79 @@ async def test_save_with_using(db: OdeemContext) -> None:
     with pytest.raises(NoActiveContextError):
         await tag.save()
     assert await tag.save(using=db) is True
+
+
+class Loose(Model, collection="loose"):
+    id: Attr[int]
+    text: Attr[str] = default("")
+    data: Attr[Any] = default(None)
+
+
+@pytest.mark.parametrize("read", ["get", "list", "page", "stream", "modify"])
+@pytest.mark.parametrize("size", [1, 10_000])
+async def test_every_read_remembers_the_document(
+    active: OdeemContext, read: str, size: int
+) -> None:
+    people = active.database["loose"]
+    documents: list[dict[str, Any]] = [
+        {"_id": i, "text": "x" * size, "data": {"at": NOW, "list": [1, 2]}, "other": i}
+        for i in range(3)
+    ]
+    await people.insert_many(documents)
+    query = Loose.find().sort(Loose.id.asc())
+    match read:
+        case "get":
+            found = [await Loose.find().where(Loose.id.eq(i)).one() for i in range(3)]
+        case "list":
+            found = await query.to_list()
+        case "page":
+            first = await query.page(2)
+            found = [*first.items, *(await query.page(2, first.next)).items]
+        case "stream":
+            async with query.stream() as rows:
+                found = [row async for row in rows]
+        case _:
+            change = Loose.update().where(Loose.id.eq(0)).set(Loose.text, "y")
+            one = await change.one_and_return("before")
+            assert one is not None
+            found = [one]
+            await people.update_one({"_id": 0}, {"$set": {"text": "x" * size}})
+    for entity, document in zip(found, documents, strict=False):
+        snapshot = snapshot_of(entity)
+        assert snapshot is not None
+        # Not a view: that would keep the whole batch of the driver in memory.
+        assert (type(kept_by(entity)) is bytes) == (read == "list")
+        assert snapshot.stored == document
+        assert not await entity.save()
+        entity.data["list"].append(3)
+        assert await entity.save()
+        assert not await entity.save()
+        stored = await people.find_one({"_id": entity.id})
+        assert stored == document | {"data": {"at": NOW.replace(tzinfo=None), "list": [1, 2, 3]}}
+
+
+async def test_long_lists_are_read_in_order(active: OdeemContext) -> None:
+    await active.database["loose"].insert_many([{"_id": i, "other": i} for i in range(250)])
+    found = await Loose.find().sort(Loose.id.asc()).to_list()
+    assert [e.id for e in found] == list(range(250))
+    assert [s.stored["other"] for e in found if (s := snapshot_of(e))] == list(range(250))
+
+
+async def test_copies_of_a_listed_entity_can_be_saved(active: OdeemContext) -> None:
+    await active.database["loose"].insert_one({"_id": 1, "text": "a", "data": [1], "other": 1})
+    [entity] = await Loose.find().to_list()
+    for copied in (copy.copy(entity), copy.deepcopy(entity)):
+        assert kept_by(copied) is kept_by(entity)
+    copied = copy.deepcopy(entity)
+    copied.data.append(2)
+    assert await copied.save() and not await entity.save()
+
+
+async def test_a_listed_document_with_missing_fields(active: OdeemContext) -> None:
+    await active.database["loose"].insert_one({"_id": 1, "other": 1})
+    [entity] = await Loose.find().to_list()
+    assert not await entity.save()
+    entity.text = "new"
+    assert await entity.save()
+    stored = await active.database["loose"].find_one({"_id": 1})
+    assert stored == {"_id": 1, "other": 1, "text": "new"}

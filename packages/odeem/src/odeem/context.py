@@ -15,6 +15,7 @@ from typing import Any, Self
 
 from bson.binary import UuidRepresentation
 from bson.codec_options import CodecOptions
+from bson.raw_bson import RawBSONDocument
 from pymongo.asynchronous.client_session import AsyncClientSession
 from pymongo.asynchronous.collection import AsyncCollection
 from pymongo.asynchronous.database import AsyncDatabase
@@ -35,6 +36,12 @@ type Document = dict[str, Any]
 CODEC: CodecOptions[Document] = CodecOptions(
     tz_aware=True, uuid_representation=UuidRepresentation.STANDARD
 )
+RAW: CodecOptions[RawBSONDocument] = CodecOptions(
+    document_class=RawBSONDocument,
+    tz_aware=True,
+    uuid_representation=UuidRepresentation.STANDARD,
+)
+"""Leaves documents as MongoDB sent them, to remember many of them in little memory."""
 
 
 class Scope:
@@ -65,6 +72,9 @@ class Scope:
 
     def collection(self, name: str) -> AsyncCollection[Document]:
         return self.context.database.get_collection(name, codec_options=CODEC)
+
+    def raw_collection(self, name: str) -> AsyncCollection[RawBSONDocument]:
+        return self.context.database.get_collection(name, codec_options=RAW)
 
     @asynccontextmanager
     async def track(self) -> AsyncGenerator[None]:
