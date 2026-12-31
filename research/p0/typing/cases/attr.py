@@ -241,6 +241,16 @@ async def instance_writes(note: Note, other: Other) -> None:
     await Note.save_many([other])  # error: P3 save in bulk
 
 
+async def upserts(note: Note) -> None:
+    query = Note.update().where(Note.title.eq("x"))
+    upsert = query.or_insert(NoteCreate(title="x"))  # ok: P3 upsert
+    assert_type(await upsert.one_and_return("after"), Note)  # ok: P3 upsert
+    assert_type(await upsert.one_and_return("before"), Note | None)  # ok: P3 upsert
+    await Note.upsert_many([upsert, query.or_insert(note)])  # ok: P3 upsert
+    query.or_insert(OtherCreate(title="x"))  # error: P3 upsert
+    await Other.upsert_many([upsert])  # error: P3 upsert
+
+
 async def references(link: Link, note: Note, other: Other) -> None:
     assert_type(link.note, Ref[Note])  # ok: P4 references
     link.note = Ref.to(note)  # ok: P4 references

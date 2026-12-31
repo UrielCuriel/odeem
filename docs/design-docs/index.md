@@ -48,4 +48,4 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Partial updates that keep the document valid](partial-updates.md) | Implemented |
 | [Aggregations](aggregations.md) | Implemented |
 | [Data migrations and seeds](migrations.md) | In Review: seeds are not approved yet |
-| [Upsert](upsert.md) | Ready for Implementation |
+| [Upsert](upsert.md) | Implemented |

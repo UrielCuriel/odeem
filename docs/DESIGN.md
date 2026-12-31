@@ -548,7 +548,7 @@ Implemented in P3: [design doc](design-docs/saving-and-revision.md).
 
 Fields such as `created_at` and `updated_at` are materialized or updated in compiled paths that correspond to their semantics. Document insert, upsert, update, replace and bulk writes; incompatible paths must be rejected or announce limitations before running. Use a consistent policy of UTC and BSON precision.
 
-Bulk writes: [design doc](design-docs/bulk-writes.md).
+Bulk writes: [design doc](design-docs/bulk-writes.md). Upserts: [design doc](design-docs/upsert.md).
 
 Arbitrary hooks are not equated with declarative rules. A hook records which operations it covers and whether it runs per document or per command. Do not assume that a hook applied to an instance can run for each document of a bulk. The raw mode makes explicit that it does not automatically keep hooks, dates, revisions or validation of the complete document.
 
