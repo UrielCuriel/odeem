@@ -4,7 +4,7 @@ description: "Schedules that enqueue tasks, in the odeem-tasks package"
 author: Claude, for Uriel
 created: 2026-12-31
 updated: 2026-12-31
-status: Ready for Implementation
+status: Implemented
 tags:
   - tasks
 ---
@@ -140,11 +140,13 @@ recalculated when they change, so one occurrence may keep the old time.
   schedules it asks nothing.
 - This is apart from running tasks: it does not use a place of `concurrency=`, and tasks go on if a schedule fails. If
   MongoDB does not answer or there is a conflict, it waits longer each time, up to a minute.
-- It needs to find, insert and update in `odeem_schedules`. There are no indexes to create: the name is the `_id`. Names
+- It needs to find, insert and update in `odeem_schedules`, and to insert in `odeem_tasks`. There are no indexes to
+  create: the name is the `_id`. Names
   have up to 100 characters.
 - `ScheduleRecord` is a normal model, so whatever is late or that nobody runs can be queried. It has a hash of the
   definition, not the data of the task.
 - `TaskRecord` gains an optional field, `scheduled`.
+- `run(until_idle=True)` looks at the schedules once, when it starts.
 
 ## Alternatives
 
@@ -162,29 +164,44 @@ recalculated when they change, so one occurrence may keep the old time.
 - **Cron expressions as text in the package:** familiar, but it means a dependency or a parser of our own, and an error
   in one is only seen when it does not run.
 
+## Performance
+
+`benchmarks/tasks.py`, with MongoDB 8.3 on the same machine:
+
+| | Time |
+| --- | --- |
+| Look at a schedule, once a minute or at its date | 0.89 ms |
+| Look, move the date and enqueue, for each occurrence | 5.60 ms |
+| Idle worker without schedules, or with 10 | 0.24 and 0.25 % of a CPU |
+
+Enqueueing, taking and running tasks costs the same as before.
+
 ## Evidence
 
-Two throwaway prototypes on the real `odeem-tasks`, with MongoDB 6 and 8:
+`packages/odeem-tasks/tests/test_calendars.py` and `test_schedules.py`, the second against MongoDB 6, 7 and 8:
 
-- Four processes with a schedule of every half second, one of them killed with `SIGKILL` every 0.7 s, 18 times: 29 and
-  28 occurrences in a row, none repeated or missing.
-- With 100 missed occurrences, one task. With the previous one unfinished, none, and the date moves on.
-- 20 workers of two versions starting at once: the higher one stays. In an upgrade with 5 old and 5 new workers, no old
-  one moved the schedule after the change, and the new kind did not overlap with the old.
-- A commit whose answer is lost, applied and not applied: one task in both cases, and the record is the right one.
-- The latest occurrence after a year stopped: 4 calls with a schedule of every 10 seconds, and 21 with one of Mondays.
-- `daily()` in 5 time zones, at 3 times and for 20 years: one a day. Also a change of half an hour (Lord Howe) and a day
-  that did not exist (Samoa, 30 December 2011).
-- **A process killed inside the transaction delays the occurrence about 70 s.** MongoDB keeps the abandoned transaction
-  for a minute by default (`transactionLifetimeLimitSeconds`), and the others get a conflict until then. A commit that
-  never reached the server does the same. Nothing is lost or repeated, and that transaction lasts about 5 ms.
+- Exact dates in UTC when the clocks skip an hour or half, repeat an hour, or skip a day (Samoa, 30 December 2011). One a
+  day for 8 years in 4 zones.
+- The search of the latest occurrence gives the same as going through all, and after 20 years stopped needs fewer than 10
+  calls with a schedule of every 10 seconds.
+- 12 workers looking at once, 20 workers of two versions starting at once, and processes killed with `SIGKILL`: no date
+  enqueued twice.
+- Commits whose answer is lost, one or several in a row.
+- Cancelling the last task while the next occurrence is decided, a new version that changes the kind, a schedule
+  deleted and declared again, and a calendar that fails while another goes on.
 
-**Performance.** Each occurrence costs 4.7 ms on MongoDB 8 and 5.2 ms on MongoDB 6, and each look at a schedule 0.8 and
-1.1 ms, measured before adding the version and the check of the last task. Taking and running tasks does not change.
+Two scripts need another kind of server, so they are not in the tests:
 
-**Not checked:** a change of primary, and sharded clusters, which stay out of what is supported for now. The
-implementation must have tests for the first, and for the errors of a calendar, a schedule deleted and declared again,
-and cancelling or finishing the last task while the next occurrence is decided.
+- `research/tasks/schedules.py`: 4 workers and a schedule of every 0.2 s on a replica set of three, with a change of
+  primary and another one stopped. No date was enqueued twice, and the longest gap was 3 s.
+- `research/tasks/privileges.py`: the privileges in the guide, one by one.
+
+**A process killed inside the transaction delays the occurrence about 70 s**, measured with the prototype. MongoDB keeps the
+abandoned transaction for a minute by default (`transactionLifetimeLimitSeconds`), and the others get a conflict until
+then. A commit that never reached the server does the same. Nothing is lost or repeated.
+
+**Not checked:** sharded clusters, which stay out of what is supported for now, and workers with different versions of
+`tzdata`.
 
 ## Consequences
 

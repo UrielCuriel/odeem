@@ -103,6 +103,53 @@ async with db:
 - For something urgent, start a worker that only handles that. There are no priorities.
 - To use more CPU, start more processes.
 
+## Run them periodically
+
+A schedule enqueues a task at each date of a calendar. Any worker can declare it, and each date is enqueued at most once
+however many there are. It needs a replica set.
+
+```python
+from datetime import time
+
+from odeem_tasks import ScheduleRecord, daily, every, monthly
+
+
+class CleanUp(Task, kind="clean_up"):
+    older_than_days: Attr[int]
+
+
+nightly = Worker(db)
+
+
+@nightly.handles(CleanUp)
+async def clean_up(task: CleanUp, run: Run) -> None:
+    ...  # It deletes what is older, counting from `run.scheduled`.
+
+
+nightly.schedule("clean-up", CleanUp(older_than_days=30), daily(time(3), zone="America/Mexico_City"))
+await nightly.run(until_idle=True)
+
+async with db:
+    stored = await ScheduleRecord.find().one()
+    print(stored.id, stored.version)  # clean-up 1
+```
+
+- `run.scheduled` is the date that the task was enqueued for, also in a retry. Use it instead of the current time.
+- `every(timedelta(minutes=15))`, `daily(time(8), zone="Europe/Madrid", days=[0])` for Mondays, or
+  `monthly(1, time(0), zone="UTC")`.
+- A calendar can also be a function that receives a date in UTC and returns the next one, with its time zone. For a cron
+  expression, with `croniter`: `lambda after: croniter("0 3 * * *", after).get_next(datetime)`.
+- **Raise `version=` when you change the calendar, the task or its data.** Without it the worker does not start. Old workers
+  leave the new version alone during a deployment. If you go back to old code, the schedule stops, and the log says
+  so, until you raise its version or delete its `ScheduleRecord`.
+- A new schedule waits for its first date. If no worker was running, the latest missed one is enqueued, only once.
+  `late=timedelta(hours=1)` skips it if it is later than that.
+- If the task of the previous date has not finished, the new one is skipped. `ScheduleRecord.last` says what happened:
+  `enqueued`, `late` or `overlap`.
+- When the clocks skip 02:30, it runs at 03:30. When they repeat 01:30, it runs once.
+- A `next` that stays in the past means that no worker runs the schedule.
+- If a process dies just while it enqueues, that date can wait about a minute for another worker.
+
 ## When something fails
 
 An exception uses up an attempt, and the task is tried again after 10 seconds, then 20, up to an hour. `backoff=` changes
@@ -147,7 +194,8 @@ a new `kind`: keep the handler of the old one until none is left.
 ## Privileges
 
 Whoever enqueues needs `find`, `insert`, `update` and `listIndexes` on `odeem_tasks`. A worker needs `find`, `update`,
-`remove` and `listIndexes`, apart from what its handlers do. Both need `listCollections` on the database, to compare the
+`remove` and `listIndexes`, apart from what its handlers do. One with schedules also needs `insert` on `odeem_tasks`, and
+`find`, `insert` and `update` on `odeem_schedules`. All of them need `listCollections` on the database, to compare the
 indexes.
 
 ```python

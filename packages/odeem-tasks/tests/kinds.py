@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -36,6 +36,13 @@ class Other(Task, kind="other"):
 
 def no_wait(attempt: int) -> timedelta:
     return timedelta(0)
+
+
+def often(after: datetime) -> datetime:
+    """A calendar of every half second: `every()` starts at ten."""
+    half = timedelta(milliseconds=500)
+    start = datetime(1970, 1, 1, tzinfo=UTC)
+    return start + half * ((after - start) // half + 1)
 
 
 def worker(context: OdeemContext, **options: Any) -> Worker:

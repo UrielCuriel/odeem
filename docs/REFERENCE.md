@@ -95,7 +95,8 @@ Developer experience is judged by how much knowledge the developer has to keep i
 
 - External filters and a thin adapter for FastAPI.
 - Tools for schema evolution and migrations.
-- A task queue stored with the data ([design doc](design-docs/tasks.md)).
+- A task queue stored with the data ([design doc](design-docs/tasks.md)), also
+  [periodically](design-docs/periodic-tasks.md).
 - Generation of stubs or code to complement static analysis.
 - Additional support for aggregations, relations and other proven use cases.
 

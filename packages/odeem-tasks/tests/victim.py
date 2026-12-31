@@ -6,7 +6,7 @@ import signal
 import sys
 from datetime import timedelta
 
-from kinds import Note, no_wait, worker
+from kinds import Note, Other, no_wait, often, worker
 from odeem import OdeemContext
 from odeem_tasks import Run
 from pymongo import AsyncMongoClient
@@ -27,6 +27,14 @@ async def main(url: str, name: str, moment: str, attempts: int) -> None:
             print("ready", flush=True)
             await asyncio.sleep(60)
 
+    if moment == "schedule":
+        done = client[name]["done"]
+
+        @victim.handles(Other, attempts=attempts)
+        async def other(task: Other, run: Run) -> None:
+            await done.insert_one({"scheduled": run.scheduled})
+
+        victim.schedule("s", Other(), often)
     if moment == "before":
         victim._start = lambda document: os.kill(os.getpid(), signal.SIGKILL)  # type: ignore
     if moment == "after":

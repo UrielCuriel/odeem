@@ -43,7 +43,7 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Framework adapters](adapters.md) | Implemented |
 | [Bulk writes](bulk-writes.md) | Implemented |
 | [Background tasks](tasks.md) | Implemented |
-| [Periodic tasks](periodic-tasks.md) | Ready for Implementation |
+| [Periodic tasks](periodic-tasks.md) | Implemented |
 | [Discriminated unions of embedded models](discriminated-unions.md) | Implemented |
 | [Inheritance in one collection](inheritance.md) | Implemented |
 | [Unknown kinds in the base model](unknown-kinds.md) | Implemented |
