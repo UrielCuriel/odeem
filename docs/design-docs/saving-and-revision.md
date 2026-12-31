@@ -27,7 +27,7 @@ await note.replace()   # the complete document
 **`save()`** compares the entity with what was read and sends a `$set` with the fields that differ.
 
 - The unit of change is the declared field. An embedded model is compared field by field; a list or a dictionary is
-  written whole.
+  written whole, and so is an embedded model [with a validator in its field](partial-updates.md) without a `Revision()`.
 - It only works with instances that come from `find()`, `insert()` or `one_and_return()`. Any other has nothing to be
   compared with, and fails with `NotLoadedError`.
 - The complete entity is validated before writing, including `@model_validator`s.

@@ -31,6 +31,7 @@ from .errors import (
     PartialWriteError,
 )
 from .fields import Compare, Expr, FieldRef, Logical, Order
+from .limits import Limits, increment_condition, parent_conditions
 from .meta import (
     Step,
     Variants,
@@ -750,6 +751,7 @@ class Assignment:
     op: Literal["$set", "$unset", "$inc"]
     field: FieldRef[Any, Any]
     value: Any = None
+    limits: Limits | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -790,9 +792,16 @@ class Update[M: Model]:
         """Assign a value, which is validated with the constraints of the field."""
         return self._assign(Assignment("$set", field, value))
 
-    def inc[N: (int, float)](self, field: FieldRef[M, N], value: N) -> Update[M]:
-        """Add `value` to a number in MongoDB. The constraints of the field are not checked."""
-        return self._assign(Assignment("$inc", field, value))
+    def inc[N: (int, float)](
+        self, field: FieldRef[M, N], value: N, *, limits: Limits | None = None
+    ) -> Update[M]:
+        """Add `value` to a number in MongoDB.
+
+        If the sum can go past a limit of the field, such as `ge=0`, say what to do: with
+        `limits="check"`, a document where it would does not match; with `limits="ignore"` it is
+        written, and then it cannot be read.
+        """
+        return self._assign(Assignment("$inc", field, value, limits))
 
     def unset(self, field: FieldRef[M, Any]) -> Update[M]:
         """Remove the key. Not the same as assigning `None`."""
@@ -815,21 +824,30 @@ class Update[M: Model]:
         update: dict[str, Document] = {}
         paths: list[str] = []
         chosen: _Chosen = {}
+        limits: list[Document] = []
+        inside: list[list[Step]] = []
         for item in self.assignments:
             found = steps(item.field)
             leaf = found[-1]
             path = leaf.field.bson_name
             if len(found) > 1:
                 path = ".".join([step.field.bson_name for step in found])
+                if item.op != "$unset":
+                    inside.append(self._with_kinds(found))
             self._guard(item, found, path, paths, chosen)
             paths.append(path)
             value: Any = ""
             if item.op != "$unset":
                 # An increment is not the final value: only its type is checked.
                 adapter = query_adapter if item.op == "$inc" else write_adapter
-                value = encode(
-                    _check(adapter(leaf.owners[0], leaf.field.name), item.value, item.field)
-                )
+                checked = _check(adapter(leaf.owners[0], leaf.field.name), item.value, item.field)
+                value = encode(checked)
+                if item.op == "$inc":
+                    limit = increment_condition(
+                        item.field, path, self._with_kinds(found), checked, item.limits
+                    )
+                    if limit is not None:
+                        limits.append(limit)
             elif any(metadata(model)[leaf.field.name].required for model in leaf.owners):
                 raise InvalidQueryError(f"{item.field} is required and cannot be removed")
             update.setdefault(item.op, {})[path] = value
@@ -839,11 +857,10 @@ class Update[M: Model]:
             elif field.managed == "revision":
                 update.setdefault("$inc", {})[field.bson_name] = 1
         # A field of one variant must not end up inside another.
-        conditions = (
-            [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
-            if chosen
-            else ()
-        )
+        conditions = [{path: variants.condition(m)} for path, (variants, m) in chosen.items()]
+        if inside:
+            conditions += parent_conditions(inside)
+        conditions += limits
         return UpdateCommand(
             collection=self.model.__odeem_collection__,
             filter=_known_filter(
@@ -853,6 +870,14 @@ class Update[M: Model]:
             ),
             update=cast("Document", update),
         )
+
+    def _with_kinds(self, found: list[Step]) -> list[Step]:
+        """An update of the base model also reaches the documents of its subclasses."""
+        if self.model.__odeem_root__ is not self.model:
+            return found
+        first = found[0]
+        owners = (*first.owners, *self.model.__odeem_kinds__.values())
+        return [Step(owners, first.field), *found[1:]]
 
     def _guard(
         self, item: Assignment, found: list[Step], path: str, paths: list[str], chosen: _Chosen
