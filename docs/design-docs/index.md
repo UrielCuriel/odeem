@@ -50,3 +50,4 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Aggregations](aggregations.md) | Implemented |
 | [Data migrations and seeds](migrations.md) | Implemented |
 | [Upsert](upsert.md) | Implemented |
+| [Dates, durations, secrets and other types](stored-types.md) | In Review |
