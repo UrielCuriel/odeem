@@ -23,10 +23,14 @@ work, so make it easy to check. The rules for contributors are in [CONTRIBUTING.
 | `packages/odeem-adapters/` | Separate package: one module and one extra per framework, such as `fastapi` |
 | `research/p0/typing/cases/attr.py` | Static typing guarantees |
 | `scripts/release.py` | Version and changelog, derived from pull request labels |
-| `docs/guide/` | User guide, in English; `test_guide.py` runs its examples |
-| `docs/` | Design, decisions and research, in Spanish |
+| `docs/guide/` | User guide; `test_guide.py` runs its examples |
+| `docs/` | Design, decisions and research |
 
-Read `docs/adr/` before changing an area it covers. If the task contradicts an accepted decision, stop and say so
+A new feature starts with a design doc in `docs/design-docs/`, in a pull request of its own. **Do not write its code until a
+maintainer approves the design.** An ADR in `docs/adr/` is only for an architecture decision: one that affects the whole
+project and is hard to reverse. A feature is not one.
+
+Read both folders before changing an area they cover. If the task contradicts an accepted decision, stop and say so
 instead of working around it.
 
 ## Rules the code must keep
@@ -53,7 +57,8 @@ instead of working around it.
 - Fix the cause. Do not skip a test, loosen an assertion or add `type: ignore` to get a green result.
 - Do not edit the version or `CHANGELOG.md`. Fill in the "Changelog" section of the pull request and add its
   `change:` label, as CONTRIBUTING.md explains.
-- Write code, docstrings and error messages in English.
+- Everything in the repository is in English: code, comments, tests, error messages, documents, file names, commits
+  and pull requests. Issues may also be in Spanish.
 - Documentation is docstrings and Markdown. Every public name has a docstring, and a change that users notice updates
   `docs/guide/`. The public website lives in another repository.
 - Keep the diff to the task. Propose unrelated improvements in an issue.

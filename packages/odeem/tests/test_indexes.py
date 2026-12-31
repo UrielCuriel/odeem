@@ -1,4 +1,4 @@
-"""P4: índices declarados e inspección de sólo lectura (A10 y A27)."""
+"""P4: declared indexes and read-only inspection (A10 and A27)."""
 
 from collections.abc import Iterable
 from datetime import datetime, timedelta
@@ -75,7 +75,7 @@ def test_declared_offline() -> None:
     assert found["s_1"] == ((("s", 1),), {"unique": True})
     assert found["contact.e_1"] == ((("contact.e", 1),), {"unique": True})
     assert found["kind_1_size_-1"] == ((("kind", 1), ("size", -1)), {})
-    # A10: mismas claves con distinto filtro, ninguna desaparece.
+    # A10: same keys with different filters, neither disappears.
     assert found["big"][1] == {"partialFilterExpression": {"size": {"$gt": 100}}}
     assert found["small"][1] == {"partialFilterExpression": {"size": {"$lt": 10}}}
     assert found["seen_1"][1] == {"expireAfterSeconds": 86400}
@@ -136,7 +136,7 @@ async def test_inspection_never_changes_the_collection(db: OdeemContext) -> None
     with pytest.raises(NoActiveContextError):
         await Account.inspect_indexes()
     async with db:
-        # Ni siquiera crea la colección.
+        # It does not even create the collection.
         plan = await Account.inspect_indexes()
         assert set(states(plan).values()) == {"missing"} and not plan.satisfied
         assert await db.database.list_collection_names() == []
@@ -180,7 +180,7 @@ async def test_differences_conflicts_and_additional(db: OdeemContext) -> None:
 
 
 async def test_plan_matches_what_the_server_accepts(db: OdeemContext) -> None:
-    """Lo ausente se puede crear; lo distinto o en conflicto, no."""
+    """What is missing can be created; what is different or in conflict cannot."""
     from pymongo.errors import OperationFailure
 
     accounts = db.database["accounts"]
@@ -218,5 +218,5 @@ async def test_collection_collation_is_inherited(db: OdeemContext) -> None:
     await create(db, model)
     plan = await model.inspect_indexes(using=db)
     assert plan.satisfied
-    # `backwards` es un default propio de fr_CA que la declaración no menciona.
+    # `backwards` is a default of fr_CA that the declaration does not mention.
     assert ("collation.backwards",) in [c.unverified for c in plan.equivalent]

@@ -1,4 +1,4 @@
-"""Las páginas de docs/guide se ejecutan tal cual, y sus salidas son las que muestran."""
+"""The pages of docs/guide run as they are, and their outputs are the ones they show."""
 
 import ast
 import inspect
@@ -17,7 +17,7 @@ PAGES = {p.name: text for p in sorted(GUIDE.glob("*.md")) if "```python" in (tex
 
 
 def expected_output(source: str) -> list[str]:
-    """Comentarios tras un `print()`, y las líneas de comentario al final de un bloque."""
+    """Comments after a `print()`, and the comment lines at the end of a block."""
     lines = []
     for block in re.findall(r"```python\n(.*?)```", source, re.S):
         body = block.splitlines()
@@ -39,7 +39,7 @@ async def test_guide_page(
     url = os.environ.get("ODEEM_MONGO_RS")
     connects = "mongodb://" in source
     if connects and not url:
-        pytest.skip("define ODEEM_MONGO_RS para esta prueba")
+        pytest.skip("set ODEEM_MONGO_RS for this test")
     source = re.sub(r'"mongodb://[^"]*"', repr(url), source).replace(
         'client["guide', f'client["{name}'
     )

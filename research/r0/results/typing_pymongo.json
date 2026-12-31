@@ -1,0 +1,79 @@
+{
+ "library": "pymongo",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T4": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T5": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T7": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"dict[str, int]\" cannot be assigned to parameter \"document\" of type \"Note | RawBSONDocument\" in function \"insert_one\"",
+   "pyright_strict": "matches: Argument of type \"dict[str, int]\" cannot be assigned to parameter \"document\" of type \"Note | RawBSONDocument\" in function \"insert_one\"",
+   "mypy_strict": "matches: error: Argument 1 to \"insert_one\" of \"AsyncCollection\" has incompatible type \"dict[str, int]\"; expected \"Note | RawBSONDocument\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Invalid argument to key \"title\" with declared type `str` on TypedDict `Note`: value of type `Literal[1]`"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T11": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

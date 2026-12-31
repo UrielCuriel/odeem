@@ -1,132 +1,132 @@
 ---
-title: Odeem — Research & P0 Feasibility Plan
+title: "Odeem: Research & P0 Feasibility Plan"
 version: 0.1.0-draft
 design_baseline: 0.4.0-draft
 date: 2026-12-24
 status: Planned
 ---
 
-# Investigación y viabilidad de Odeem
+# Research and feasibility of Odeem
 
-Este es el plan de investigación, no un informe de resultados. No se ha ejecutado la comparación ni se han validado las APIs propuestas. La [referencia](REFERENCE.md) y el [diseño](DESIGN.md) establecen la línea base. Su propósito es decidir si tiene sentido construir un ODM independiente antes de empezar P1.
+This is the research plan, not a report of results. The comparison has not been run and the proposed APIs have not been validated. The [reference](REFERENCE.md) and the [design](DESIGN.md) set the baseline. Its purpose is to decide whether building an independent ODM makes sense before starting P1.
 
-## 1. Pregunta de investigación
+## 1. Research question
 
-¿La combinación de metadatos públicos offline, contratos reutilizables, expresiones inspeccionables y contexto de ejecución delimitado aporta una mejora comprobable frente a un ODM existente o una extensión pequeña sobre PyMongo?
+Does the combination of public offline metadata, reusable contracts, inspectable expressions and a bounded execution context bring a verifiable improvement over an existing ODM or a small extension on top of PyMongo?
 
-No buscar demostrar a priori que Odeem gana. Si otra solución satisface los casos con menos complejidad y mantenimiento, evaluar adoptarla o extenderla. El resultado puede ser abandonar, reformular o continuar.
+Do not set out to show that Odeem wins. If another solution satisfies the cases with less complexity and maintenance, evaluate adopting or extending it. The result may be to abandon, reformulate or continue.
 
-## 2. Orden y entregables
+## 2. Order and deliverables
 
-1. **R0 — Benchmark funcional de alternativas:** inventario de APIs, licencias, compatibilidad y pruebas.
-2. **R1 — Spike de tipado:** selector de campos, operadores y modelos Pydantic offline.
-3. **R2 — Spike de contratos y creación:** clase declarada y forma dinámica, validación, FastAPI y ciclo de vida.
-4. **R3 — Spike de contexto:** ámbito, using explícito, sesiones, tareas y streaming.
-5. **R4 — Decisión:** ADRs y registro Go/No-Go; sólo entonces P1.
+1. **R0, functional benchmark of alternatives:** inventory of APIs, licenses, compatibility and tests.
+2. **R1, typing spike:** field selector, operators and offline Pydantic models.
+3. **R2, contracts and creation spike:** declared class and dynamic form, validation, FastAPI and life cycle.
+4. **R3, context spike:** scope, explicit using, sessions, tasks and streaming.
+5. **R4, decision:** ADRs, design docs and a Go/No-Go record; only then P1.
 
-Las pruebas pueden vivir en un área aislada de investigación. No crear paquetes vacíos, núcleo de producción, workflows de release ni publicar distribuciones durante esta etapa. Mantener entorno reproducible mediante uv cuando se ejecuten los experimentos.
+The tests can live in an isolated research area. Do not create empty packages, a production core or release workflows, or publish distributions, during this stage. Keep a reproducible environment with uv when the experiments are run.
 
-## 3. Alternativas a evaluar
+## 3. Alternatives to evaluate
 
-| Candidato | Razón de inclusión | Estado |
+| Candidate | Reason for including it | Status |
 | --- | --- | --- |
-| Beanie 2.x | ODM de referencia con Pydantic, licencia permisiva en la rama histórica | Pendiente de verificar versión y licencia |
-| Beanie 3.x | Dirección metadata/plataforma; comparar capacidades públicas y condiciones de uso | Pendiente; no portar código ni asumir equivalencia con 2.x |
-| ODMantic | Enfoque de modelos y motor MongoDB | Pendiente |
-| MongoEngine | ODM consolidado, contraste de ergonomía y modelo de consulta | Pendiente; marcar diferencias sync/async |
-| LightODM | Alternativa mínima; comprobar costo real de extenderla | Pendiente |
-| PyMongo + Pydantic | Baseline del driver y una capa propia pequeña | Pendiente |
+| Beanie 2.x | Reference ODM with Pydantic, permissive license in the historical branch | Version and license still to be verified |
+| Beanie 3.x | Metadata/platform direction; compare public capabilities and terms of use | Pending; do not port code or assume equivalence with 2.x |
+| ODMantic | Approach based on models and a MongoDB engine | Pending |
+| MongoEngine | Established ODM, a contrast in ergonomics and query model | Pending; mark sync/async differences |
+| LightODM | Minimal alternative; check the real cost of extending it | Pending |
+| PyMongo + Pydantic | Baseline of the driver and a small layer of one's own | Pending |
 
-Consultar documentación oficial, distribución versionada, licencia y repositorio autorizado. Si una biblioteca no funciona en Python 3.14, registrar instalación y compatibilidad por separado; probar, cuando sea posible, su versión soportada en entorno aislado sin confundirlo con la evaluación en 3.14. Las condiciones de licencia y API pública de cada versión se verificarán antes de ejecutar o distribuir pruebas; no copiar código restringido.
+Consult official documentation, the versioned distribution, the license and the authorized repository. If a library does not work on Python 3.14, record installation and compatibility separately; try, when possible, its supported version in an isolated environment without confusing it with the evaluation on 3.14. The license terms and public API of each version will be verified before running or distributing tests; do not copy restricted code.
 
-## 4. Fixture común
+## 4. Common fixture
 
-Usar entidades sintéticas, sin datos reales: Note (id, title, body, internal_tag, created_at, updated_at), Tag (id, label) y una referencia. Incluir alias BSON, una restricción de string, un subdocumento y un identificador personalizado. Para índices usar dos filtros parciales sintéticos y un caso de unicidad de texto cuya collation sea explícita.
+Use synthetic entities, without real data: Note (id, title, body, internal_tag, created_at, updated_at), Tag (id, label) and a reference. Include a BSON alias, a string constraint, an embedded document and a custom identifier. For indexes use two synthetic partial filters and a case of text uniqueness whose collation is explicit.
 
-MongoDB temporal real con dos bases independientes; para transacciones usar una topología compatible y una incompatible de prueba. Registrar versiones exactas de Python, uv, Pydantic, driver, ODM, MongoDB, SO, configuración de validación y analizadores. No presentar diferencias de latencia como benchmark si no se controlan las condiciones.
+A real temporary MongoDB with two independent databases; for transactions use a compatible topology and an incompatible one for testing. Record exact versions of Python, uv, Pydantic, driver, ODM, MongoDB, OS, validation settings and type checkers. Do not present latency differences as a benchmark if the conditions are not controlled.
 
-## 5. Matriz R0: comparación funcional
+## 5. R0 matrix: functional comparison
 
-Los casos son iguales conceptualmente; no exigir la sintaxis de Odeem para aprobar. Cada resultado se clasifica como nativo, extensión documentada, workaround, no disponible o no verificado. Indicar esfuerzo y restricciones para la extensión en vez de reducirlo a sí/no.
+The cases are conceptually the same; do not require Odeem's syntax to pass. Each result is classified as native, documented extension, workaround, not available or not verified. State the effort and the restrictions of the extension instead of reducing it to yes/no.
 
-| Caso | Prueba | Evidencia esperada |
+| Case | Test | Expected evidence |
 | --- | --- | --- |
-| R01 | Modelo completo válido/inválido sin MongoDB | Resultado y error reproducibles |
-| R02 | Metadatos públicos offline: tipo, alias, índice, campo interno | API pública y salida |
-| R03 | Contratos creación/patch/salida con restricciones compartidas | Tipos, validadores, exposición y OpenAPI |
-| R04 | Mismo modelo en dos bases simultáneas | Aislamiento y ausencia de mutación de clase |
-| R05 | Selector tipado existente/inexistente y valor incompatible | Diagnósticos de Pyright, ty, mypy |
-| R06 | Inspección de filtro/update sin ejecutar | Comando y alias reproducibles |
-| R07 | Dos sets encadenados y conflicto padre/hijo | BSON final, error o limitación |
-| R08 | Cambios disjuntos de dos lectores; replace de campos desconocidos | Estado final y política |
-| R09 | Índices parciales con mismas claves, opciones distintas | Catálogo real, conflicto si aplica |
-| R10 | Fecha administrada por inserción/update y codificación submodelo | Valor BSON, comportamiento de raw |
-| R11 | Referencia por id sin carga implícita | BSON y cantidad de consultas |
-| R12 | Filtro/orden/proyección/conteo y alias | Resultados coherentes en datos estables |
-| R13 | find_one_and_update, retorno antes/después, reclamación concurrente | Resultado y comando único |
-| R14 | Transacción real, error si no soportada | Sesión, rollback y diagnóstico |
-| R15 | Compatibilidad, licencia y extensión vía API pública | Fuente primaria, versión y costo estimado |
+| R01 | Complete valid/invalid model without MongoDB | Reproducible result and error |
+| R02 | Public offline metadata: type, alias, index, internal field | Public API and output |
+| R03 | Creation/patch/output contracts with shared constraints | Types, validators, exposure and OpenAPI |
+| R04 | Same model in two databases at once | Isolation, and no mutation of the class |
+| R05 | Typed selector, existing/nonexistent, and incompatible value | Diagnostics of Pyright, ty, mypy |
+| R06 | Inspecting a filter/update without running it | Reproducible command and alias |
+| R07 | Two chained sets, and a parent/child conflict | Final BSON, error or limitation |
+| R08 | Disjoint changes by two readers; replace with unknown fields | Final state and policy |
+| R09 | Partial indexes with the same keys, different options | Real catalog, conflict if any |
+| R10 | Date managed by insert/update, and encoding of an embedded model | BSON value, behavior of raw |
+| R11 | Reference by id without implicit loading | BSON and number of queries |
+| R12 | Filter/sort/projection/count and alias | Coherent results on stable data |
+| R13 | find_one_and_update, return before/after, concurrent claiming | Result and a single command |
+| R14 | Real transaction, error if not supported | Session, rollback and diagnostic |
+| R15 | Compatibility, license and extension through public API | Primary source, version and estimated cost |
 
-Para cada alternativa y caso, conservar un enlace a evidencia pública y, cuando la licencia lo permita, el script original de prueba, comandos, resultados observados y limitaciones. Registrar explícitamente los casos no probados. Un fallo aislado no prueba que una biblioteca sea inadecuada: evaluar una extensión delgada y documentar el costo de mantenerla.
+For each alternative and case, keep a link to public evidence and, when the license allows it, the original test script, commands, observed results and limitations. Explicitly record the cases not tested. An isolated failure does not prove that a library is unsuitable: evaluate a thin extension and document the cost of maintaining it.
 
-## 6. R1: prototipo estático
+## 6. R1: static prototype
 
-Primario: Pyright con configuración estricta y fixtures positivas/negativas. Secundarios: ty y mypy; registrar diferencias y versiones, sin convertir los tres en promesas idénticas.
+Primary: Pyright with strict configuration and positive/negative fixtures. Secondary: ty and mypy; record differences and versions, without turning the three into identical promises.
 
-Comparar descriptor de acceso dual, namespace de campos, función fields(Model), campos declarados de forma explícita y alternativas con stubs optativos. Integrarlos con Pydantic usando APIs públicas. Evitar una segunda definición manual de cada campo; medir qué se repite.
+Compare a dual-access descriptor, a namespace of fields, a function fields(Model), explicitly declared fields and alternatives with optional stubs. Integrate them with Pydantic using public APIs. Avoid a second manual definition of each field; measure what is repeated.
 
-| Caso | Resultado requerido |
+| Case | Required result |
 | --- | --- |
-| S01 | Una instancia Note devuelve el tipo normal del atributo |
-| S02 | El selector reconocido permite comparación y set de valor correcto |
-| S03 | Campo inexistente produce error estático |
-| S04 | Valor incompatible produce error estático por método explícito |
-| S05 | Campo de otro modelo se rechaza estáticamente si el selector lo permite y siempre en runtime |
-| S06 | Validación Pydantic sigue funcionando sin DB, sin plugin exclusivo ni codegen obligatorio |
-| S07 | Anidados, listas, referencias, inferencia de resultado y alias: documentar qué es viable y cuál es el fallback |
+| S01 | A Note instance returns the attribute's normal type |
+| S02 | The recognized selector allows comparing and setting a correct value |
+| S03 | A nonexistent field produces a static error |
+| S04 | An incompatible value produces a static error through an explicit method |
+| S05 | A field of another model is rejected statically if the selector allows it, and always at runtime |
+| S06 | Pydantic validation still works without a DB, without an exclusive plugin or mandatory codegen |
+| S07 | Nested models, lists, references, inferred results and aliases: document what is viable and what the fallback is |
 
-Los casos S01–S06 deben pasar para la API básica que pretende ser type-safe. S07 delimita alcance; no prometer inferencia universal. Usar pruebas de compilación estática que distingan errores esperados de fallos ajenos.
+Cases S01 to S06 must pass for the basic API that claims to be type-safe. S07 bounds the scope; do not promise universal inference. Use static compilation tests that tell expected errors from unrelated failures.
 
-## 7. R2: contratos y ciclo de vida
+## 7. R2: contracts and life cycle
 
-Comparar clase declarada Contract[Note], clase Pydantic convencional con alias de tipo reutilizable y contrato dinámico runtime. Probar endpoint con parámetro declarado, OpenAPI, restricciones de campo, alias, validadores dependientes de campos ausentes, campos internos, extras, patch omitido vs null y tipado de respuesta. La construcción de una clase por llamada runtime no se contabiliza como inferencia.
+Compare a declared class Contract[Note], a conventional Pydantic class with a reusable type alias, and a dynamic runtime contract. Test an endpoint with a declared parameter, OpenAPI, field constraints, aliases, validators that depend on missing fields, internal fields, extras, a patch with omitted vs null, and the typing of the response. Building a class through a runtime call does not count as inference.
 
-Probar creación sin id/fechas en el contrato de entrada; entidad completa con id/fechas requeridos. Separar valores generados en cliente, administrados al insertar y datos de negocio explícitos. Validar que una inserción conceptual devuelva entidad completa, sin sentinel incompatible o falsa nulabilidad. Registrar el paso que exige P2 para comprobar una operación real del driver.
+Test creation without id/dates in the input contract; a complete entity with required id/dates. Separate values generated in the client, values managed on insert, and explicit business data. Validate that a conceptual insert returns a complete entity, without an incompatible sentinel or false nullability. Record the step that P2 requires to check a real driver operation.
 
-## 8. R3: contexto y concurrencia
+## 8. R3: context and concurrency
 
-- Activar, anidar, salir, excepción y cancelación; confirmar restauración.
-- Misma base y bases distintas en tareas independientes; ningún token mutable compartido por contexto.
-- Tarea hija creada dentro del ámbito, que opera dentro o después de su cierre; no aceptar ámbito expirado.
-- gather/TaskGroup dentro de transacción: rechazar acceso de tareas hijas a la sesión propietaria y cambio de contexto.
-- Activación por petición FastAPI comparada con lifespan y streaming; probar cierre temprano del generador y cancelación.
-- using=db explícito sin ámbito: resolver en ámbito gestionado; conflicto con sesión activa, expiración y cursor no migrable.
-- Probar el contrato de lectura/ejecución sin construir todavía un ODM completo. Las garantías del frame no reemplazan semántica o recursos del driver.
+- Activate, nest, exit, exception and cancellation; confirm restoration.
+- Same database and different databases in independent tasks; no mutable token shared by context.
+- A child task created inside the scope, which operates inside it or after it closes; do not accept an expired scope.
+- gather/TaskGroup inside a transaction: reject access by child tasks to the owning session, and a change of context.
+- Activation per FastAPI request compared with lifespan and streaming; test early closing of the generator and cancellation.
+- Explicit using=db without a scope: resolve in a managed scope; conflict with an active session, expiry and a cursor that cannot migrate.
+- Test the read/execution contract without building a complete ODM yet. The guarantees of the frame do not replace the driver's semantics or resources.
 
-## 9. Gate de decisión R4 / P0
+## 9. R4 / P0 decision gate
 
-| Gate | Go si… | No-Go si… |
+| Gate | Go if… | No-Go if… |
 | --- | --- | --- |
-| Alternativas | Se identifica al menos un conjunto de casos valiosos que una solución existente no cubre razonablemente con API pública/extensión pequeña | Una biblioteca o extensión menor satisface los casos y cuesta menos mantenerla |
-| Tipado | S01–S06 pasan en Pyright; no codegen obligatorio, plugin exclusivo ni APIs privadas/inestables | No hay selector verificable, destruye ergonomía Pydantic o exige repetir todos los campos de forma manual |
-| Contratos | Clase declarada tipable y usable en Pydantic/FastAPI, restricciones compartidas, selección positiva y forma de creación validable | No se puede reutilizar semántica sin perder seguridad o depender de magia incompatible |
-| Contexto | Prototipo de ámbito/using confirma aislamiento, restauración y rechazo de vigencia/casos de sesión; riesgos pendientes acotados | Fugas no resueltas, sesión compartida o destino ambiguo sin controles viables |
+| Alternatives | At least one set of valuable cases is identified that an existing solution does not reasonably cover with public API or a small extension | A library or a minor extension satisfies the cases and costs less to maintain |
+| Typing | S01 to S06 pass in Pyright; no mandatory codegen, exclusive plugin or private/unstable APIs | There is no verifiable selector, it destroys Pydantic's ergonomics, or it requires repeating every field by hand |
+| Contracts | A declared class that can be typed and used in Pydantic/FastAPI, shared constraints, positive selection and a form of creation that can be validated | Semantics cannot be reused without losing safety or depending on incompatible magic |
+| Context | The scope/using prototype confirms isolation, restoration and rejection of validity/session cases; pending risks are bounded | Unresolved leaks, a shared session or an ambiguous target without viable controls |
 
-Registrar Go, Replantear o No-Go con pruebas, alternativas y decisión motivada. Replantear exige cambiar la propuesta y repetir los casos críticos. No construir P1 porque simplemente exista un documento de resultados. Si Go, el primer release permanece limitado a P1–P2.
+Record Go, Rethink or No-Go with tests, alternatives and a reasoned decision. Rethinking requires changing the proposal and repeating the critical cases. Do not build P1 just because a document of results exists. If it is Go, the first release stays limited to P1 and P2.
 
-## 10. Formato de registro por experimento
+## 10. Record format per experiment
 
 ```text
-ID / fecha:
-Candidato y versión:
-Hipótesis:
-Entorno y comandos:
-Script/ruta/referencia:
-Resultado esperado:
-Resultado observado:
-Estado (pass/fail/partial/not-run):
-Limitación, alternativa o costo de extensión:
-Decisión:
+ID / date:
+Candidate and version:
+Hypothesis:
+Environment and commands:
+Script/path/reference:
+Expected result:
+Observed result:
+Status (pass/fail/partial/not-run):
+Limitation, alternative or cost of extension:
+Decision:
 ```
 
-La investigación deberá producir una tabla comparativa con evidencia comprobable, matriz de tipado, resultados de contratos y contexto, ADRs de selector/contratos/creación/contexto y una decisión explícita. No se presupone que el proyecto vaya a continuar ni que las APIs ilustrativas sean implementables.
+The research must produce a comparison table with verifiable evidence, a typing matrix, results for contracts and context, ADRs for the selector and the context, a design for contracts and creation, and an explicit decision. It is not assumed that the project will continue, or that the illustrative APIs can be implemented.

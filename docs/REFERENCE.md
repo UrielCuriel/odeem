@@ -1,9 +1,9 @@
 ---
-title: Odeem — Project Reference
+title: "Odeem: Project Reference"
 version: 0.4.0-draft
 date: 2026-12-24
 status: Draft
-language: es
+language: en
 license_intent: Apache-2.0
 ---
 
@@ -13,106 +13,106 @@ license_intent: Apache-2.0
 >
 > The metadata-first ODM for modern Python.
 
-Odeem es una biblioteca de mapeo objeto-documento para MongoDB, diseñada desde cero para Python moderno. Su propósito es mejorar la experiencia de desarrollo mediante modelos declarativos, metadatos públicos, consultas explícitas y contratos derivados de una misma definición semántica.
+Odeem is an object-document mapping library for MongoDB, designed from scratch for modern Python. Its purpose is to improve the developer experience through declarative models, public metadata, explicit queries and contracts derived from a single semantic definition.
 
-Este documento establece la identidad, el alcance y los compromisos del proyecto. El [Design Document](DESIGN.md) desarrolla la arquitectura; [RESEARCH.md](RESEARCH.md) establece las pruebas previas. Ambos documentos comparten la línea base 0.4.0-draft; posteriores revisiones pueden avanzar independientemente y no corresponden a versiones de paquetes. Ambos son documentos vivos: describen una intención de diseño, no una biblioteca ya publicada ni una API implementada.
+This document sets the project's identity, scope and commitments. The [Design Document](DESIGN.md) develops the architecture; [RESEARCH.md](RESEARCH.md) sets the tests that come first. Both documents share the baseline 0.4.0-draft; later revisions may move independently and do not correspond to package versions. Both are living documents: they describe a design intent, not a library already published or an implemented API.
 
-## 1. Identidad
+## 1. Identity
 
-| Propiedad | Definición |
+| Property | Definition |
 | --- | --- |
-| Nombre | Odeem |
-| Pronunciación | O-deem; inspirado en la pronunciación de ODM, con un guiño a Odín. |
-| Naturaleza | Biblioteca OSS, no plataforma. |
-| Público objetivo | Desarrolladores Python que trabajan con MongoDB y valoran seguridad, legibilidad y ergonomía. |
-| Python mínimo | 3.14. |
-| Base de datos inicial | MongoDB. |
-| Dependencias principales | Pydantic v2 y PyMongo; versiones concretas por validar. |
-| Licencia objetivo | Apache License 2.0. |
-| Dirección técnica | Python-first, metadata-first, contract-first, explicit-first. |
+| Name | Odeem |
+| Pronunciation | O-deem; inspired by how ODM is pronounced, with a nod to Odin. |
+| Nature | An OSS library, not a platform. |
+| Audience | Python developers who work with MongoDB and value safety, readability and ergonomics. |
+| Minimum Python | 3.14. |
+| Initial database | MongoDB. |
+| Main dependencies | Pydantic v2 and PyMongo; exact versions to be validated. |
+| Intended license | Apache License 2.0. |
+| Technical direction | Python-first, metadata-first, contract-first, explicit-first. |
 
-El nombre de distribución y el espacio de importación propuestos son `odeem`. Su disponibilidad registral y en índices de paquetes deberá comprobarse antes de publicar.
+The proposed distribution name and import namespace are `odeem`. Their availability as a trademark and in package indexes must be checked before publishing.
 
-## 2. El problema
+## 2. The problem
 
-La persistencia y la exposición de datos suelen exigir varias representaciones de una misma entidad: documentos, modelos de creación, actualizaciones parciales, respuestas, proyecciones, esquemas BSON e interfaces de consulta. Que estas representaciones sean distintas es correcto; que deban repetir manualmente sus tipos, restricciones y nombres de campo no lo es.
+Storing and exposing data usually requires several representations of the same entity: documents, creation models, partial updates, responses, projections, BSON schemas and query interfaces. That these representations differ is right; that they must repeat their types, constraints and field names by hand is not.
 
-Otros problemas recurrentes son:
+Other recurring problems are:
 
-- Metadatos que solo se conocen después de conectar la aplicación a la base de datos.
-- Incompatibilidades al alternar entre consultas de alto nivel y operaciones del driver.
-- APIs aparentemente tipadas que aceptan campos inexistentes o valores incompatibles sin advertencia.
-- Reemplazos completos accidentales, actualizaciones silenciosamente descartadas y reglas de escritura inconsistentes.
-- Dependencia de estado global por modelo y referencias con carga implícita.
-- Índices declarados que no coinciden con los existentes.
-- Pruebas que necesitan una base incluso para comprobar validación o compilación de una consulta.
+- Metadata that is only known after connecting the application to the database.
+- Incompatibilities when switching between high-level queries and driver operations.
+- APIs that look typed but accept nonexistent fields or incompatible values without a warning.
+- Accidental full replacements, silently discarded updates and inconsistent write rules.
+- Dependence on global state per model, and references that load implicitly.
+- Declared indexes that do not match the existing ones.
+- Tests that need a database even to check validation or the compilation of a query.
 
-Odeem no parte de la premisa de que todos los problemas se solucionan con más abstracciones. Su propuesta es que las abstracciones esenciales sean consultables, coherentes y pequeñas.
+Odeem does not start from the premise that every problem is solved with more abstractions. Its proposal is that the essential abstractions be inspectable, coherent and small.
 
-## 3. Visión
+## 3. Vision
 
-**Definir una entidad una vez, declarar explícitamente sus diferentes representaciones y utilizar el mismo conocimiento semántico en todas las operaciones compatibles.**
+**Define an entity once, declare its different representations explicitly, and use the same semantic knowledge in every compatible operation.**
 
-Una entidad puede definir la identidad, los tipos, los nombres de persistencia, restricciones, referencias, reglas de escritura y campos internos. Los contratos derivados eligen qué información está disponible en cada frontera; no es necesario copiar las definiciones de campo.
+An entity can define identity, types, stored names, constraints, references, write rules and internal fields. Derived contracts choose what information is available at each boundary; field definitions do not need to be copied.
 
-La fuente de verdad es la declaración del dominio y sus contratos explícitos, no la colección BSON, la documentación HTTP ni el código generado. El motor de metadatos transforma esas declaraciones en descriptores inspeccionables. La infraestructura decide cómo ejecutarlos, sin reconstruir la semántica a partir de cadenas y diccionarios.
+The source of truth is the domain declaration and its explicit contracts, not the BSON collection, the HTTP documentation or generated code. The metadata engine turns those declarations into inspectable descriptors. The infrastructure decides how to execute them, without rebuilding the semantics from strings and dictionaries.
 
-Una sola definición no implica una sola clase para todos los propósitos. Una contraseña de entrada y su hash persistido son conceptos distintos. Una política de autorización o una operación de negocio no se deduce de una lista de campos.
+A single definition does not mean a single class for every purpose. An input password and its stored hash are different concepts. An authorization policy or a business operation is not deduced from a list of fields.
 
-## 4. Principios fundamentales
+## 4. Fundamental principles
 
-| Principio | Compromiso |
+| Principle | Commitment |
 | --- | --- |
-| Metadata-first | Los metadatos son una API pública y documentada, independiente de la conexión. |
-| Domain-first | Los modelos y contratos no deben depender de un framework web o de una instancia activa de MongoDB. |
-| Python-first | El flujo normal es escribir Python, importar y ejecutar. No hay compilación ni generación de código obligatorias. |
-| Contract-first | Las fronteras de lectura y escritura se declaran explícitamente, con selección positiva de campos. |
-| Type-aware | Usar tipado estático donde sea fiable y validación en ejecución donde la inferencia no sea posible. Las limitaciones se documentan. |
-| Explicit over implicit | Activar el contexto de ejecución es explícito; resolverlo dentro del ámbito activo es responsabilidad de Odeem. Referencias, transacciones y reemplazos son deliberados. |
-| Safe by default | Rechazar escrituras contradictorias y no ocultar fallos, degradaciones transaccionales o inconsistencias de esquema. |
-| Composable | El motor de metadatos es reutilizable; las integraciones consumen interfaces públicas. |
-| Progressive abstraction | El escape hacia PyMongo existe, con límites de garantías explícitos. |
-| Performance by evidence | Medir antes de optimizar. Python puro es la implementación inicial. |
-| Open source | Licencia permisiva, decisiones técnicas públicas y participación externa mediante procesos de revisión. |
+| Metadata-first | Metadata is a public, documented API, independent of the connection. |
+| Domain-first | Models and contracts must not depend on a web framework or on a running MongoDB instance. |
+| Python-first | The normal flow is to write Python, import and run. There is no mandatory compilation or code generation. |
+| Contract-first | Read and write boundaries are declared explicitly, with positive selection of fields. |
+| Type-aware | Use static typing where it is reliable, and runtime validation where inference is not possible. The limits are documented. |
+| Explicit over implicit | Activating the execution context is explicit; resolving it inside the active scope is Odeem's responsibility. References, transactions and replacements are deliberate. |
+| Safe by default | Reject contradictory writes, and do not hide failures, transactional degradation or schema inconsistencies. |
+| Composable | The metadata engine is reusable; integrations consume public interfaces. |
+| Progressive abstraction | The escape to PyMongo exists, with explicit limits on the guarantees. |
+| Performance by evidence | Measure before optimizing. Pure Python is the initial implementation. |
+| Open source | A permissive license, public technical decisions and outside participation through review. |
 
-La DX se evalúa por la cantidad de conocimiento que debe mantener el desarrollador, la previsibilidad del comportamiento y la claridad de los errores, no por la cantidad de funcionalidades incluidas.
+Developer experience is judged by how much knowledge the developer has to keep in mind, how predictable the behavior is and how clear the errors are, not by the number of features included.
 
-## 5. Qué es y qué no es Odeem
+## 5. What Odeem is and is not
 
-### Núcleo
+### Core
 
-- Modelos Pydantic y metadatos públicos de campos, tipos, aliases, referencias e índices.
-- Contratos y proyecciones derivados, independientes de HTTP.
-- Contextos de ejecución delimitados, gestionados internamente por Odeem, aislados entre tareas y compatibles con múltiples bases. Sin registro ni vinculación obligatorios por modelo.
-- Consultas, orden, proyección y actualizaciones compilables sin conexión.
-- Codificación BSON, CRUD asíncrono, sesiones y control de concurrencia.
-- Referencias mediante identidad, sin resolución implícita.
-- Declaración, inspección y comparación de índices.
-- Errores específicos y comandos inspeccionables.
-- Herramientas de pruebas para compilación y MongoDB real.
+- Pydantic models and public metadata of fields, types, aliases, references and indexes.
+- Derived contracts and projections, independent of HTTP.
+- Bounded execution contexts, managed internally by Odeem, isolated between tasks and compatible with several databases. No mandatory registration or binding per model.
+- Queries, sorting, projection and updates that compile without a connection.
+- BSON encoding, asynchronous CRUD, sessions and concurrency control.
+- References by identity, without implicit resolution.
+- Declaration, inspection and comparison of indexes.
+- Specific errors and inspectable commands.
+- Testing tools for compilation and for a real MongoDB.
 
-### Extensiones independientes, posteriores y optativas
+### Independent extensions, later and optional
 
-- Filtros externos y un adaptador delgado para FastAPI.
-- Herramientas de evolución de esquemas y migraciones.
-- Generación de stubs o código para complementar el análisis estático.
-- Soporte adicional de agregaciones, relaciones y otros casos demostrados de uso.
+- External filters and a thin adapter for FastAPI.
+- Tools for schema evolution and migrations.
+- Generation of stubs or code to complement static analysis.
+- Additional support for aggregations, relations and other proven use cases.
 
-### Fuera de alcance
+### Out of scope
 
-- Framework web, generador universal de APIs o de paneles administrativos.
-- Identidad, autenticación, autorización general y RBAC.
-- Servidor MCP, BI, notebooks y workflows.
-- Cola de tareas propia en el núcleo. Una extensión futura requeriría justificación y diseño independientes.
-- Abstracción de múltiples motores como objetivo inicial.
-- Compatibilidad idéntica con otros ODMs.
-- Un compilador obligatorio o núcleo nativo obligatorio.
+- A web framework, or a universal generator of APIs or admin panels.
+- Identity, authentication, general authorization and RBAC.
+- An MCP server, BI, notebooks and workflows.
+- A task queue of its own in the core. A future extension would need its own justification and design.
+- Abstracting several engines as an initial goal.
+- Identical compatibility with other ODMs.
+- A mandatory compiler or a mandatory native core.
 
-## 6. Experiencia de desarrollo deseada
+## 6. Desired developer experience
 
-Los siguientes ejemplos son bocetos de API, no código que hoy pueda importarse. Los nombres exactos, la ergonomía del selector tipado y las firmas son decisiones sujetas al prototipo descrito en DESIGN.md.
+The following examples are API sketches, not code that can be imported today. The exact names, the ergonomics of the typed selector and the signatures are decisions subject to the prototype described in DESIGN.md.
 
-### Una definición reutilizable
+### A reusable definition
 
 ```python
 from datetime import datetime
@@ -132,7 +132,7 @@ class User(Model):
     updated_at: Attr[Annotated[datetime, UpdatedAt()]]
 ```
 
-La forma principal candidata para fronteras estáticas es una clase declarada que Odeem verifica contra el modelo. Repite la selección y las anotaciones que exige el análisis estático, pero no restricciones, aliases ni validadores compatibles.
+The main candidate form for static boundaries is a declared class that Odeem checks against the model. It repeats the selection and the annotations that static analysis requires, but not compatible constraints, aliases or validators.
 
 ```python
 class UserCreate(Contract[User]):
@@ -145,33 +145,33 @@ class UserPublic(Contract[User]):
     email: EmailStr
     created_at: datetime
 
-# Forma dinámica: validación runtime, no inferencia estática garantizada.
+# Dynamic form: runtime validation, static inference not guaranteed.
 UserPatch = User.contract(include=("name", "email"), partial=True)
 ```
 
-El estado persistido conserva identidad y fechas requeridas. Un contrato de creación excluye valores administrados; la inserción devuelve una entidad completa validada. Los datos de negocio adicionales obligatorios, como un hash, se suministran mediante una acción o contrato interno explícito, no se inventan. Los detalles de `Contract[T]` y la materialización se probarán en P0.
+The stored state keeps the required identity and dates. A creation contract excludes managed values; the insert returns a complete, validated entity. Additional mandatory business data, such as a hash, is supplied through an action or an explicit internal contract, and is not made up. The details of `Contract[T]` and of materialization will be tested in P0.
 
-La atribución de identidad, los campos generados y cualquier transformación de negocio siguen teniendo un responsable explícito. Los contratos externos deben rechazar campos no declarados y nunca heredan nuevas propiedades públicas automáticamente.
+The assignment of identity, generated fields and any business transformation still have an explicit owner. External contracts must reject undeclared fields, and never inherit new public properties automatically.
 
-### Consulta explícita
+### Explicit query
 
 ```python
 db = OdeemContext(client["example"])
 
 query = User.find().where(User.email.eq("person@example.org"))
-command = query.compile()  # no requiere contexto activo ni conexión
+command = query.compile()  # needs no active context or connection
 
 async with db:
     users = await query.to_list()
 ```
 
-El modelo y la consulta no guardan la conexión. Odeem resuelve el contexto activo al ejecutar una operación de persistencia; si no existe o ha expirado, rechaza la operación antes de acceder al driver, salvo la alternativa explícita gestionada `await query.to_list(using=db)` para ausencia de ámbito. No puede evadir transacciones ni revivir ámbitos expirados.
+The model and the query do not keep the connection. Odeem resolves the active context when it runs a persistence operation; if there is none or it has expired, it rejects the operation before reaching the driver, except for the explicit managed alternative `await query.to_list(using=db)` when there is no scope. It cannot evade transactions or revive expired scopes.
 
-### Contexto de ejecución
+### Execution context
 
 **Models are defined, not initialized. The context belongs to execution, not the model.**
 
-Los modelos se definen sin inicializar una conexión. No hay un registro central obligatorio ni un paso de vinculación manual de cada modelo. La activación explícita de un ámbito mediante `async with db` es suficiente, y la selección del contexto dentro del ámbito es estado ambiental delimitado por tarea, no una conexión global almacenada en el modelo.
+Models are defined without initializing a connection. There is no mandatory central registry and no step that binds each model by hand. Explicitly activating a scope with `async with db` is enough, and the choice of context inside the scope is ambient state bounded by task, not a global connection stored in the model.
 
 ```python
 async with production:
@@ -180,60 +180,60 @@ async with production:
     async with development:
         other_users = await User.find().to_list()
 
-    # El contexto anterior se restaura automáticamente.
+    # The previous context is restored automatically.
     more_users = await User.find().to_list()
 ```
 
-La activación no crea índices ni ejecuta migraciones. Las operaciones de esquema son deliberadas y requieren un contexto activo. Las transacciones se activan dentro de un contexto, sin propagar sesiones manualmente.
+Activation does not create indexes or run migrations. Schema operations are deliberate and require an active context. Transactions are activated inside a context, without passing sessions by hand.
 
-La implementación utilizará `ContextVar` y un control explícito de la vigencia de cada ámbito; no basta con que una variable tenga valor. Los ámbitos anidados se restauran ante errores o cancelación; las tareas hijas podrán participar mientras su ámbito sea válido y no compartan indebidamente una sesión. La aplicación mantiene el control de la elección de base, autorización y recursos.
+The implementation will use `ContextVar` and explicit control of each scope's validity; a variable having a value is not enough. Nested scopes are restored after errors or cancellation; child tasks may take part while their scope is valid and they do not improperly share a session. The application keeps control of the choice of database, authorization and resources.
 
-## 7. Seguridad y coherencia
+## 7. Safety and coherence
 
-- El modelo no es una autorización. Un contrato de salida limita la forma de datos; la aplicación determina quién puede leerlos.
-- No se exponen campos internos mediante selección implícita ni mediante cambios posteriores al modelo.
-- La actualización parcial distingue un campo ausente de un valor nulo.
-- Índices únicos y otras restricciones dependen de su materialización real en MongoDB; declarar un índice no equivale a crearlo.
-- El motor no promete integridad referencial relacional ni ejecución exactamente una vez.
-- Las operaciones crudas no se deben confundir con las garantías del camino compilado.
-- Los errores deben identificar qué operación y qué campo fallaron, sin incluir secretos o valores sensibles indiscriminadamente.
+- The model is not an authorization. An output contract limits the shape of the data; the application determines who can read it.
+- Internal fields are not exposed through implicit selection, nor through later changes to the model.
+- A partial update tells a missing field from a null value.
+- Unique indexes and other constraints depend on their actually existing in MongoDB; declaring an index is not creating it.
+- The engine does not promise relational referential integrity or exactly-once execution.
+- Raw operations must not be confused with the guarantees of the compiled path.
+- Errors must identify which operation and which field failed, without indiscriminately including secrets or sensitive values.
 
-## 8. Política de compatibilidad
+## 8. Compatibility policy
 
-El proyecto apunta deliberadamente a Python 3.14+ por estrategia greenfield: priorizar el lenguaje moderno y reducir mantenimiento histórico, aceptando menor adopción inicial. No se afirma que sea técnicamente imposible en versiones anteriores. Se comprobará una matriz de versiones. La compatibilidad se promete únicamente para versiones soportadas y verificadas; no se presumirá soporte automático de versiones futuras de Python, Pydantic, PyMongo o MongoDB.
+The project deliberately targets Python 3.14+ as a greenfield strategy: to put the modern language first and reduce historical maintenance, accepting lower initial adoption. It is not claimed to be technically impossible on earlier versions. A matrix of versions will be checked. Compatibility is promised only for supported and verified versions; automatic support for future versions of Python, Pydantic, PyMongo or MongoDB will not be assumed.
 
-Utilizar APIs públicas de las dependencias; cuando el comportamiento deseado no pueda obtenerse sin una interfaz privada o inestable, documentar la decisión y evaluar alternativas. Mantener una implementación Python pura como referencia funcional. Optimizaciones nativas solo después de pruebas comparativas.
+Use the public APIs of the dependencies; when the desired behavior cannot be had without a private or unstable interface, document the decision and evaluate alternatives. Keep a pure Python implementation as the functional reference. Native optimizations come only after comparative tests.
 
-Los contratos públicos —metadatos, IR documentado, contexto y operaciones— deben tener reglas de compatibilidad versionadas. Durante 0.x, cambios incompatibles se anuncian en el changelog con guía de migración. Al estabilizar la API, se formaliza la política de deprecación y versiones.
+Public contracts (metadata, documented IR, context and operations) must have versioned compatibility rules. During 0.x, incompatible changes are announced in the changelog with a migration guide. When the API becomes stable, the deprecation and version policy is formalized.
 
-## 9. Comunidad y sostenibilidad
+## 9. Community and sustainability
 
-Se propone un repositorio público, Apache-2.0, documentación abierta, ejemplos reproducibles, registro de cambios y seguimiento público de decisiones arquitectónicas. Las contribuciones externas se reciben mediante issues, discusiones y pull requests sujetos a alcance, calidad, revisión y licencias compatibles.
+A public repository is proposed, under Apache-2.0, with open documentation, reproducible examples, a changelog and public tracking of architecture decisions. Outside contributions are received through issues, discussions and pull requests, subject to scope, quality, review and compatible licenses.
 
-No se necesita una plataforma comercial para sostener el objetivo de DX. No se garantiza soporte comercial ni un SLA. No se reutilizará código de procedencia o titularidad incierta; las contribuciones deben ser originales o estar autorizadas para la licencia del proyecto. Antes de publicar se revisarán nombre, dependencias, avisos y licencia.
+No commercial platform is needed to sustain the goal of developer experience. Neither commercial support nor an SLA is guaranteed. Code of uncertain origin or ownership will not be reused; contributions must be original or authorized for the project's license. Name, dependencies, notices and license will be reviewed before publishing.
 
-## 10. Criterio de éxito
+## 10. Success criterion
 
-La primera versión se considera útil cuando un desarrollador pueda:
+The first version is considered useful when a developer can:
 
-1. Crear y validar modelos sin una conexión.
-2. Inspeccionar metadatos y compartir reglas semánticas entre contratos, aunque se repitan las selecciones y anotaciones necesarias.
-3. Ejecutar el mismo modelo en múltiples ámbitos de contexto, sin registro manual y sin contaminar tareas. Las operaciones fuera de un ámbito activo y sin contexto explícito compatible fallan antes de acceder al driver.
-4. Expresar consultas y escrituras legibles con diagnósticos precisos.
-5. Probar qué se enviará a MongoDB antes de ejecutar.
-6. Ejecutar actualizaciones parciales explícitas y una búsqueda/modificación atómica.
-7. Obtener una DX aceptable sin generación obligatoria.
+1. Create and validate models without a connection.
+2. Inspect metadata and share semantic rules between contracts, even if the necessary selections and annotations are repeated.
+3. Run the same model in several context scopes, without manual registration and without contaminating tasks. Operations outside an active scope, and without a compatible explicit context, fail before reaching the driver.
+4. Express readable queries and writes with precise diagnostics.
+5. Test what will be sent to MongoDB before running it.
+6. Run explicit partial updates and an atomic find-and-modify.
+7. Get an acceptable developer experience without mandatory generation.
 
-Diff, revisión optimista por instancia, inspección de índices, referencias avanzadas e integraciones se mantienen como hoja de ruta posterior.
+Diff, optimistic revision per instance, index inspection, advanced references and integrations stay on the later roadmap.
 
-No se declarará seguridad estática universal, mejoras de rendimiento ni fecha de lanzamiento hasta contar con evidencia. La comparación de alternativas y el spike P0 con decisión Go/No-Go son prerrequisitos del núcleo; véase [RESEARCH.md](RESEARCH.md).
+No universal static safety, performance improvement or release date will be claimed until there is evidence. The comparison of alternatives and the P0 spike with its Go/No-Go decision are prerequisites of the core; see [RESEARCH.md](RESEARCH.md).
 
-## 11. Estado
+## 11. Status
 
-Decisiones de dirección: Python 3.14+, núcleo Python puro, metadatos públicos, contratos separados de identidad y comportamiento, contexto de ejecución explícitamente activado y resuelto por Odeem, generación optativa, apertura a contribuciones y alcance de biblioteca.
+Decisions of direction: Python 3.14+, pure Python core, public metadata, contracts separate from identity and behavior, an execution context explicitly activated and resolved by Odeem, optional generation, openness to contributions and the scope of a library.
 
-Selector de campos: `Attr[T]`, aceptado en [ADR-0002](adr/0002-selector-de-campos.md).
+Field selector: `Attr[T]`, accepted in [ADR-0002](adr/0002-field-selector.md).
 
-Decisiones pendientes: contratos estáticos, semántica exacta de actualizaciones sobre instancias, implementación y verificaciones del ciclo de vida de los ámbitos, API de integración, versiones soportadas de dependencias y MongoDB, validación de nombre y publicación.
+Pending decisions: static contracts, exact semantics of updates on instances, implementation and checks of the scopes' life cycle, integration API, supported versions of dependencies and MongoDB, validation of the name, and publication.
 
-La especificación técnica y los casos de aceptación se mantienen en [DESIGN.md](DESIGN.md).
+The technical specification and the acceptance cases are kept in [DESIGN.md](DESIGN.md).

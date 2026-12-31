@@ -1,4 +1,4 @@
-"""Uniones discriminadas de submodelos (ADR-0016)."""
+"""Discriminated unions of embedded models (docs/design-docs/discriminated-unions.md)."""
 
 import json
 from datetime import UTC, datetime
@@ -107,7 +107,7 @@ def order(**values: Any) -> Order:
     return Order.model_validate({"id": ObjectId(), "payment": card(), **values})
 
 
-# ---------------------------------------------------------------- declaración y metadatos
+# --------------------------------------------------------------- declaration and metadata
 
 
 def test_metadata_describes_the_variants() -> None:
@@ -157,7 +157,7 @@ def test_ambiguous_unions_fail_at_definition(tp: Any, message: str) -> None:
 
 @pytest.mark.parametrize("model", [NoKind, Text])
 def test_a_variant_without_a_literal_fails_at_definition(model: Any) -> None:
-    # Pydantic lo detecta antes que Odeem.
+    # Pydantic detects it before Odeem.
     with pytest.raises((TypeError, PydanticUserError, InvalidModelError)):
         _define(Annotated[Card | model, Field(discriminator="kind")])
 
@@ -200,7 +200,7 @@ def test_text_paths_must_mean_the_same_in_every_variant() -> None:
     assert meta.resolve("payment.last4")[1] == "p.l"
     assert meta.resolve("payment.amount")[1] == "p.amount"
     with pytest.raises(InvalidQueryError, match="not the same in every variant"):
-        meta.resolve("payment.note")  # interno sólo en Card
+        meta.resolve("payment.note")  # internal only in Card
     with pytest.raises(InvalidQueryError, match="has no field"):
         meta.resolve("payment.nope")
 
@@ -406,7 +406,7 @@ async def test_save_replaces_another_variant_whole(db: OdeemContext) -> None:
         saved.payment = Transfer(iban="ES1")
         await saved.save()
         assert (await Order.find().one()).payment == Transfer(iban="ES1")
-        # Escribir `last4` ahora dejaría un campo de Card dentro de Transfer.
+        # Writing `last4` now would leave a Card field inside Transfer.
         assert isinstance(stale.payment, Card)
         stale.payment.last4 = "1111"
         with pytest.raises(StaleDocumentError):

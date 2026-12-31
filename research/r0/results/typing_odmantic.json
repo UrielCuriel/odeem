@@ -1,0 +1,93 @@
+{
+ "library": "odmantic",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "does NOT match: Type of \"find\" is partially unknown",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Argument type is unknown",
+   "mypy_strict": "matches: error: \"type[Note]\" has no attribute \"titel\"  [attr-defined]",
+   "ty": "does NOT match"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "matches: Operator \">\" not supported for types \"int\" and \"Literal['x']\"",
+   "pyright_strict": "matches: Argument type is unknown",
+   "mypy_strict": "matches: error: Unsupported operand types for > (\"int\" and \"str\")  [operator]",
+   "ty": "does NOT match"
+  },
+  "T5": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "does NOT match: Type of \"find_one\" is partially unknown",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T6": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T7": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument missing for parameter \"id\"",
+   "pyright_strict": "matches: Argument missing for parameter \"id\"",
+   "mypy_strict": "matches: error: Argument \"title\" to \"Note\" has incompatible type \"int\"; expected \"str\"  [arg-type]",
+   "ty": "matches: error[invalid-argument-type] Argument is incorrect: Expected `LaxStr`, found `Literal[1]`"
+  },
+  "T8": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Type of \"find\" is partially unknown",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T9": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Argument type is unknown",
+   "mypy_strict": "matches: error: \"Meta\" has no attribute \"sourze\"; maybe \"source\"?  [attr-defined]",
+   "ty": "does NOT match"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "does NOT match: Type of \"find\" is partially unknown",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Condition will always evaluate to False since the types \"int\" and \"Literal['x']\" have no overlap",
+   "mypy_strict": "matches: error: Non-overlapping equality check (left operand type: \"int\", right operand type: \"Literal['x']\")  [comparison-overlap]",
+   "ty": "does NOT match"
+  },
+  "T13": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: Argument missing for parameter \"id\"",
+   "pyright_strict": "does NOT match: Argument missing for parameter \"id\"",
+   "mypy_strict": "does NOT match: error: Missing named argument \"id\" for \"Note\"  [call-arg]",
+   "ty": "does NOT match: error[missing-argument] No argument provided for required parameter `id`"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

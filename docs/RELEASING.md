@@ -1,63 +1,62 @@
-# Publicar una versión
+# Publishing a version
 
-Cada carpeta de `packages/` es un paquete con su propia versión, changelog y etiqueta de git. Se publican por
-separado, y `odeem` siempre antes que los que dependen de él.
+Each folder in `packages/` is a package with its own version, changelog and git tag. They are published separately, and
+`odeem` always before those that depend on it.
 
-Publicar es definitivo: PyPI no permite reemplazar una versión. Nada se publica sin que el
-mantenedor fusione el pull request de release y apruebe el entorno `pypi`.
+Publishing is final: PyPI does not allow replacing a version. Nothing is published unless the maintainer merges the release
+pull request and approves the `pypi` environment.
 
-## Una sola vez
+## Only once
 
-1. En GitHub, crear los entornos `testpypi` y `pypi` (Settings → Environments). En `pypi`, activar *Required
-   reviewers* con el mantenedor. **Sin ese paso no hay aprobación manual:** GitHub crea el entorno sin
-   protección la primera vez que se usa.
-2. En [PyPI](https://pypi.org/manage/account/publishing/) y en
-   [TestPyPI](https://test.pypi.org/manage/account/publishing/), registrar un *pending publisher* por cada
-   paquete: proyecto con el nombre del paquete, propietario `UrielCuriel`, repositorio `odeem`, workflow
-   `release.yml` y entorno `pypi` o `testpypi`.
-   No reserva el nombre: queda libre hasta la primera publicación.
-   Todos los paquetes comparten repositorio, workflow y entorno, y cada índice sólo admite un *pending publisher* con
-   esa combinación. Se registran de uno en uno: el siguiente, cuando el anterior ya se haya usado para publicar.
-3. Activar *Private vulnerability reporting* (Settings → Advanced Security), que es el canal de `SECURITY.md`.
-4. Activar *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General). Sin ese
-   permiso no se puede abrir el pull request de release.
-5. Opcional: exigir el check `changelog` en las reglas de la rama `main`, para no fusionar sin etiqueta.
+1. On GitHub, create the environments `testpypi` and `pypi` (Settings → Environments). In `pypi`, turn on *Required
+   reviewers* with the maintainer. **Without that step there is no manual approval:** GitHub creates the environment
+   without protection the first time it is used.
+2. On [PyPI](https://pypi.org/manage/account/publishing/) and on
+   [TestPyPI](https://test.pypi.org/manage/account/publishing/), register a *pending publisher* for each package: project
+   with the package's name, owner `UrielCuriel`, repository `odeem`, workflow `release.yml` and environment `pypi` or
+   `testpypi`. It does not reserve the name, which stays free until the first publication.
+   All the packages share repository, workflow and environment, and each index accepts only one *pending publisher* with
+   that combination. They are registered one at a time: the next one, once the previous has been used to publish.
+3. Turn on *Private vulnerability reporting* (Settings → Advanced Security), which is the channel in `SECURITY.md`.
+4. Turn on *Allow GitHub Actions to create and approve pull requests* (Settings → Actions → General). Without that
+   permission the release pull request cannot be opened.
+5. Optional: require the `changelog` check in the rules of the `main` branch, so that nothing is merged without a label.
 
-## Cómo se decide la versión
+## How the version is decided
 
-Cada pull request lleva una etiqueta `change:` y, si el usuario lo va a notar, una sección "Changelog" en su
-descripción ([CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-version)). Al llegar algo a `main`,
-`prepare-release.yml` reúne lo fusionado desde la última etiqueta de cada paquete, incluidos los pull
-requests apilados, y abre o actualiza un pull request **Release** por paquete, con la versión, `uv.lock` y el
-changelog. Sólo cuenta lo que la sección "Changelog" asigna a ese paquete.
+Each pull request has a `change:` label and, if users will notice it, a "Changelog" section in its description
+([CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-version)). When something reaches `main`, `prepare-release.yml` gathers
+what was merged since the last tag of each package, stacked pull requests included, and opens or updates one **Release**
+pull request per package, with the version, `uv.lock` and the changelog. Only what the "Changelog" section assigns to that
+package counts.
 
-| Versión actual | Cambios | Siguiente |
+| Current version | Changes | Next |
 | --- | --- | --- |
-| Todavía sin publicar ninguna | cualquiera | la que ya está en `pyproject.toml` |
-| `0.1.0a1` | cualquiera | `0.1.0a2` |
-| `0.1.0` | sólo `change: fix` o `change: internal` | `0.1.1` |
-| `0.1.0` | algún `change: feature` o `change: breaking` | `0.2.0` |
+| None published yet | any | the one already in `pyproject.toml` |
+| `0.1.0a1` | any | `0.1.0a2` |
+| `0.1.0` | only `change: fix` or `change: internal` | `0.1.1` |
+| `0.1.0` | some `change: feature` or `change: breaking` | `0.2.0` |
 
-Para cambiar de etapa se añade una etiqueta al pull request de release: `release: alpha`, `release: beta`,
-`release: rc` o `release: stable`. Por ejemplo, `release: beta` lleva de `0.1.0a3` a `0.1.0b1`, y `release: alpha`
-lleva de `0.1.0` a `0.2.0a1`. Las reglas a partir de 1.0 no están decididas, y el script se detiene ahí.
+To change stage, add a label to the release pull request: `release: alpha`, `release: beta`, `release: rc` or
+`release: stable`. For example, `release: beta` goes from `0.1.0a3` to `0.1.0b1`, and `release: alpha` goes from `0.1.0` to
+`0.2.0a1`. The rules from 1.0 on are not decided, and the script stops there.
 
-Los que dependen del núcleo declaran un rango, como `odeem>=0.1.0a1,<0.2`. Si la siguiente versión del núcleo queda
-fuera, la preparación falla al resolver `uv.lock`: primero hay que ampliar el rango en un pull request.
+Those that depend on the core declare a range, such as `odeem>=0.1.0a1,<0.2`. If the core's next version falls outside it,
+the preparation fails when it resolves `uv.lock`: the range must first be widened in a pull request.
 
-Si un paquete no tiene entradas, no hay release. Un pull request fusionado sin etiqueta detiene la preparación con
-un error que dice cuál es. Se corrige en ese pull request y se vuelve a ejecutar *Prepare release* a mano, igual que
-para retocar un texto del changelog. Un commit subido a `main` sin pull request no aparece en el changelog.
+If a package has no entries, there is no release. A pull request merged without a label stops the preparation with an error
+that says which one it is. Correct it in that pull request and run *Prepare release* again by hand, as when touching up a
+changelog text. A commit pushed to `main` without a pull request does not appear in the changelog.
 
-## Cada versión
+## Each version
 
-1. Revisar el pull request **Release `paquete` X**. Si el paquete necesita algo nuevo del núcleo, publicar antes el
-   núcleo y subir su versión mínima. GitHub no inicia solo su CI porque lo abre un workflow: hay que pulsar
+1. Review the **Release `package` X** pull request. If the package needs something new from the core, publish the core
+   first and raise its minimum version. GitHub does not start its CI by itself, because a workflow opens it: press
    *Approve workflows to run*.
-2. Fusionarlo. Eso crea la etiqueta `paquete-vX` en ese commit e inicia `release.yml`, que repite la CI, construye
-   una sola vez, prueba el wheel, también con cada extra, con las dependencias que hay en PyPI y publica en TestPyPI.
-   Si la etiqueta se creó pero `release.yml` no arrancó, se inicia a mano eligiendo esa etiqueta.
-3. Probarlo allí, con el nombre y la versión del paquete:
+2. Merge it. That creates the tag `package-vX` on that commit and starts `release.yml`, which repeats the CI, builds only
+   once, tests the wheel, also with each extra, with the dependencies on PyPI, and publishes to TestPyPI. If the tag was
+   created but `release.yml` did not start, start it by hand choosing that tag.
+3. Try it there, with the package's name and version:
 
    ```bash
    uv run --isolated --no-project --with odeem==0.1.0a1 --prerelease allow \
@@ -65,8 +64,8 @@ para retocar un texto del changelog. Un commit subido a `main` sin pull request 
      packages/odeem/tests/smoke.py 0.1.0a1
    ```
 
-4. Aprobar el entorno `pypi`. Se publican esos mismos archivos.
-   Después, el workflow crea el release de GitHub con el texto del changelog.
-5. Repetir la prueba contra PyPI.
+4. Approve the `pypi` environment. Those same files are published. The workflow then creates the GitHub release with the
+   text of the changelog.
+5. Repeat the test against PyPI.
 
-Si una versión sale mal, se publica otra y, si hace falta, se retira la anterior (*yank*) en PyPI.
+If a version goes wrong, publish another one and, if needed, *yank* the previous one on PyPI.

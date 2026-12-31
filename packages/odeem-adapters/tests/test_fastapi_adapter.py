@@ -1,4 +1,4 @@
-"""P5: adaptador para FastAPI."""
+"""P5: adapter for FastAPI."""
 
 import asyncio
 import subprocess
@@ -33,7 +33,7 @@ def client(app: FastAPI) -> AsyncClient:
 
 
 def test_the_packages_are_independent() -> None:
-    """Nada importa un framework si no se importa su módulo."""
+    """Nothing imports a framework unless its module is imported."""
     code = (
         "import sys, odeem; assert not {'fastapi', 'starlette', 'odeem_filters'} & {*sys.modules};"
         "import odeem_adapters; assert 'fastapi' not in sys.modules;"

@@ -1,0 +1,107 @@
+{
+ "library": "beanie2",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"titel\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"titel\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "matches: Operator \">\" not supported for types \"int\" and \"Literal['x']\"",
+   "pyright_strict": "matches: Argument type is unknown",
+   "mypy_strict": "matches: error: Unsupported operand types for > (\"int\" and \"str\")  [operator]",
+   "ty": "matches: error[unsupported-operator] Operator `>` is not supported between objects of type `int` and `Literal[\"x\"]`"
+  },
+  "T4": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T5": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "does NOT match: error[type-assertion-failure] Type `Unknown` does not match asserted type `Note | None`"
+  },
+  "T6": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T7": {
+   "expected": "error",
+   "pyright_standard": "matches: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "pyright_strict": "matches: Argument of type \"Literal[1]\" cannot be assigned to parameter \"title\" of type \"str\" in function \"__init__\"",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T8": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T9": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"sourze\" for class \"Meta\"",
+   "pyright_strict": "matches: Cannot access attribute \"sourze\" for class \"Meta\"",
+   "mypy_strict": "matches: error: \"Meta\" has no attribute \"sourze\"; maybe \"source\"?  [attr-defined]",
+   "ty": "matches: error[missing-attribute] Object of type `Meta` has no attribute `sourze`"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: Operator \"-\" not supported for type \"str\" when expected type is \"str | tuple[str, SortDirection] | list[tuple[str, SortDirection]] | None\"",
+   "pyright_strict": "does NOT match: Argument type is unknown",
+   "mypy_strict": "does NOT match: error: Unsupported operand type for unary - (\"str\")  [operator]",
+   "ty": "does NOT match: error[unsupported-operator] Unary operator `-` is not supported for object of type `str`"
+  },
+  "T11": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "matches: Condition will always evaluate to False since the types \"int\" and \"Literal['x']\" have no overlap",
+   "mypy_strict": "matches: error: Non-overlapping equality check (left operand type: \"int\", right operand type: \"Literal['x']\")  [comparison-overlap]",
+   "ty": "does NOT match"
+  },
+  "T13": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {},
+  "mypy_strict": {},
+  "ty": {}
+ }
+}

@@ -1,4 +1,4 @@
-"""P4: referencias explícitas (A15)."""
+"""P4: explicit references (A15)."""
 
 import copy
 import os
@@ -53,7 +53,7 @@ class Member(Model, collection="members"):
     team: Attr[Ref[Team] | None] = default(None)
     friends: Attr[list[Ref[User]]] = default_factory(list[Ref[User]])
     steps: Attr[list[Step]] = default_factory(list[Step])
-    # Autorreferencia y modelo definido más abajo.
+    # Self-reference, and a model defined further down.
     parent: Attr[Ref[Member] | None] = default(None)
     badge: Attr[Ref[Badge] | None] = default(None)
 
@@ -78,7 +78,7 @@ def test_only_matching_identities_are_accepted() -> None:
     assert copy.deepcopy(member) == pickle.loads(pickle.dumps(member)) == member
     with pytest.raises(AttributeError):
         member.user.id = 1
-    # Una subclase apunta a la misma colección y se normaliza al modelo declarado.
+    # A subclass points to the same collection and is normalized to the declared model.
     assert Member(id=ObjectId(), user=Ref(Admin, identity)).user == Ref(User, identity)
     for wrong in ("nope", 5, None, Ref(Team, "a")):
         with pytest.raises(ValidationError):

@@ -6,7 +6,7 @@ body:
     attributes:
       value: >-
         English or Spanish, both are fine. Odeem keeps a small scope on purpose: check what is
-        [out of scope](https://github.com/UrielCuriel/odeem/blob/main/docs/REFERENCE.md) first (Spanish).
+        [out of scope](https://github.com/UrielCuriel/odeem/blob/main/docs/REFERENCE.md) first.
   - type: textarea
     id: problem
     attributes:

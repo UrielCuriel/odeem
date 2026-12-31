@@ -1,4 +1,4 @@
-"""Prototipo mínimo del candidato B: anotaciones Pydantic sin cambios + `fields()` y `col()`."""
+"""Minimal prototype of candidate B: unchanged Pydantic annotations + `fields()` and `col()`."""
 
 from collections.abc import Iterable
 from typing import Any, cast
@@ -31,13 +31,13 @@ class Col[T]:
 
 
 def fields[M: BaseModel](model: type[M]) -> M:
-    """Miente al analizador: devuelve un proxy de rutas con el tipo de una instancia."""
+    """Lies to the type checker: returns a proxy of paths with the type of an instance."""
     return cast(M, _Path(model))
 
 
 def col[T](value: T) -> Col[T]:
     if not isinstance(value, _Path):
-        raise TypeError("col() espera un campo de fields(Model)")
+        raise TypeError("col() expects a field of fields(Model)")
     return Col[Any](value)
 
 

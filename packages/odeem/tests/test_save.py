@@ -1,4 +1,4 @@
-"""P3: diff por instancia, revisión y reemplazo explícito (A05 y A06)."""
+"""P3: diff per instance, revision and explicit replacement (A05 and A06)."""
 
 import copy
 from collections.abc import AsyncIterator
@@ -176,7 +176,7 @@ async def test_only_changes_are_sent(active: OdeemContext) -> None:
     assert await person.save() is False
     assert await Person.find().one() == person
 
-    # Sigue siendo el mismo objeto anidado después de guardar.
+    # It is still the same nested object after saving.
     person.address.city.name = "e"
     person.nick = None
     assert await person.save() is True
@@ -212,7 +212,7 @@ async def test_a06_stale_revision_fails(active: OdeemContext) -> None:
     with pytest.raises(RevisionConflictError):
         await right.replace()
 
-    # La misma instancia puede seguir guardando y una escritura por filtro también cuenta.
+    # The same instance can keep saving, and a write by filter also counts.
     left.body = "again"
     await left.save()
     assert await Doc.find().one() == left
@@ -263,7 +263,7 @@ async def test_a_removed_subdocument_is_not_recreated_incomplete(active: OdeemCo
 async def test_missing_keys_are_not_written_but_can_be_filled(active: OdeemContext) -> None:
     await active.database["people"].insert_one({"_id": "a", "addr": {"street": "s"}})
     person = await Person.find().one()
-    # `token` tiene un default aleatorio: no cuenta como un cambio.
+    # `token` has a random default: it does not count as a change.
     assert await person.save() is False
     person.history.append(Address(street="h"))
     assert person.address is not None
@@ -374,7 +374,7 @@ async def test_model_validators_need_a_revision(active: OdeemContext) -> None:
 
 async def test_replace(active: OdeemContext) -> None:
     doc = await Doc.insert(DocCreate.model_validate({"title": "a"}))
-    # Una instancia construida a mano, como en un PUT.
+    # An instance built by hand, as in a PUT.
     put = Doc(id=doc.id, title="b", revision=1, created_at=NOW, updated_at=NOW)
     await put.replace()
     assert put.created_at == doc.created_at and put.revision == 2
@@ -436,7 +436,7 @@ async def test_copies_keep_their_origin(active: OdeemContext) -> None:
     clone.label = "d"
     await clone.save()
     assert (await Tag.find().one()).label == "d"
-    # El origen no es un campo: no aparece al serializar ni al comparar.
+    # The origin is not a field: it shows neither when serializing nor when comparing.
     assert tag.model_dump() == {"id": "a", "label": "b"} and tag == Tag(id="a", label="b")
 
 

@@ -1,0 +1,106 @@
+{
+ "library": "mongoengine",
+ "versions": {
+  "pyright": "1.1.414",
+  "mypy": "2.5.0",
+  "ty": "1.5.0"
+ },
+ "cases": {
+  "T1": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "matches",
+   "ty": "does NOT match: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T2": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T3": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T4": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T5": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match: error: Expression is of type \"Any\", not \"Note | None\"  [assert-type]",
+   "ty": "does NOT match: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T6": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: \"assert_type\" mismatch: expected \"str\" but received \"Self@BaseField | Unknown\"",
+   "pyright_strict": "does NOT match: \"assert_type\" mismatch: expected \"str\" but received \"Self@BaseField | Unknown\"",
+   "mypy_strict": "does NOT match: error: Expression is of type \"Any\", not \"str\"  [assert-type]",
+   "ty": "does NOT match: error[type-assertion-failure] Type `Unknown` does not match asserted type `str`"
+  },
+  "T7": {
+   "expected": "error",
+   "pyright_standard": "does NOT match",
+   "pyright_strict": "does NOT match",
+   "mypy_strict": "does NOT match",
+   "ty": "does NOT match"
+  },
+  "T9": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T10": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "matches",
+   "ty": "does NOT match: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T11": {
+   "expected": "ok",
+   "pyright_standard": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "does NOT match: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "matches",
+   "ty": "does NOT match: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T12": {
+   "expected": "error",
+   "pyright_standard": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "pyright_strict": "matches: Cannot access attribute \"objects\" for class \"type[Note]\"",
+   "mypy_strict": "does NOT match",
+   "ty": "matches: error[missing-attribute] Class `Note` has no attribute `objects`"
+  },
+  "T13": {
+   "expected": "ok",
+   "pyright_standard": "matches",
+   "pyright_strict": "matches",
+   "mypy_strict": "matches",
+   "ty": "matches"
+  }
+ },
+ "errors_outside_the_cases": {
+  "pyright_standard": {},
+  "pyright_strict": {
+   "3": "Stub file not found for \"mongoengine\""
+  },
+  "mypy_strict": {
+   "3": "error: Skipping analyzing \"mongoengine\": module is installed, but missing library stubs or py.typed marker  [import-untyped]",
+   "6": "error: Class cannot subclass \"EmbeddedDocument\" (has type \"Any\")  [misc]",
+   "10": "error: Class cannot subclass \"Document\" (has type \"Any\")  [misc]"
+  },
+  "ty": {}
+ }
+}

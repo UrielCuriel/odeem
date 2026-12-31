@@ -1,0 +1,102 @@
+{
+ "library": "odeem_p0",
+ "environment": {
+  "python": "3.14.6",
+  "os": "Linux-6.18.44-fc-v5705-x86_64-with-glibc2.39",
+  "mongodb": "9.0.9",
+  "odeem": "0.0.0",
+  "fastapi": "0.168.4",
+  "pymongo": "4.20.3",
+  "pydantic": "2.14.4"
+ },
+ "cases": {
+  "R01": {
+   "title": "Complete model, valid/invalid, without MongoDB",
+   "facts": {
+    "valid": "ok: Note(id=ObjectId('6b2d7ef4a3e58d57ab9db3b1'), title='Hello', body='', internal_tag='default', status='new', meta=Meta(source='web', rating=0), created_at=datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc), updated_at=datetime.datetime(2026, 1, 1, 0, 0, tzinfo=datetime.timezone.utc))",
+    "invalid": "ValidationError: 1 validation error for Note\ntitle\n  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short"
+   }
+  },
+  "R02": {
+   "title": "Public metadata without a connection",
+   "facts": {
+    "descriptor": "ok: FieldMeta(name='internal_tag', bson_name='itag', annotation=<class 'str'>, metadata=(Internal(), BsonName(name='itag')), required=False, nullable=False, internal=True, managed=None, unique=False, embedded=None, method_validators=())"
+   }
+  },
+  "R03": {
+   "title": "Contracts in FastAPI",
+   "facts": {
+    "valid": 200,
+    "inherited_constraint": 422,
+    "internal_field": 422,
+    "declaring_an_internal_field": "InvalidContractError: Bad.internal_tag is internal; use internal=True if it is deliberate"
+   }
+  },
+  "R04": {
+   "title": "Same model in two databases at once",
+   "facts": {
+    "concurrent": {
+     "r0_a": [
+      "in r0_a"
+     ],
+     "r0_b": [
+      "in r0_b"
+     ]
+    },
+    "without_a_block": "NoActiveContextError: There is no active context; use `async with context:` or pass `using=context`",
+    "query_built_in_a_run_in_b": [
+     "in r0_b"
+    ],
+    "child_task_after_the_block_closes": "ExpiredContextError: The scope is already closed; open one in this task or await the task inside the block"
+   }
+  },
+  "R06": {
+   "title": "Inspecting a filter/update without running it",
+   "facts": {
+    "filter": "ok: FindCommand(collection='notes', filter={'itag': {'$eq': 'x'}}, projection=None, sort=(), skip=0, limit=0)",
+    "value_of_wrong_type": "InvalidValueError: Note.status: incompatible value (string_type)"
+   }
+  },
+  "R07": {
+   "title": "Two chained sets and a parent/child conflict",
+   "facts": {
+    "final": [
+     "t1",
+     "b1"
+    ],
+    "updated_at_changes": true,
+    "same_path": "ConflictingUpdateError: Note: 'title' and 'title' overlap"
+   }
+  },
+  "R12": {
+   "title": "Sort, count with an alias",
+   "facts": {
+    "sort_with_alias": [
+     "n1",
+     "n3",
+     "n5",
+     "n0",
+     "n2",
+     "n4"
+    ],
+    "count": 3,
+    "count_with_limit_2": "ok: 2"
+   }
+  },
+  "R13": {
+   "title": "find_one_and_update and concurrent claiming",
+   "facts": {
+    "won": 10,
+    "distinct": 10
+   }
+  },
+  "R14": {
+   "title": "Real transaction, rollback and a server without support",
+   "facts": {
+    "left_after_rollback": [],
+    "standalone": "UnsupportedTransactionError: MongoDB must be a replica set or a sharded cluster",
+    "written_on_standalone": 0
+   }
+  }
+ }
+}
