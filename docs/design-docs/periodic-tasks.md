@@ -4,7 +4,7 @@ description: "Schedules that enqueue tasks, in the odeem-tasks package"
 author: Claude, for Uriel
 created: 2026-12-31
 updated: 2026-12-31
-status: In Review
+status: Ready for Implementation
 tags:
   - tasks
 ---
@@ -13,7 +13,7 @@ tags:
 
 - The second design that [Background tasks](tasks.md) left pending when it was approved (2026-12-31)
 - Revised the same day after a review in its pull request: versions, recorded outcome, overlap and calendars
-- Not approved yet: there is no code
+- Approved by Uriel (2026-12-31)
 
 ## Problem
 
@@ -193,8 +193,8 @@ and cancelling or finishing the last task while the next occurrence is decided.
   version changed the calendar while other workers slept.
 - Changing a schedule means raising its version.
 
-## To decide with the approval
+## Decided with the approval
 
-1. **Missed occurrences:** the latest one always, or only with a limit by default, like the 10 minutes of Procrastinate.
-   Recommended: always, because a nightly task that is silently skipped is worse than a late one.
-2. **Cron expressions:** as a function of the user, or included. Recommended: a function.
+1. After a stop, the latest missed occurrence is always enqueued, unless the schedule has `late=`. A nightly task that is
+   silently skipped is worse than a late one.
+2. Cron expressions are used through a function, and are not included.
