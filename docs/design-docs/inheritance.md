@@ -45,8 +45,8 @@ has its own collection. With `Kind()`, subclasses that pass `kind=` share the on
 a model with a kind cannot be extended. Each document is thus of a single class. Querying an intermediate class would need
 the list of its subclasses, and would silently leave out those that were not imported.
 
-**The subclass does not change what it inherits**, except the default value. Modification dates and the revision are
-declared in the base. Otherwise, a write from `Event` would store values that are invalid for `Click`, or would not raise
+**The subclass does not change what it inherits**, except the default value and what only documents the field, such as its
+description. Modification dates and the revision are declared in the base. Otherwise, a write from `Event` would store values that are invalid for `Click`, or would not raise
 its revision.
 
 **Indexes.** Those a subclass declares are partial: they only cover its documents. A `UniqueIndex()` of `Click` does not
