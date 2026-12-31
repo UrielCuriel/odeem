@@ -3,13 +3,15 @@ title: Partial updates that keep the document valid
 description: "What an increment, a write inside an embedded model and save() guarantee about the stored value"
 author: Claude, for Uriel
 created: 2026-12-30
-updated: 2026-12-30
-status: In Review
+updated: 2026-12-31
+status: Ready for Implementation
 tags:
   - writes
 ---
 
 # Partial updates that keep the document valid
+
+- Approved by Uriel (2026-12-31), with the recommended answers
 
 ## Problem
 
@@ -151,13 +153,11 @@ rest do not.
 takes. The other two changes need nothing from existing code, but an update inside an absent embedded model starts
 returning `matched=0`, and a `save()` can raise `UnknownFieldsError` where it did not.
 
-## Questions for the reviewer
+## Questions answered
 
-1. Should an increment towards a limit be an error until the call says what to do? Recommended: yes. The project is in
-   alpha, and it is the only one of the three where Odeem cannot choose without changing what `matched` means.
-2. Are `limits="check"` and `limits="ignore"` good names? Recommended: yes.
-3. Should `save()` write the embedded model whole when its field has a validator and there is no `Revision()`?
-   Recommended: yes, rather than requiring the revision.
+1. An increment towards a limit is an error until the call says what to do.
+2. The two values are `limits="check"` and `limits="ignore"`.
+3. `save()` writes the embedded model whole when its field has a validator and there is no `Revision()`.
 
 ## Acceptance tests
 
