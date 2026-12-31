@@ -486,7 +486,7 @@ async def insert_many[E: Model](
                     documents, ordered=False, session=scope.session
                 )
             except BulkWriteError as error:
-                failed = write_errors(error)
+                failed = write_errors({e["index"]: e for e in error.details["writeErrors"]})
                 if not failed:
                     raise
         # MongoDB aborts a transaction on the first error: nothing remains written.
@@ -504,15 +504,15 @@ def _forget(entities: Iterable[Model]) -> None:
         restore(entity, None)
 
 
-def write_errors(error: BulkWriteError) -> dict[int, Exception]:
+def write_errors(reported: Mapping[int, Mapping[str, Any]]) -> dict[int, Exception]:
     """Errors by position, each as the write of a single document would have raised it."""
     found: dict[int, Exception] = {}
-    for item in error.details["writeErrors"]:
-        # `op` is the whole document: it does not belong in an error.
+    for index, item in sorted(reported.items()):
+        # `op` is the whole operation: it does not belong in an error.
         details = {k: v for k, v in item.items() if k != "op"}
         kind = DuplicateKeyError if item["code"] == 11000 else WriteError
-        found[item["index"]] = kind(item["errmsg"], item["code"], details)
-    return dict(sorted(found.items()))
+        found[index] = kind(item["errmsg"], item["code"], details)
+    return found
 
 
 def partial_write(

@@ -53,7 +53,7 @@ class Model(Embedded):
         if "id" not in cls.model_fields:
             raise InvalidModelError(f"{cls.__name__} needs an `id` field")
         reserved = {"find", "update", "delete", "insert", "contract", "save", "replace"}
-        reserved |= {"indexes", "inspect_indexes", "insert_many"}
+        reserved |= {"indexes", "inspect_indexes", "insert_many", "save_many"}
         if clash := reserved & cls.model_fields.keys():
             raise InvalidModelError(f"{cls.__name__}: reserved names {sorted(clash)}")
         super().__pydantic_init_subclass__(**kwargs)
@@ -136,6 +136,20 @@ class Model(Embedded):
         from .save import save
 
         return await save(self, using)
+
+    @classmethod
+    async def save_many(
+        cls, entities: Iterable[Self], /, *, using: OdeemContext | None = None
+    ) -> int:
+        """Send the changes of many entities at once, and return how many had any.
+
+        The same as calling `save()` on each one, with one command. All are validated before
+        anything is sent. If some cannot be saved the others are, and `PartialWriteError` has
+        the error of each. Before MongoDB 8 it sends one command per entity.
+        """
+        from .save import save_many
+
+        return await save_many(cls, entities, using)
 
     async def replace(
         self, *, drop_unknown: bool = False, using: OdeemContext | None = None
