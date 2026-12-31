@@ -22,6 +22,7 @@ from odeem import (
     load_refs,
     omitted,
 )
+from odeem.fields import Expr
 from odeem.query import Find
 from odeem_filters import Filters, PagedFilters, filter_by, sort_by
 from pydantic import Field
@@ -37,6 +38,9 @@ class Note(Model, collection="notes"):
     views: Attr[int] = default(0)
     subtitle: Attr[str | None] = default(None)
     tags: Attr[list[str]] = default_factory(list[str])
+    readers: Attr[set[str]] = default_factory(set[str])
+    editors: Attr[frozenset[str]] = default_factory(frozenset[str])
+    path: Attr[tuple[str, ...]] = default_factory(tuple[str, ...])
     author: Attr[Author | None] = default(None)
 
 
@@ -182,6 +186,12 @@ def nested() -> None:
     Note.author.at(Author.name).eq(1)  # error: S07 nested
     Note.tags.contains("a")  # ok: S07 list
     Note.tags.contains(1)  # error: S07 list
+    Note.readers.contains("a")  # ok: S07 set
+    Note.readers.contains(1)  # error: S07 set
+    Note.editors.contains("a")  # ok: S07 set
+    Note.path.contains("a")  # ok: S07 tuple
+    Note.path.contains(1)  # error: S07 tuple
+    Note.title.contains("a")  # error: S07 list
     Note.subtitle.eq(None)  # ok: S07 nullable
     Note.title.eq(None)  # error: S07 nullable
 
@@ -193,6 +203,18 @@ def unions(order: Order) -> None:
     Order.update().set(Order.payment, Card(last4="1"))  # ok: S08 unions
     if isinstance(order.payment, Card):
         assert_type(order.payment.last4, str)  # ok: S08 unions
+    assert_type(Order.payment.matches(Card.last4.eq("1")), Expr[Order])  # ok: S08 unions
+    assert_type(Order.refund.matches(Transfer.iban.eq("1")), Expr[Order])  # ok: S08 unions
+    Order.find().where(
+        ~Order.tries.matches(~Card.last4.eq("1"), Card.kind.eq("card"))
+    )  # ok: S08 unions
+    assert_type(Note.author.matches(Author.name.eq("Ada")), Expr[Note])  # ok: S07 nested
+    Note.author.matches(Note.title.eq("Ada"))  # error: S07 nested
+    Order.payment.matches(Author.name.eq("x"))  # error: S08 unions
+    Order.refund.matches(Author.name.eq("x"))  # error: S08 unions
+    Order.tries.matches(Author.name.eq("x"))  # error: S08 unions
+    Order.payment.matches()  # error: S08 unions
+    Order.payment.matches(Card.last4)  # error: S08 unions
     Order.payment.at(Author.name)  # error: S08 unions
     Order.tries.at(Author.name)  # error: S08 unions
     Order.payment.at(Card.last4).eq(1)  # error: S08 unions

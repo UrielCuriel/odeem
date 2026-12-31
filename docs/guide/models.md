@@ -137,8 +137,15 @@ print(Payment.find().where(card.eq("4242")).compile().filter)  # {'method.last4'
 An update that writes to a field of `Card` only reaches the payments made by card: Odeem adds that condition to the
 filter.
 
-A query does not: `at()` is a path, and another variant may use the same one. To ask only about cards, add
-`Payment.method.at(Card.kind).eq("card")`. In a list, each condition may be met by a different item.
+A query does not: `at()` is a path, and another variant may use the same one. To ask only about cards, use `matches()`,
+which adds the variant:
+
+```python
+by_card = Payment.method.matches(Card.last4.ne("4242"))  # no transfers
+```
+
+It also asks for several things of the same item of a list. See
+[Several conditions on one embedded value](queries.md#several-conditions-on-one-embedded-value).
 
 ## Several models in a collection
 
