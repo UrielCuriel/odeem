@@ -15,7 +15,7 @@ from pymongo import UpdateOne
 from pymongo.errors import ClientBulkWriteException, WriteConcernError, WriteError
 from pymongo.results import ClientBulkWriteResult
 
-from .codec import decode, embeds_one, encode, same_bson, unknown_paths, utc_ms
+from .codec import decode, embeds_one, encode, same_bson, unknown_paths, utc_ms, validate_decoded
 from .context import CODEC, OdeemContext, Scope, operation
 from .errors import (
     InvalidQueryError,
@@ -132,7 +132,7 @@ def _refuse_loss(model: type[Embedded], path: str, unknown: list[str]) -> None:
 def _values(model: type[Model], snapshot: Snapshot) -> Mapping[str, Any]:
     if snapshot.values is not None:
         return snapshot.values
-    values: Document = encode(model.model_validate(decode(model, snapshot.stored)))
+    values: Document = encode(validate_decoded(model, decode(model, snapshot.stored)))
     return values
 
 
@@ -143,7 +143,7 @@ def _validated(entity: Model) -> Document:
     """
     model = type(entity)
     before: Document = encode(entity)
-    valid = model.model_validate(decode(model, before))
+    valid = validate_decoded(model, decode(model, before))
     after: Document = encode(valid)
     _normalize(entity, valid, before, after)
     return after

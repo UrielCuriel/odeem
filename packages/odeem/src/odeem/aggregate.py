@@ -17,7 +17,7 @@ from pydantic import BaseModel, TypeAdapter
 from pydantic.errors import PydanticInvalidForJsonSchema
 from pymongo.errors import OperationFailure
 
-from .codec import _decode_plain, decode, encode
+from .codec import _decode_plain, decode, encode, validate_decoded
 from .context import CODEC, OdeemContext, Scope, operation
 from .contracts import Contract, _compatible
 from .errors import (
@@ -681,7 +681,7 @@ class Grouped[G: Group[Any]](_Runnable[G]):
         result = self.result
         for key in _keys(result):
             key.check(result, documents)
-        return [result.model_validate(decode(result, d)) for d in documents]
+        return [validate_decoded(result, decode(result, d)) for d in documents]
 
 
 @dataclass(frozen=True, slots=True)
@@ -712,7 +712,7 @@ class Pipeline[R: BaseModel](_Runnable[R]):
 
 
 def _validate(model: Any, document: Document) -> Any:
-    return model.model_validate(decode(model, document))
+    return validate_decoded(model, decode(model, document))
 
 
 def group[G: Group[Any]](find: Find[Any, Any], result: type[G]) -> Grouped[G]:

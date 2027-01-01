@@ -15,7 +15,16 @@ from pydantic import BaseModel, ValidationError
 from pymongo import ReadPreference, ReturnDocument
 from pymongo.errors import BulkWriteError, DuplicateKeyError, WriteConcernError, WriteError
 
-from .codec import decode, decode_fields, decoders_for, embeds_one, encode, same_bson, utc_ms
+from .codec import (
+    decode,
+    decode_fields,
+    decoders_for,
+    embeds_one,
+    encode,
+    same_bson,
+    utc_ms,
+    validate_decoded,
+)
 from .context import CODEC, OdeemContext, Scope, _active, operation
 from .contracts import Contract, materialize, plain
 from .errors import (
@@ -616,11 +625,11 @@ def _entity[M: Model](model: type[M], document: Mapping[str, Any], missing: list
         try:
             data = decode(model, document, missing, lazy=True)
             # Decoding would have dropped the unknown keys that this ignores.
-            return model.model_validate(data, extra="ignore")
+            return model.model_validate(data, extra="ignore", by_alias=False, by_name=True)
         except ValidationError:
             # Decoding may still fix it, e.g. a Decimal128 for an integer. If not, it will say why.
             missing.clear()
-    return model.model_validate(decode(model, document, missing))
+    return validate_decoded(model, decode(model, document, missing))
 
 
 def _load[R: BaseModel](
@@ -650,7 +659,8 @@ def _reader(model: type[Model], result: type[BaseModel]) -> Callable[[Mapping[st
         data = decode_fields(decoders, frozenset(), document, [])
         if repairs:
             _repair(data, repairs)
-        return validate(data)
+        # The same as `validate_decoded()`, without the call.
+        return validate(data, by_alias=False, by_name=True)
 
     return read
 
@@ -1152,4 +1162,6 @@ class Delete[M: Model]:
 def plain_value(model: type[Embedded], name: str, value: Any) -> Any:
     """Validate a nested contract in lax mode to obtain the embedded model."""
     data = plain(value)
-    return write_adapter(model, name).validate_python(data) if data is not value else value
+    if data is value:
+        return value
+    return write_adapter(model, name).validate_python(data, by_alias=False, by_name=True)

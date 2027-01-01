@@ -148,6 +148,15 @@ def decode_fields(
     return result
 
 
+def validate_decoded[M: BaseModel](model: type[M], data: Mapping[str, Any]) -> M:
+    """Validate what `decode()` returns, whose keys are the names of the fields.
+
+    An alias is for data from outside. Looking for it here would miss the value, or find the one
+    of another field with that name.
+    """
+    return model.model_validate(data, by_alias=False, by_name=True)
+
+
 def _container(tp: Any) -> Any:
     """Type that describes the contents of a stored document or array."""
     base, _ = unwrap(tp)

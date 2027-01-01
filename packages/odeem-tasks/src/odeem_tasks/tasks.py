@@ -217,7 +217,8 @@ def kind_of(task: type[Task]) -> str:
 def load_task[T: Task](task: type[T], data: Any) -> T:
     if not isinstance(data, dict):
         raise InvalidTaskError(f"{task.__name__}: the stored data is not a document")
-    return task.model_validate(decode(task, data))
+    # `decode()` gives the names of the fields. An alias is for data from outside.
+    return task.model_validate(decode(task, data), by_alias=False, by_name=True)
 
 
 def durable(scope: Scope, name: str = COLLECTION) -> AsyncCollection[Document]:

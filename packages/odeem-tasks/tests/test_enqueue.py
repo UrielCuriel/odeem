@@ -20,6 +20,8 @@ from odeem_tasks import (
     retry,
     task_counts,
 )
+from odeem_tasks.tasks import load_task
+from pydantic import Field
 from pymongo.errors import AutoReconnect, DuplicateKeyError
 
 LATER = timedelta(hours=1)
@@ -218,3 +220,14 @@ async def test_retry_and_counts(queue: OdeemContext) -> None:
         assert await retry(failed.id)
         [record] = await TaskRecord.find().where(TaskRecord.id.eq(failed.id)).to_list()
         assert (record.attempt, record.failed, record.error) == (0, None, None)
+
+
+async def test_a_task_with_an_alias(queue: OdeemContext) -> None:
+    class Aliased(Task, kind="aliased"):
+        user_id: Attr[str] = Field(alias="userId")
+
+    task = Aliased.model_validate({"userId": "ada"})
+    await task.enqueue(using=queue)
+    [record] = await records(queue)
+    assert record.data == {"user_id": "ada"}
+    assert load_task(Aliased, record.data) == task

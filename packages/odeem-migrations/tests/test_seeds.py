@@ -39,6 +39,7 @@ from odeem_migrations import (
     new_seed,
     seed,
 )
+from pydantic import Field
 
 
 class Role(Model, collection="roles"):
@@ -345,3 +346,13 @@ async def test_command(db: OdeemContext, tmp_path: Path) -> None:
     assert run("environment", "staging", "--replace", "dev") == "staging\n"
     assert "staging" in run("seed", "--env", "dev", code=1)
     assert await db.database["roles"].count_documents({}) == 1
+
+
+async def test_a_model_with_an_alias(db: OdeemContext) -> None:
+    class Region(Model, collection="regions"):
+        id: Attr[str]
+        name: Attr[str] = Field(alias="nombre")
+
+    region = Region.model_validate({"id": "mx", "nombre": "Mexico"})
+    assert await counts(db, Seed(Region, lambda: [region])) == (1, 0, 0)
+    assert await db.database["regions"].find_one() == {"_id": "mx", "name": "Mexico"}

@@ -381,7 +381,11 @@ def materialize[E: Model](
     values |= internal
     for field in _managed(model):
         values[field.name] = _managed_value(model, field, now)
-    return model.model_validate(values)
+    # Contracts give field names. A dict in `internal` was written by hand, maybe with aliases.
+    by_hand = bool(internal) and any(
+        isinstance(value, (dict, list, tuple)) for value in internal.values()
+    )
+    return model.model_validate(values, by_alias=None if by_hand else False, by_name=True)
 
 
 @cache
