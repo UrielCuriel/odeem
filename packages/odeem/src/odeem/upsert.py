@@ -21,8 +21,10 @@ from .contracts import Contract
 from .errors import InvalidQueryError, InvalidValueError, OdeemError
 from .fields import Compare, Expr, Logical
 from .indexes import declared_indexes
+from .lists import LIST_OPS, rules_of
 from .meta import (
     RESERVED_NAME,
+    Step,
     exactly,
     is_union,
     kind_condition,
@@ -35,6 +37,7 @@ from .meta import (
 )
 from .model import Embedded, Model
 from .query import (
+    Assignment,
     Update,
     _check,
     _document,
@@ -192,6 +195,8 @@ class Upsert[M: Model]:
                     "inside would leave it incomplete"
                 )
             value = operators[item.op][path]
+            if item.op in LIST_OPS:
+                value = self._new_list(item, found[-1], _at(document, path), value)
             if item.op == "$inc" and (start := _at(document, path)) is not _ABSENT:
                 if start is None:
                     raise InvalidQueryError(
@@ -218,7 +223,27 @@ class Upsert[M: Model]:
                 raise InvalidValueError(
                     f"{model.__name__}: the changes make the document to insert invalid ({kinds})"
                 ) from None
+        if not same and any(item.op in LIST_OPS for item in update.assignments):
+            raise InvalidQueryError(
+                f"{model.__name__}: an upsert cannot change a list together with an inc() that "
+                "does not start from 0 in the document to insert; insert it first, without "
+                "changes, and then use update()"
+            )
         return same
+
+    def _new_list(self, item: Assignment, leaf: Step, start: Any, value: Any) -> list[Any]:
+        """The list of a new document. MongoDB starts from nothing, whatever the document has."""
+        if item.op == "$pullAll":
+            raise InvalidQueryError(f"{item.field}: an upsert cannot use pull(); use update()")
+        if start is not _ABSENT and start != []:
+            raise InvalidQueryError(
+                f"{item.field}: an upsert only adds to a list that is empty in the document to "
+                "insert"
+            )
+        owner, name = leaf.owners[0], leaf.field.name
+        whole = rules_of(item.field, leaf).container([item.value])
+        _check(write_adapter(owner, name), whole, item.field)
+        return [value]
 
     async def one(self, *, using: OdeemContext | None = None) -> UpsertResult:
         """Change the document, or insert it."""

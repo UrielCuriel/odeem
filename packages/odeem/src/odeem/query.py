@@ -32,6 +32,7 @@ from .errors import (
 )
 from .fields import Compare, Expr, FieldRef, Logical, Matches, Order
 from .limits import Limits, increment_condition, parent_conditions
+from .lists import LIST_OPS, ListField, ListOp, length_condition, rules_of
 from .meta import (
     Step,
     Variants,
@@ -843,7 +844,7 @@ def _not_inside(model: type[Embedded], name: str) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class Assignment:
-    op: Literal["$set", "$unset", "$inc"]
+    op: Literal["$set", "$unset", "$inc"] | ListOp
     field: FieldRef[Any, Any]
     value: Any = None
     limits: Limits | None = None
@@ -897,6 +898,36 @@ class Update[M: Model]:
         written, and then it cannot be read.
         """
         return self._assign(Assignment("$inc", field, value, limits))
+
+    def push[E](
+        self, field: ListField[M, E], value: E, *, limits: Limits | None = None
+    ) -> Update[M]:
+        """Add an item at the end of a list, in MongoDB.
+
+        The item is validated. If the list can end up longer than its `max_length`, `limits` says
+        what to do, as in `inc()`. A document that stores `null` instead of a list is an error of
+        MongoDB, and a missing list starts empty.
+        """
+        return self._assign(Assignment("$push", field, value, limits))
+
+    def add_to_set[E](
+        self, field: ListField[M, E], value: E, *, limits: Limits | None = None
+    ) -> Update[M]:
+        """Like `push()`, but only if the list has no equal item.
+
+        An embedded model is equal if it is stored with the same fields in the same order.
+        """
+        return self._assign(Assignment("$addToSet", field, value, limits))
+
+    def pull[E](
+        self, field: ListField[M, E], value: E, *, limits: Limits | None = None
+    ) -> Update[M]:
+        """Remove from a list every item equal to `value`, compared as in `add_to_set()`.
+
+        If the list can end up shorter than its `min_length`, `limits` says what to do, as in
+        `inc()`.
+        """
+        return self._assign(Assignment("$pullAll", field, value, limits))
 
     def unset(self, field: FieldRef[M, Any]) -> Update[M]:
         """Remove the key. Not the same as assigning `None`."""
@@ -955,12 +986,28 @@ class Update[M: Model]:
             path = leaf.field.bson_name
             if len(found) > 1:
                 path = ".".join([step.field.bson_name for step in found])
-                if item.op != "$unset":
+                # Removing creates nothing.
+                if item.op not in ("$unset", "$pullAll"):
                     inside.append(self._with_kinds(found))
             self._guard(item, found, path, paths, chosen)
             paths.append(path)
             value: Any = ""
-            if item.op != "$unset":
+            if item.op in LIST_OPS:
+                op = cast("ListOp", item.op)
+                rules = rules_of(item.field, leaf)
+                removes = op == "$pullAll"
+                value = encode(
+                    _check(rules.operand if removes else rules.item, item.value, item.field)
+                )
+                found = self._with_kinds(found)
+                if limit := length_condition(
+                    item.field, path, found, rules, op, value, item.limits
+                ):
+                    limits.append(limit)
+                if removes:
+                    # `$pull` would read a document as a condition.
+                    value = [value]
+            elif item.op != "$unset":
                 # An increment is not the final value: only its type is checked.
                 adapter = query_adapter if item.op == "$inc" else write_adapter
                 checked = _check(adapter(leaf.owners[0], leaf.field.name), item.value, item.field)

@@ -772,11 +772,11 @@ def _in_list(tp: Any) -> set[bool]:
     return {not isinstance(base, type)} if embedded_models(base) else set()
 
 
-def _relax(tp: Any) -> Any:
+def relax(tp: Any) -> Any:
     """Drop value constraints and keep what defines the type."""
     base, meta = unwrap(tp)
     if is_union(base):
-        base = Union[tuple(_relax(a) for a in get_args(base))]  # noqa: UP007 - dynamic union
+        base = Union[tuple(relax(a) for a in get_args(base))]  # noqa: UP007 - dynamic union
     keep = tuple(
         m
         for m in meta
@@ -814,7 +814,7 @@ def operand_type(model: type[Embedded], name: str, item: bool = False) -> Any:
                 f"{model.__name__}.{name} is not a list, a set or a tuple of one type"
             )
         tp = get_args(base)[0]
-    return _relax(tp)
+    return relax(tp)
 
 
 @cache
