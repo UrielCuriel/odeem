@@ -3,26 +3,42 @@
 from __future__ import annotations
 
 import types
+from collections import deque
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, is_dataclass
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from enum import Enum
 from functools import cache
+from pathlib import PurePath
+from re import Pattern
 from typing import (
     TYPE_CHECKING,
     Annotated,
     Any,
     Literal,
+    NewType,
     TypeAliasType,
     Union,
     cast,
     get_args,
     get_origin,
 )
+from uuid import UUID
 
 from annotated_types import BaseMetadata, GroupedMetadata, Predicate
-from bson import Decimal128, Int64
-from pydantic import Discriminator, TypeAdapter, ValidationError
+from bson import Decimal128, Int64, ObjectId
+from pydantic import (
+    AnyUrl,
+    BaseModel,
+    Discriminator,
+    FutureDate,
+    PastDate,
+    SecretBytes,
+    SecretStr,
+    TypeAdapter,
+    ValidationError,
+)
 from pydantic.fields import FieldInfo
 
 from .errors import InvalidModelError, InvalidQueryError, UnknownKindError
@@ -281,6 +297,73 @@ def referenced_in(tp: Any) -> type[Model] | None:
     return found.pop() if found else None
 
 
+_STORED = (
+    *(bool, int, float, str, bytes, datetime, Decimal, UUID, Enum),
+    *(ObjectId, Decimal128, Int64),
+    *(Mapping, list, tuple, set, frozenset),
+)
+"""What the codec can store, embedded models and references aside."""
+_NOT_STORED: tuple[tuple[tuple[Any, ...], str], ...] = (
+    ((date, PastDate, FutureDate), "use datetime"),
+    ((timedelta,), "use a number, such as the seconds"),
+    ((time, complex, Pattern, PurePath, AnyUrl), "use str"),
+    ((SecretStr, SecretBytes), "use str or bytes, with Internal()"),
+    ((deque,), "use list"),
+)
+"""Types that never have an encoding, and what to use. Others may: those fail when stored."""
+_NOT_KEYS: tuple[Any, ...] = (
+    *_STORED,
+    *(tp for types_, _ in _NOT_STORED for tp in types_),
+    type(None),
+)
+
+
+def _without_encoding(tp: Any) -> str | None:
+    """Why some value of the type could never be stored, or `None` if that cannot be known."""
+    from .model import Embedded
+
+    base, _ = unwrap(tp)
+    if isinstance(base, NewType):
+        return _without_encoding(base.__supertype__)
+    if get_origin(base) is Ref:
+        return None  # Only the identity is stored, and its own model checks it.
+    if is_union(base):
+        return next((why for a in get_args(base) if (why := _without_encoding(a))), None)
+    kind = get_origin(base) or base
+    if not isinstance(kind, type):
+        return None
+    name = kind.__name__
+    if issubclass(kind, BaseModel):
+        if issubclass(kind, Embedded):
+            return None
+        return f"{name} is not an embedded model; declare it as class {name}(Embedded)"
+    if not issubclass(kind, _STORED):
+        for kinds, instead in _NOT_STORED:
+            if issubclass(kind, kinds):
+                return f"BSON has no type for {name}; {instead}"
+        if is_dataclass(kind):
+            return f"{name} is a dataclass; declare it as class {name}(Embedded)"
+    args = get_args(base)
+    if not issubclass(kind, Iterable):
+        return None
+    if issubclass(kind, Mapping) and args and _never_a_key(args[0]):
+        return "the keys of a stored document are str"
+    return next((why for a in args if (why := _without_encoding(a))), None)
+
+
+def _never_a_key(tp: Any) -> bool:
+    """Whether some value of the type could never be the key of a stored document."""
+    base, _ = unwrap(tp)
+    if isinstance(base, NewType):
+        return _never_a_key(base.__supertype__)
+    if is_union(base):
+        return any(_never_a_key(a) for a in get_args(base))
+    if get_origin(base) is Literal:
+        return not all(isinstance(value, str) for value in get_args(base))
+    kind = get_origin(base) or base
+    return isinstance(kind, type) and issubclass(kind, _NOT_KEYS) and not issubclass(kind, str)
+
+
 @dataclass(frozen=True, slots=True)
 class FieldMeta:
     """Descriptor of a model field. See `metadata()`."""
@@ -505,6 +588,8 @@ def _field(model: type[Embedded], name: str, info: FieldInfo, validators: Any) -
     identity = issubclass(model, Model) and name == "id"
     if identity and names:
         raise InvalidModelError(f"{where}: the identity is always stored as _id")
+    if (why := _without_encoding(base)) is not None:
+        raise InvalidModelError(f"{where}: {why}")
     try:
         variants = variants_in(annotate(base, meta))
         models = embedded_models(base)

@@ -2,7 +2,7 @@
 
 import copy
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any, Self
 
 import pytest
@@ -36,7 +36,7 @@ from odeem.errors import (
     UnknownFieldsError,
 )
 from odeem.state import kept_by, snapshot_of
-from pydantic import AfterValidator, ValidationError, model_validator
+from pydantic import AfterValidator, PlainValidator, ValidationError, model_validator
 
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -441,12 +441,16 @@ async def test_copies_keep_their_origin(active: OdeemContext) -> None:
 
 
 async def test_reading_an_unencodable_value_still_works(active: OdeemContext) -> None:
+    class Day:
+        def __init__(self, at: datetime) -> None:
+            self.text = at.date().isoformat()
+
     class Event(Model, collection="events"):
         id: Attr[str]
-        day: Attr[date]
+        day: Attr[Annotated[Day, PlainValidator(Day)]]
 
     await active.database["events"].insert_one({"_id": "a", "day": NOW})
-    assert (await Event.find().one()).day == date(2026, 1, 1)
+    assert (await Event.find().one()).day.text == "2026-01-01"
 
 
 async def test_save_with_using(db: OdeemContext) -> None:

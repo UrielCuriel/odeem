@@ -3,9 +3,12 @@
 import json
 import subprocess
 import sys
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from typing import Annotated, Any
+from enum import Enum, IntEnum, StrEnum
+from pathlib import Path
+from typing import Annotated, Any, Literal, NewType
 
 import pytest
 from bson import Decimal128, ObjectId
@@ -33,7 +36,17 @@ from odeem.errors import (
     InvalidQueryError,
     InvalidValueError,
 )
-from pydantic import Field, ValidationError, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    HttpUrl,
+    JsonValue,
+    PastDate,
+    SecretStr,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
 
@@ -64,6 +77,86 @@ def test_bson_name_collision_fails_at_definition() -> None:
         class Bad(Embedded):
             a: Attr[Annotated[str, BsonName("x")]]
             b: Attr[Annotated[str, BsonName("x")]]
+
+
+class Plain(BaseModel):
+    city: str
+
+
+@dataclass
+class Point:
+    x: int
+
+
+class Level(IntEnum):
+    LOW = 1
+
+
+class Tone(StrEnum):
+    RED = "red"
+
+
+class Opaque:
+    pass
+
+
+type Day = date
+type Days = list[Day]
+Birthday = NewType("Birthday", date)
+
+
+def define(tp: Any) -> type[Embedded]:
+    class Holder(Embedded):
+        model_config = {"arbitrary_types_allowed": True}
+
+        x: Attr[tp]
+
+    return Holder
+
+
+@pytest.mark.parametrize(
+    ("tp", "reason"),
+    [
+        (Plain, r"class Plain\(Embedded\)"),
+        (Point, r"class Point\(Embedded\)"),
+        (date, "use datetime"),
+        (PastDate, "use datetime"),
+        (time, "use str"),
+        (timedelta, "use a number"),
+        (Path, "use str"),
+        (HttpUrl, "use str"),
+        (SecretStr, "Internal"),
+        (dict[int, str], "keys"),
+        (dict[Level, str], "keys"),
+        (dict[Literal["a", 1], str], "keys"),
+        # Wherever it is.
+        (date | None, "use datetime"),
+        (Annotated[date, Field(description="d")], "use datetime"),
+        (Annotated[date, Field(description="d")] | str, "use datetime"),
+        (list[date], "use datetime"),
+        (tuple[str, date], "use datetime"),
+        (dict[str, list[Plain] | None], r"class Plain\(Embedded\)"),
+        (dict[str, dict[int, str]], "keys"),
+        (Days, "use datetime"),
+        (Birthday, "use datetime"),
+    ],
+)
+def test_a_type_that_can_never_be_stored_fails_at_definition(tp: Any, reason: str) -> None:
+    with pytest.raises(InvalidModelError, match=rf"^Holder\.x: .*{reason}"):
+        define(tp)
+
+
+@pytest.mark.parametrize(
+    "tp",
+    [
+        *(Any, object, Opaque, JsonValue, dict[str, Any], dict[Any, Any], dict, list, tuple),
+        *(datetime, Decimal, Level, Enum, Tone, set[str], frozenset[int], tuple[int, ...]),
+        *(dict[str, int], dict[Tone, int], dict[Literal["a"], int], Literal["a", 1]),
+        *(NewType("Name", str), Tag, list[Author] | None),
+    ],
+)
+def test_a_type_that_may_be_stored_is_accepted(tp: Any) -> None:
+    assert metadata(define(tp))["x"].bson_name == "x"
 
 
 def test_misplaced_marker_is_not_ignored() -> None:
