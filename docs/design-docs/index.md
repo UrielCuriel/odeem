@@ -49,6 +49,7 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Unknown kinds in the base model](unknown-kinds.md) | Implemented |
 | [Conditions on one embedded value](conditions-on-one-item.md) | Implemented |
 | [Partial updates that keep the document valid](partial-updates.md) | Implemented |
+| [Adding to and removing from a list](list-updates.md) | Ready for Implementation |
 | [Aggregations](aggregations.md) | Implemented |
 | [Data migrations and seeds](migrations.md) | Implemented |
 | [Upsert](upsert.md) | Implemented |
