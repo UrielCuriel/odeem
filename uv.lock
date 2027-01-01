@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.14"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -383,7 +383,7 @@ provides-extras = ["fastapi"]
 
 [[package]]
 name = "odeem-filters"
-version = "0.1.0a1"
+version = "0.1.0a2"
 source = { editable = "packages/odeem-filters" }
 dependencies = [
     { name = "annotated-types" },
