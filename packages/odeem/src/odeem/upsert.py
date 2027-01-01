@@ -21,7 +21,7 @@ from .contracts import Contract
 from .errors import InvalidQueryError, InvalidValueError, OdeemError
 from .fields import Compare, Expr, Logical
 from .indexes import declared_indexes
-from .lists import LIST_OPS, rules_of
+from .lists import LIST_OPS, REMOVALS, rules_of
 from .meta import (
     RESERVED_NAME,
     Step,
@@ -233,8 +233,10 @@ class Upsert[M: Model]:
 
     def _new_list(self, item: Assignment, leaf: Step, start: Any, value: Any) -> list[Any]:
         """The list of a new document. MongoDB starts from nothing, whatever the document has."""
-        if item.op == "$pullAll":
-            raise InvalidQueryError(f"{item.field}: an upsert cannot use pull(); use update()")
+        if item.op in REMOVALS:
+            raise InvalidQueryError(
+                f"{item.field}: an upsert cannot remove items from a list; use update()"
+            )
         if start is not _ABSENT and start != []:
             raise InvalidQueryError(
                 f"{item.field}: an upsert only adds to a list that is empty in the document to "

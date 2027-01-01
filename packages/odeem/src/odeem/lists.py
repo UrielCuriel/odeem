@@ -1,4 +1,4 @@
-"""What `push()`, `add_to_set()` and `pull()` check of a list and of the item they are given."""
+"""What adding to and removing from a list checks of the list and of its items."""
 
 from __future__ import annotations
 
@@ -16,9 +16,12 @@ from .limits import Limits, flat_marks, limits_value, may_be_absent, restricts
 from .meta import Step, is_union, metadata, relax, unwrap
 from .model import Embedded
 
-type ListOp = Literal["$push", "$addToSet", "$pullAll"]
+type ListOp = Literal["$push", "$addToSet", "$pullAll", "$pull"]
+"""`$pullAll` is for `pull()`, and `$pull` for `pull_where()`."""
 
-LIST_OPS = frozenset({"$push", "$addToSet", "$pullAll"})
+LIST_OPS = frozenset({"$push", "$addToSet", "$pullAll", "$pull"})
+REMOVALS = frozenset({"$pullAll", "$pull"})
+"""They create nothing where there is no list."""
 
 type ListField[M, E] = (
     FieldRef[M, list[E]]
@@ -92,7 +95,7 @@ def length_condition(
 ) -> dict[str, Any] | None:
     """Condition so that the list is still valid, or `None` if it needs none.
 
-    `value` is the item as it is stored.
+    `value` is the item as it is stored. `pull_where()` has none.
     """
     limits_value(ref, limits)
     if limits == "ignore":
@@ -103,7 +106,7 @@ def length_condition(
             'list, or pass limits="ignore" if this is deliberate'
         )
     if limits is None:
-        if op == "$pullAll":
+        if op in REMOVALS:
             doubtful = rules.least > 0
         else:
             # A list that is not stored ends with one item.
@@ -112,13 +115,24 @@ def length_condition(
             )
         if not doubtful:
             return None
+        if op == "$pull":
+            raise _not_counted(ref)
         raise InvalidQueryError(
             f"{ref}: the change can take the list past the limits of its length; pass "
             'limits="check" to leave out the documents where it would, or limits="ignore"'
         )
     if rules.most is None and rules.least <= 0:
         return None
+    if op == "$pull":
+        raise _not_counted(ref)
     return {"$expr": _keeps_length(f"${path}", rules, op, value)}
+
+
+def _not_counted(ref: FieldRef[Any, Any]) -> InvalidQueryError:
+    return InvalidQueryError(
+        f"{ref}: pull_where() cannot check how many items would be left; pass "
+        'limits="ignore" if this is deliberate'
+    )
 
 
 def _keeps_length(stored: str, rules: ListRules, op: ListOp, value: Any) -> dict[str, Any]:

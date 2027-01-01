@@ -30,7 +30,7 @@ from odeem.errors import (
     PartialWriteError,
     RevisionConflictError,
 )
-from odeem.lists import LIST_OPS, ListRules, _keeps_length
+from odeem.lists import ListRules, _keeps_length
 from pydantic import AfterValidator, Field, TypeAdapter, model_validator
 from pymongo.collation import Collation
 from pymongo.errors import WriteError
@@ -463,7 +463,7 @@ async def test_the_condition_predicts_the_length(db: OdeemContext, strength: int
     original = await documents.find().to_list()
     item: TypeAdapter[Any] = TypeAdapter(Any)
     for value in STORED:
-        for op in LIST_OPS:
+        for op in ("$push", "$addToSet", "$pullAll"):
             predicted: dict[int, int] = {}
             for size in range(7):
                 rules = ListRules(list, item, item, size, size, False)
@@ -476,6 +476,94 @@ async def test_the_condition_predicts_the_length(db: OdeemContext, strength: int
             assert predicted == lengths, (op, value)
             await documents.delete_many({})
             await documents.insert_many(original)
+
+
+# --------------------------------------------------------------------------- pull_where()
+
+
+def test_what_pull_where_compiles_to() -> None:
+    compiled = update().pull_where(Order.items, Item.sku.eq("$x"), Item.n.gt(1)).compile(now=NOW)
+    conditions = [{"s": {"$eq": "$x"}}, {"n": {"$gt": 1}}]
+    assert compiled.update == {"$pull": {"items": {"$and": conditions}}}
+    assert compiled.filter == {"_id": {"$eq": "a"}}
+
+
+def test_what_pull_where_rejects() -> None:
+    for build, message in (
+        (lambda: update().pull_where(Order.items), "at least one|missing"),
+        (lambda: update().pull_where(Order.items, Card.last4.eq("1")), "does not contain"),
+        (lambda: update().pull_where(Order.tags, Item.sku.eq("1")), "does not contain"),
+        (lambda: update().pull_where(Order.box, Box.labels.contains("a")), "only a list"),
+        (
+            lambda: update().pull_where(Order.payments, Card.last4.eq("1"), Transfer.iban.eq("1")),
+            "at once",
+        ),
+        (
+            lambda: update().pull_where(Order.items, Item.n.eq(1)).push(Order.items, Item(sku="x")),
+            "overlap",
+        ),
+        (
+            lambda: update().pull_where(Order.items, Item.n.eq(1)).or_insert(Order(id="a")),
+            "cannot remove",
+        ),
+    ):
+        with pytest.raises((InvalidQueryError, ConflictingUpdateError, TypeError), match=message):
+            build().compile(now=NOW)
+
+
+class Team(Model, collection="teams"):
+    id: Attr[str]
+    members: Attr[Annotated[list[Item], Field(min_length=1)]]
+
+
+def test_pull_where_does_not_count_what_is_left() -> None:
+    query = Team.update().where(Team.id.eq("a"))
+    for limits in (None, "check"):
+        with pytest.raises(InvalidQueryError, match='limits="ignore"'):
+            query.pull_where(Team.members, Item.n.eq(1), limits=limits).compile(now=NOW)  # type: ignore[arg-type]
+    query.pull_where(Team.members, Item.n.eq(1), limits="ignore").compile(now=NOW)
+
+
+async def test_pull_where_removes_every_item_that_meets_all(db: OdeemContext) -> None:
+    card, other, transfer = Card(last4="1"), Card(last4="2"), Transfer(iban="1")
+    async with db:
+        items = [Item(sku="x", n=1), Item(sku="x", n=2), Item(sku="y", n=2), Item(sku="x", n=2)]
+        await Order.insert(Order(id="a", items=items, payments=[card, transfer, other]))
+        await Order.insert(Order(id="b"))
+        query = Order.update().where(Order.count.eq(0))
+        # Not the items that meet only one of the conditions.
+        result = await query.pull_where(Order.items, Item.sku.eq("x"), Item.n.eq(2)).many()
+        assert (result.matched, result.modified) == (2, 1)
+        found = await Order.find().where(Order.id.eq("a")).one()
+        assert found.items == [items[0], items[2]]
+        # A transfer has no `last4`, and it is not a card either.
+        await query.pull_where(Order.payments, Card.last4.ne("1")).many()
+        after = await update().pull_where(Order.items, ~Item.n.eq(1)).one_and_return("after")
+        assert after.payments == [card, transfer] and after.items == [items[0]]
+        await update().pull_where(Order.items, Item.sku.eq("x") | Item.sku.eq("y")).one()
+        assert (await stored(db))["items"] == []
+
+
+async def test_pull_where_removes_what_matches_finds(db: OdeemContext) -> None:
+    """The same conditions, on every shape that a list can have stored."""
+    shapes: list[Any] = [
+        *({"s": "x", "n": 1}, {"s": "x"}, {"n": 0, "s": "x"}, {"s": "y", "n": None}, {}),
+        *(None, 5, "x", [], ["x"], [{"s": "x", "n": 1}]),
+    ]
+    conditions: list[Any] = [
+        *(Item.sku.eq("x"), ~Item.sku.eq("x"), Item.n.ne(1), Item.n.gt(0)),
+        *(~(Item.sku.eq("x") & Item.n.eq(1)), Item.sku.in_(["x", "y"])),
+    ]
+    raw = db.database["orders"]
+    async with db:
+        for condition in conditions:
+            await raw.delete_many({})
+            await raw.insert_many([{"_id": str(i), "items": [s]} for i, s in enumerate(shapes)])
+            matching = {"items": Order.find().where(Order.items.matches(condition))}
+            wanted = {d["_id"] async for d in raw.find(matching["items"].compile().filter)}
+            everyone = Order.update().where(~Order.id.eq(""))
+            await everyone.pull_where(Order.items, condition).many()
+            assert {d["_id"] async for d in raw.find({"items": {"$size": 0}})} == wanted
 
 
 # --------------------------------------------------------------------------- upserts
@@ -500,7 +588,7 @@ async def test_an_upsert_that_cannot_be_exact_sends_nothing(db: OdeemContext) ->
     rejected: list[tuple[Any, str]] = [
         (push.or_insert(Order(id="a", tags=["x"])), "is empty"),
         (update().push(Order.notes, "x").or_insert(Order(id="a")), "is empty"),
-        (update().pull(Order.tags, "x").or_insert(Order(id="a")), "pull"),
+        (update().pull(Order.tags, "x").or_insert(Order(id="a")), "cannot remove"),
         (push.inc(Order.count, 1).or_insert(Order(id="a", count=5)), "does not start from 0"),
         (
             update().push(Order.three, 1, limits="check").or_insert(Order(id="a")),

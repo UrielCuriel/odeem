@@ -4,7 +4,7 @@ description: "push(), add_to_set() and pull(): change a list in MongoDB without 
 author: Claude, for Uriel
 created: 2026-12-31
 updated: 2026-12-31
-status: Ready for Implementation
+status: Implemented
 tags:
   - writes
 ---
@@ -16,7 +16,6 @@ tags:
 - Builds on [partial updates](partial-updates.md), whose guarantee and `limits=` it keeps
 - Evidence: prototypes of the commands and of the signatures, on MongoDB 6.0, 7.0 and 8.3. The tests of the code
   are in `packages/odeem/tests/test_lists.py`
-- State: `push()`, `add_to_set()` and `pull()` are written. `pull_where()` is not, and comes in the next pull request
 
 ## Problem
 
@@ -172,8 +171,9 @@ await order.pull_where(Order.items, Item.sku.eq("x")).one()
 
 - The conditions are those of [`matches()`](conditions-on-one-item.md): one item meets all of them, and in a union the
   variant is added.
-- It removes every item that meets them.
-- With `min_length`, it only accepts `limits="ignore"`.
+- It removes every item that meets them, and nothing else. An item that is not a document, such as a `null` or a list
+  inside the list, is never removed.
+- With `min_length`, it only accepts `limits="ignore"`, because the condition cannot be counted in the filter.
 
 It is a second pull request, after the code of `matches()`, which it reuses. The first three methods do not wait for it.
 
