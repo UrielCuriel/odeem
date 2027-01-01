@@ -52,3 +52,4 @@ reverse, go in [`docs/adr/`](../adr/index.md).
 | [Aggregations](aggregations.md) | Implemented |
 | [Data migrations and seeds](migrations.md) | Implemented |
 | [Upsert](upsert.md) | Implemented |
+| [Conditions on presence and prefixes](presence-and-prefixes.md) | In Review |
